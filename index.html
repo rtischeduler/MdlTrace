@@ -59,6 +59,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #toolbar button:hover{color:var(--text)}
 #toolbar button.on{background:var(--accent);color:var(--accent-ink)}
 #toolbar kbd{font:10px var(--mono);opacity:.6;margin-left:6px}
+#paintBar{position:absolute;top:64px;left:12px;z-index:2;width:220px;padding:12px;display:flex;flex-direction:column;gap:8px}
 #optWrap{position:absolute;top:12px;right:12px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #optBtn{padding:8px 13px}
 #optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
@@ -211,6 +212,16 @@ details[open]>summary{margin-bottom:8px}
         <button data-tool="move" title="Move the selected part">Move<kbd>W</kbd></button>
         <button data-tool="rotate" title="Rotate the selected part around its joint">Rotate<kbd>E</kbd></button>
         <button data-tool="joint" title="Move the joint pivot without moving the mesh">Pivot<kbd>R</kbd></button>
+        <button data-tool="paint" title="Brush surface from one part to another">Fix<kbd>B</kbd></button>
+      </div>
+      <div id="paintBar" class="glass" hidden>
+        <label for="paintTarget">Move to</label>
+        <select id="paintTarget"></select>
+        <div class="row"><button id="paintBrush" class="on" type="button">Brush</button><button id="paintPiece" type="button">Whole piece</button></div>
+        <label for="paintSize">Brush size</label>
+        <input id="paintSize" type="range" min="0.05" max="1.5" step="0.05" value="0.3">
+        <div class="row"><button id="paintUndo" type="button">Undo</button><button id="paintClear" type="button">Clear all fixes</button></div>
+        <p class="hint">Drag over the wrong area. Alt-click a part to choose it as the target. Drag empty space or right-drag to move the view.</p>
       </div>
       <div id="optWrap">
         <button id="optBtn" class="glass" type="button">Options ▾</button>
@@ -1831,7 +1842,8 @@ function cutLoose(groups, T, V, wd, H, ctx) {
   const stretch = Math.max(4 * (lens[lens.length >> 1] || 0), 0.025 * H);
   for (const g of out) {
     if (!limbs.includes(g.type)) continue;
-    g.tris = g.tris.filter(t => { const s = shape(t); return !(s.long > stretch && s.thin > 8); });
+    const webs = new Set(g.tris.filter(t => { const s = shape(t); return s.long > stretch && s.thin > 8; }));
+    if (webs.size < 0.08 * g.tris.length) g.tris = g.tris.filter(t => !webs.has(t));
   }
   const owners = new Map();
   out.forEach((g, gi) => { for (const t of g.tris) for (const w of ids(t)) { if (!owners.has(w)) owners.set(w, new Set()); owners.get(w).add(gi); } });
@@ -3422,6 +3434,7 @@ function buildParts(an, D) {
     groups = legsFromTail(groups, T, V, an.rigPivot, an.ctx);
     groups = cutLoose(groups, T, V, wd, H, an.ctx);
   } catch (e) { console.warn('Tail check skipped', e); }
+  groups = applyPaint(groups, D.paint);
 
   for (const g of groups) {
     const part = {
@@ -3917,6 +3930,7 @@ function buildParts(an, D) {
   frame();
   renderPartList();
   applyTriangles();
+  fillTargets();
   return parts;
 }
 
@@ -4080,7 +4094,7 @@ function resetPoses() {
 
 function syncGizmo() {
   const p = state.sel;
-  if (!p || state.tool === 'select') {
+  if (!p || state.tool === 'select' || state.tool === 'paint') {
     transform.detach();
     return;
   }
@@ -4116,6 +4130,9 @@ function applyPivotMove() {
 
 function setTool(tool) {
   state.tool = tool;
+  $('#paintBar').hidden = tool !== 'paint';
+  if (tool === 'paint') select(null);
+  else cursor.visible = false;
   document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
   if (tool === 'joint' && state.parts.length) say('Pose reset so the joint pivot can be moved at rest. The mesh stays put.');
   else if (!state.busy) say('');
@@ -4214,7 +4231,7 @@ renderer.domElement.addEventListener('pointerup', ev => {
   const quick = performance.now() - down.t < 600;
   const onGizmo = down.axis !== null && down.axis !== undefined;
   down = null;
-  if (moved > 5 || !quick || onGizmo || transform.dragging) return;
+  if (moved > 5 || !quick || onGizmo || transform.dragging || state.tool === 'paint') return;
   const p = pick(ev);
   if (p) select(p);
   else if (state.tool === 'select') select(null);
@@ -4249,6 +4266,7 @@ window.addEventListener('keydown', ev => {
   else if (k === 'w') setTool('move');
   else if (k === 'e') setTool('rotate');
   else if (k === 'r') setTool('joint');
+  else if (k === 'b') setTool('paint');
   else if (k === 'escape') select(null);
 });
 
@@ -4567,6 +4585,9 @@ async function detect(first) {
       say('Reading geometry…', 'busy');
       state.data = extract(state.source, up);
       state.dataUp = up;
+      loadPaint(state.data);
+      targets.clear();
+      paintUI.target.textContent = '';
     }
     if (!state.data.nT) throw new Error('This model has no triangles to analyse.');
     say('Finding body parts…', 'busy');
@@ -4575,6 +4596,7 @@ async function detect(first) {
     const heavy = pf === 'light' || (pf === 'auto' && state.data.nT > 250000);
     state.heavy = heavy;
     const an = analyze(state.data, heavy ? {...state.params, snap: 0, heavy: 1} : state.params, el.fwd.value);
+    state.an = an;
     const parts = buildParts(an, state.data);
     const kinds = new Set(parts.map(p => p.type));
     const missing = ['head', 'jaw_lower', 'tail', 'dorsal'].filter(t => !kinds.has(t));
@@ -4633,6 +4655,236 @@ el.defaults.addEventListener('click', () => {
     out.textContent = String(DEFAULTS[key]);
   }
   scheduleDetect();
+});
+
+const paint = {stroke: null, part: null, seen: null, overlay: null, mode: 'brush'};
+const paintUI = {bar: $('#paintBar'), target: $('#paintTarget'), size: $('#paintSize'), brush: $('#paintBrush'), piece: $('#paintPiece'), undo: $('#paintUndo'), clear: $('#paintClear')};
+const cursor = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({color: 0xffffff, wireframe: true, transparent: true, opacity: 0.25, depthTest: false}));
+cursor.visible = false;
+scene.add(cursor);
+const targets = new Map();
+
+function paintStoreKey() {
+  return 'mdltrace.paint|' + state.name + '|' + state.data.nT + '|' + state.dataUp;
+}
+
+function loadPaint(data) {
+  data.paint = new Map();
+  data.paintUndo = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(paintStoreKey()) || 'null');
+    if (saved) for (const [tris, target] of saved) for (const t of tris) data.paint.set(t, target);
+  } catch (e) {}
+}
+
+function savePaint() {
+  const by = new Map();
+  for (const [t, target] of state.data.paint) {
+    let e = by.get(target.key);
+    if (!e) by.set(target.key, e = [[], target]);
+    e[0].push(t);
+  }
+  try {
+    if (by.size) localStorage.setItem(paintStoreKey(), JSON.stringify([...by.values()]));
+    else localStorage.removeItem(paintStoreKey());
+  } catch (e) {}
+}
+
+function applyPaint(groups, map) {
+  if (!map || !map.size) return groups;
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris).filter(t => !map.has(t))}));
+  const byKey = new Map(out.map(g => [g.key, g]));
+  for (const [t, target] of map) {
+    if (target.key === 'remove') continue;
+    let g = byKey.get(target.key);
+    if (!g) {
+      g = {key: target.key, type: target.type, side: target.side, idx: target.idx, tris: [], src: [1, 0, 0]};
+      byKey.set(g.key, g);
+      out.push(g);
+    }
+    g.tris.push(t);
+  }
+  return out.filter(g => g.tris.length);
+}
+
+function fillTargets() {
+  const keep = paintUI.target.value;
+  for (const p of state.parts) targets.set(p.key, {key: p.key, type: p.type, side: p.side, idx: p.idx, label: p.label, color: p.color.getHex()});
+  paintUI.target.textContent = '';
+  for (const t of targets.values()) paintUI.target.add(new Option(t.label, t.key));
+  paintUI.target.add(new Option('Remove (hide)', 'remove'));
+  if ([...paintUI.target.options].some(o => o.value === keep)) paintUI.target.value = keep;
+}
+
+function paintHit(ev) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const meshes = [];
+  for (const p of state.parts) for (const m of p.meshes) if (!m.userData.ball) meshes.push(m);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) return null;
+  const part = hit.object.userData.part;
+  return {part, world: hit.point, local: hit.object.worldToLocal(hit.point.clone()).add(part.pivot)};
+}
+
+function triCorners(t, tri) {
+  const {V, T} = state.data;
+  tri.a.fromArray(V, T[t * 3] * 3);
+  tri.b.fromArray(V, T[t * 3 + 1] * 3);
+  tri.c.fromArray(V, T[t * 3 + 2] * 3);
+  return tri;
+}
+
+function pieceAt(part, point) {
+  const {T} = state.data;
+  const ids = state.an.wd.ids;
+  const tri = new THREE.Triangle(), q = new THREE.Vector3();
+  const par = new Map();
+  const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+  let start = -1, best = Infinity;
+  for (const t of part.tris) {
+    for (let k = 1; k < 3; k++) par.set(find(ids[T[t * 3 + k]]), find(ids[T[t * 3]]));
+    const d = triCorners(t, tri).closestPointToPoint(point, q).distanceToSquared(point);
+    if (d < best) { best = d; start = t; }
+  }
+  if (start < 0) return [];
+  const root = find(ids[T[start * 3]]);
+  return Array.from(part.tris).filter(t => find(ids[T[t * 3]]) === root);
+}
+
+function brushAt(part, point, radius) {
+  const tri = new THREE.Triangle(), q = new THREE.Vector3();
+  return Array.from(part.tris).filter(t => triCorners(t, tri).closestPointToPoint(point, q).distanceTo(point) <= radius);
+}
+
+function drawStroke() {
+  if (paint.overlay) {
+    paint.overlay.removeFromParent();
+    paint.overlay.geometry.dispose();
+    paint.overlay.material.dispose();
+    paint.overlay = null;
+  }
+  if (!paint.stroke || !paint.seen.size) return;
+  const {V, T} = state.data;
+  const pos = new Float32Array(paint.seen.size * 9);
+  let i = 0;
+  for (const t of paint.seen) for (let k = 0; k < 3; k++) {
+    const v = T[t * 3 + k] * 3;
+    pos[i++] = V[v] - paint.part.pivot.x;
+    pos[i++] = V[v + 1] - paint.part.pivot.y;
+    pos[i++] = V[v + 2] - paint.part.pivot.z;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const color = paint.stroke.key === 'remove' ? 0x000000 : paint.stroke.color;
+  paint.overlay = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}));
+  paint.part.body.add(paint.overlay);
+}
+
+function paintStep(hit) {
+  if (hit.part !== paint.part) return;
+  const found = paint.mode === 'piece' ? pieceAt(hit.part, hit.local) : brushAt(hit.part, hit.local, Number(paintUI.size.value));
+  const before = paint.seen.size;
+  for (const t of found) paint.seen.add(t);
+  if (paint.seen.size !== before) drawStroke();
+}
+
+function rebuild() {
+  const view = {pos: camera.position.clone(), target: orbit.target.clone()};
+  state.hover = null;
+  state.sel = null;
+  transform.detach();
+  buildParts(state.an, state.data);
+  camera.position.copy(view.pos);
+  orbit.target.copy(view.target);
+  refreshHighlights();
+  refreshInspector();
+}
+
+function endStroke() {
+  orbit.enabled = true;
+  if (!paint.stroke) return;
+  const target = paint.stroke, tris = [...paint.seen];
+  paint.stroke = null;
+  drawStroke();
+  if (!tris.length) return;
+  const map = state.data.paint;
+  state.data.paintUndo.push(tris.map(t => [t, map.get(t)]));
+  for (const t of tris) map.set(t, target);
+  savePaint();
+  rebuild();
+  say('Moved ' + tris.length + ' triangles to ' + target.label + '.');
+}
+
+el.view.addEventListener('pointerdown', ev => {
+  if (state.tool !== 'paint' || ev.button !== 0 || ev.target !== renderer.domElement || !state.an || !state.an.wd) return;
+  const hit = paintHit(ev);
+  if (!hit) return;
+  orbit.enabled = false;
+  if (ev.altKey) {
+    paintUI.target.value = hit.part.key;
+    return;
+  }
+  const value = paintUI.target.value;
+  if (value === hit.part.key) {
+    say('That surface is already ' + hit.part.label + '. Choose another part in "Move to".');
+    return;
+  }
+  paint.stroke = value === 'remove' ? {key: 'remove', label: 'hidden'} : targets.get(value);
+  if (!paint.stroke) return;
+  paint.part = hit.part;
+  paint.seen = new Set();
+  paintStep(hit);
+}, true);
+
+renderer.domElement.addEventListener('pointermove', ev => {
+  if (state.tool !== 'paint') return;
+  const hit = paintHit(ev);
+  cursor.visible = !!hit && paint.mode === 'brush';
+  if (hit) {
+    cursor.position.copy(hit.world);
+    cursor.scale.setScalar(Number(paintUI.size.value));
+    if (paint.stroke) paintStep(hit);
+  }
+});
+renderer.domElement.addEventListener('pointerleave', () => { cursor.visible = false; });
+window.addEventListener('pointerup', endStroke);
+window.addEventListener('pointercancel', endStroke);
+
+function undoPaint() {
+  const last = state.data && state.data.paintUndo.pop();
+  if (!last) return;
+  for (const [t, was] of last) {
+    if (was) state.data.paint.set(t, was);
+    else state.data.paint.delete(t);
+  }
+  savePaint();
+  rebuild();
+}
+
+function setPaintMode(mode) {
+  paint.mode = mode;
+  paintUI.brush.classList.toggle('on', mode === 'brush');
+  paintUI.piece.classList.toggle('on', mode === 'piece');
+  if (mode === 'piece') cursor.visible = false;
+}
+
+paintUI.brush.addEventListener('click', () => setPaintMode('brush'));
+paintUI.piece.addEventListener('click', () => setPaintMode('piece'));
+paintUI.undo.addEventListener('click', undoPaint);
+paintUI.clear.addEventListener('click', () => {
+  if (!state.data || !state.data.paint.size) return;
+  state.data.paintUndo.push([...state.data.paint]);
+  state.data.paint.clear();
+  savePaint();
+  rebuild();
+});
+window.addEventListener('keydown', ev => {
+  if (state.tool === 'paint' && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+    ev.preventDefault();
+    undoPaint();
+  }
 });
 
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};

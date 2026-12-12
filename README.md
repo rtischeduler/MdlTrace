@@ -45,3 +45,7 @@ Slivers and stretched triangles tying one kind of part to another (tail, leg, wa
 ## Legs and tail
 
 As a last step, each thigh and shin is measured against its own leg line (hip, knee, ankle) and the thickness of the cleaner leg. Surface behind the leg that is far too thick to be leg is handed to the nearest tail segment, even when the rig weights it to a leg bone.
+
+## Fix tool
+
+Press B or click Fix to correct detection by hand. Choose the part under Move to, then drag over the wrong surface. The brush only changes the part it started on. Whole piece moves a connected chunk in one click. Remove (hide) takes surface such as stretched triangles off the model. Fixes can be undone and are remembered in this browser for that model.
