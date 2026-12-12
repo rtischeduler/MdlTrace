@@ -20,4 +20,6 @@ Models, Parts and Tune tabs live in the left panel; tools sit on the viewport an
 
 ## Ball-joint fills
 
-Parts stay rigid and are never deformed. Each cut opening gets a ball joint: a rounded dome that starts exactly on the opening's outline, so the end is smooth with no sharp rim, and bulges out of the cut into the neighbouring body part. The direction is away from the part's own mass, confirmed by another part touching the cut on that side, and the reach is capped so the tip ends inside the neighbour; a pulled-away part still looks connected. The jagged triangle zigzag along each cut rim is flattened onto a clean plane first. Wiggly, non-flat seams get no ball. Texture coordinates and vertex colours come from the outline vertex in the same direction, so the part's texture is stretched over the ball. Tune -> Joint ball reach sets how far it extends (0 = off). Balls are skipped in light mode.
+Parts stay rigid and are never deformed. Each cut opening gets a shallow rounded ball joint that starts on the opening's outline and reaches a short way into the neighbouring part; any point that would cross the model's surface is pulled back inside. The texture is a real patch taken from next to the cut, mirror-repeated at the model's own density rather than stretched. Tune -> Joint ball reach sets how far it extends (0 = off). Balls are skipped in light mode.
+
+Leg or foot pieces that are separated from their leg by a gap and sit closer to the tail are given back to the tail.

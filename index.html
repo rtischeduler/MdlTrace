@@ -250,7 +250,7 @@ const DEFAULTS = {
   dorsalSens: 0.012,
   tailSegs: 0,
   rigMode: 1,
-  ballDepth: 1.4,
+  ballReach: 0.6,
   snap: 0.05,
   limbSegs: 2,
   neckAuto: 1
@@ -267,7 +267,7 @@ const SLIDERS = [
   ['tailBack', 'Tail starts this far behind body', 0, 0.5, 0.01],
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
   ['rigMode', 'Split parts from the rig when there is one (0 = off)', 0, 1, 1],
-  ['ballDepth', 'Joint ball reach into the neighbour (0 = off)', 0, 2.4, 0.1],
+  ['ballReach', 'Joint ball reach into the neighbour (0 = off)', 0, 1.2, 0.1],
   ['tailSegs', 'Tail segments (0 = auto, no rig only)', 0, 32, 1],
   ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
   ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005],
@@ -1453,43 +1453,166 @@ function makeBall(P, A, cloud, probe, depthK) {
   if (sgn < 0) { nx = -nx; ny = -ny; nz = -nz; }
   const contact = sgn > 0 ? e.cp : e.cm, ext = sgn > 0 ? e.plus : e.minus;
   // reach: far, but the tip stays inside the neighbour
-  let D = contact ? Math.min(rho * depthK, Math.max(0.85 * ext, 0.25 * rho)) : rho * Math.min(depthK, 0.7);
+  let D = contact ? Math.min(rho * depthK, Math.max(0.5 * ext, 0.1 * rho)) : rho * Math.min(depthK, 0.2);
   const sink = 0.03 * rho;
   const plane = {o: [ox, oy, oz], n: [nx, ny, nz], rho};
   ox -= nx * sink; oy -= ny * sink; oz -= nz * sink;
   D += sink;
 
   const stacks = 8, row = K + 1;
-  const pos = [], idx = [], uv = [], col = [];
-  const ang = new Float64Array(n0);
-  for (let i = 0; i < n0; i++) ang[i] = Math.atan2(Y[i] - my, X[i] - mx);
-  const pick = new Int32Array(K + 1);
-  for (let k = 0; k <= K; k++) {
-    const t = 2 * Math.PI * (k % K) / K;
-    let bi = 0, bd = Infinity;
-    for (let i = 0; i < n0; i++) {
-      let d = Math.abs(ang[i] - t);
-      d = Math.min(d, 2 * Math.PI - d);
-      if (d < bd) { bd = d; bi = i; }
-    }
-    pick[k] = bi;
-  }
+  const pos = [], idx = [];
   for (let i = 0; i <= stacks; i++) {
     const phi = (Math.PI / 2) * i / stacks, rad = Math.cos(phi), dep = D * Math.sin(phi);
     for (let k = 0; k <= K; k++) {
-      const t = 2 * Math.PI * (k % K) / K, c = Math.cos(t), sn = Math.sin(t), r = Rs[k % K] * rad;
+      const t = 2 * Math.PI * (k % K) / K, c = Math.cos(t), sn = Math.sin(t), r = Rs[k % K] * rad * (i ? 0.94 : 1);
       const lx = c * r, ly = sn * r;
       pos.push(ox + ux * lx + vx * ly + nx * dep, oy + uy * lx + vy * ly + ny * dep, oz + uz * lx + vz * ly + nz * dep);
-      const at = A[pick[k]];
-      uv.push(at.u, at.v);
-      col.push(at.c[0], at.c[1], at.c[2]);
     }
   }
   for (let i = 0; i < stacks; i++) for (let k = 0; k < K; k++) {
     const p = i * row + k;
     idx.push(p, p + row, p + 1, p + 1, p + row, p + row + 1);
   }
-  return {pos, uv, col, idx, plane};
+  return {pos, idx, plane, K, stacks, D, center: [ox, oy, oz]};
+}
+
+// Keeps a ball inside the model: a vertex that can't be reached from the cut centre without crossing
+// the surface is pulled back to just short of it, so nothing pokes out.
+function containBall(bl, V, T, nT, px, py, pz) {
+  const P = bl.pos, c = bl.center, row = bl.K + 1;
+  const o = [c[0] + px, c[1] + py, c[2] + pz];
+  const lo = o.slice(), hi = o.slice();
+  for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) {
+    const w = P[i + a] + [px, py, pz][a];
+    if (w < lo[a]) lo[a] = w;
+    if (w > hi[a]) hi[a] = w;
+  }
+  const near = [];
+  for (let t = 0; t < nT; t++) {
+    const i = T[t * 3] * 3, j = T[t * 3 + 1] * 3, k = T[t * 3 + 2] * 3;
+    let out = false;
+    for (let a = 0; a < 3 && !out; a++) out = Math.max(V[i + a], V[j + a], V[k + a]) < lo[a] || Math.min(V[i + a], V[j + a], V[k + a]) > hi[a];
+    if (!out) near.push(i, j, k);
+  }
+  for (let n = row; n < P.length / 3; n++) {
+    const d = [P[n * 3] - c[0], P[n * 3 + 1] - c[1], P[n * 3 + 2] - c[2]];
+    let best = 1;
+    for (let q = 0; q < near.length; q += 3) {
+      const i = near[q], j = near[q + 1], k = near[q + 2];
+      const ax = V[j] - V[i], ay = V[j + 1] - V[i + 1], az = V[j + 2] - V[i + 2];
+      const bx = V[k] - V[i], by = V[k + 1] - V[i + 1], bz = V[k + 2] - V[i + 2];
+      const hx = d[1] * bz - d[2] * by, hy = d[2] * bx - d[0] * bz, hz = d[0] * by - d[1] * bx;
+      const det = ax * hx + ay * hy + az * hz;
+      if (Math.abs(det) < 1e-14) continue;
+      const sx = o[0] - V[i], sy = o[1] - V[i + 1], sz = o[2] - V[i + 2];
+      const u = (sx * hx + sy * hy + sz * hz) / det;
+      if (u < 0 || u > 1) continue;
+      const qx = sy * az - sz * ay, qy = sz * ax - sx * az, qz = sx * ay - sy * ax;
+      const v = (d[0] * qx + d[1] * qy + d[2] * qz) / det;
+      if (v < 0 || u + v > 1) continue;
+      const t = (bx * qx + by * qy + bz * qz) / det;
+      if (t > 0.05 && t < best) best = t;
+    }
+    if (best < 1) for (let a = 0; a < 3; a++) P[n * 3 + a] = c[a] + d[a] * best * 0.9;
+  }
+}
+
+// Picks the roomiest patch of real texture next to a cut: the triangle whose UV position is furthest
+// from its island's edge, returned with the local UV-per-unit density.
+function donorPatch(list, T, V, tMesh, vOffset, meshes, origin, rho) {
+  const uvOf = gv => { let m = vOffset.length - 1; while (vOffset[m] > gv) m--; const u = meshes[m].geometry.attributes.uv; return u ? [u.getX(gv - vOffset[m]), u.getY(gv - vOffset[m])] : null; };
+  const edges = new Map(), near = [];
+  for (const t of list) {
+    const g = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]], uv = g.map(uvOf);
+    if (!uv[0]) continue;
+    for (let k = 0; k < 3; k++) {
+      const a = uv[k], b = uv[(k + 1) % 3];
+      const ka = tMesh[t] + ':' + a[0].toFixed(5) + ',' + a[1].toFixed(5), kb = tMesh[t] + ':' + b[0].toFixed(5) + ',' + b[1].toFixed(5);
+      const key = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      const e = edges.get(key);
+      if (e) e.n++; else edges.set(key, {n: 1, a, b, m: tMesh[t]});
+    }
+    let d = 0;
+    for (let a = 0; a < 3; a++) d += ((V[g[0] * 3 + a] + V[g[1] * 3 + a] + V[g[2] * 3 + a]) / 3 - origin[a]) ** 2;
+    near.push({t, g, uv, d});
+  }
+  near.sort((x, y) => x.d - y.d);
+  const border = [...edges.values()].filter(e => e.n === 1);
+  let best = null;
+  const limit = Math.min(near.length, 300), step = Math.max(1, Math.floor(limit / 60));
+  for (let n = 0; n < limit; n += step) {
+    const {t, g, uv} = near[n];
+    const [p, q, r] = g.map(i => [V[i * 3], V[i * 3 + 1], V[i * 3 + 2]]);
+    const a = q.map((v, i) => v - p[i]), b = r.map((v, i) => v - p[i]);
+    const wa = Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
+    const ua = Math.abs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[1][1] - uv[0][1]) * (uv[2][0] - uv[0][0]));
+    if (!(wa > 1e-12 && ua > 1e-14)) continue;
+    const s = Math.sqrt(ua / wa), u = (uv[0][0] + uv[1][0] + uv[2][0]) / 3, v = (uv[0][1] + uv[1][1] + uv[2][1]) / 3;
+    let L = s * rho * 1.5;
+    for (const e of border) {
+      if (e.m !== tMesh[t]) continue;
+      const ex = e.b[0] - e.a[0], ey = e.b[1] - e.a[1];
+      const h = Math.max(0, Math.min(1, ((u - e.a[0]) * ex + (v - e.a[1]) * ey) / (ex * ex + ey * ey || 1)));
+      L = Math.min(L, Math.hypot(u - e.a[0] - ex * h, v - e.a[1] - ey * h));
+    }
+    if (!best || L / s > best.score) best = {t, u, v, s, half: 0.7 * L, score: L / s, gv: g[0]};
+  }
+  return best;
+}
+
+// Repeats (mirror-tiles) the donor patch over the ball at the model's own texel density instead of stretching the rim.
+function tileUV(bl, patch, rho) {
+  const {K, stacks, D} = bl, uv = [];
+  const h = patch.half || 1e-6;
+  const around = Math.max(1, Math.min(K / 4, Math.round(2 * Math.PI * rho * patch.s / (4 * h))));
+  const along = Math.min(stacks / 4, (rho + D) * patch.s / (4 * h));
+  const wave = x => 1 - 4 * Math.abs(x - Math.floor(x) - 0.5);
+  for (let i = 0; i <= stacks; i++) for (let k = 0; k <= K; k++)
+    uv.push(patch.u + h * wave(around * k / K), patch.v + h * wave(along * i / stacks + 0.25));
+  return uv;
+}
+
+// Leg or foot triangles that are cut off from their leg by a gap, and sit closer to the tail, belong to the tail.
+function reclaimTail(groups, T, V, wd) {
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
+  const tails = out.filter(g => g.type === 'tail');
+  if (!tails.length) return out;
+  const sample = (tris, cap) => {
+    const pts = [], st = Math.max(1, Math.floor(tris.length / cap));
+    for (let i = 0; i < tris.length; i += st) for (let k = 0; k < 3; k++) { const v = T[tris[i] * 3 + k] * 3; pts.push(V[v], V[v + 1], V[v + 2]); }
+    return pts;
+  };
+  const dist = (a, b) => {
+    let d = Infinity;
+    for (let i = 0; i < a.length; i += 3) for (let j = 0; j < b.length; j += 3)
+      d = Math.min(d, (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2 + (a[i + 2] - b[j + 2]) ** 2);
+    return Math.sqrt(d);
+  };
+  const tailPts = tails.map(g => sample(g.tris, 500));
+  const isLeg = g => g.type === 'leg' || g.type === 'foot';
+  for (const side of new Set(out.filter(isLeg).map(g => g.side))) {
+    const limb = out.filter(g => isLeg(g) && g.side === side);
+    const par = new Map();
+    const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+    const all = limb.flatMap(g => g.tris);
+    for (const t of all) for (let k = 1; k < 3; k++) par.set(find(wd.ids[T[t * 3 + k]]), find(wd.ids[T[t * 3]]));
+    const comps = new Map();
+    for (const t of all) {
+      const r = find(wd.ids[T[t * 3]]);
+      if (!comps.has(r)) comps.set(r, []);
+      comps.get(r).push(t);
+    }
+    if (comps.size < 2) continue;
+    const sorted = [...comps.values()].sort((a, b) => b.length - a.length);
+    const mainPts = sample(sorted[0], 1000), moved = new Set();
+    for (const comp of sorted.slice(1, 40)) {
+      const pts = sample(comp, 60);
+      const ds = tailPts.map(tp => dist(pts, tp)), best = ds.indexOf(Math.min(...ds));
+      if (ds[best] < 0.5 * dist(pts, mainPts)) for (const t of comp) { moved.add(t); tails[best].tris.push(t); }
+    }
+    if (moved.size) for (const g of limb) g.tris = g.tris.filter(t => !moved.has(t));
+  }
+  return out.filter(g => g.tris.length);
 }
 
 function triangulate(P, B) {
@@ -2591,7 +2714,7 @@ function disposePartsGroup() {
   for (const p of state.parts) {
     p.overlayMat.dispose();
     p.colorMat.dispose();
-    if (p.capMat) p.capMat.dispose();
+    for (const m of p.ballMats || []) m.dispose();
   }
   scene.remove(state.world);
   state.world = null;
@@ -2609,7 +2732,10 @@ function buildParts(an, D) {
   const world = new THREE.Group();
   const parts = [];
 
-  for (const g of an.groups) {
+  let groups = an.groups;
+  try { groups = reclaimTail(groups, T, V, an.wd || weld(V)); } catch (e) { console.warn('Tail check skipped', e); }
+
+  for (const g of groups) {
     const part = {
       key: g.key,
       type: g.type,
@@ -2861,7 +2987,7 @@ function buildParts(an, D) {
     p.colorMat = new THREE.MeshStandardMaterial({color: p.color, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide});
 
     // Ball joints for this part's cut openings; the jagged cut rim is also flattened onto a clean plane.
-    const bPos = [], bUv = [], bCol = [], bIdx = [];
+    const balls = [];
     const rimMap = new Map();
     {
       const px = p.pivot.x, py = p.pivot.y, pz = p.pivot.z, pi = parts.indexOf(p);
@@ -2871,7 +2997,7 @@ function buildParts(an, D) {
         cloud[i + 1] = p.pts[i + 1] - py;
         cloud[i + 2] = p.pts[i + 2] - pz;
       }
-      const depthK = state.params.ballDepth == null ? 1.4 : state.params.ballDepth;
+      const depthK = state.params.ballReach == null ? 0.6 : state.params.ballReach;
       const probe = (o, n, rho) => {
         const wx = o[0] + px, wy = o[1] + py, wz = o[2] + pz;
         const lim2 = (3 * rho) ** 2, tmax = 8 * rho;
@@ -2892,28 +3018,16 @@ function buildParts(an, D) {
       const loops = depthK <= 0 ? [] : (loopsByPart[pi] || []).filter(l => l.length >= 8).sort((x, y) => y.length - x.length).slice(0, 4);
       for (const loop of loops) {
         const st = Math.max(1, Math.floor(loop.length / 160));
-        const pts = [], attrs = [];
+        const pts = [];
         for (let i = 0; i < loop.length; i += st) {
           const gv = rep[loop[i]];
-          let lo = 0, hi = vOffset.length - 1;
-          while (lo < hi) {
-            const mid = (lo + hi + 1) >> 1;
-            if (vOffset[mid] <= gv) lo = mid; else hi = mid - 1;
-          }
-          const g2 = meshes[lo].geometry, uv2 = g2.attributes.uv, c2 = g2.attributes.color, lv = gv - vOffset[lo];
           pts.push([V[gv * 3] - px, V[gv * 3 + 1] - py, V[gv * 3 + 2] - pz]);
-          attrs.push({
-            u: uv2 ? uv2.getX(lv) : 0, v: uv2 ? uv2.getY(lv) : 0,
-            c: c2 ? [c2.getComponent(lv, 0), c2.getComponent(lv, 1), c2.getComponent(lv, 2)] : [1, 1, 1]
-          });
         }
-        const bl = makeBall(pts, attrs, cloud, probe, depthK);
+        const bl = makeBall(pts, null, cloud, probe, depthK);
         if (!bl) continue;
-        const base = bPos.length / 3;
-        for (const v of bl.pos) bPos.push(v);
-        for (const v of bl.uv) bUv.push(v);
-        for (const v of bl.col) bCol.push(v);
-        for (const i of bl.idx) bIdx.push(base + i);
+        containBall(bl, V, T, D.nT, px, py, pz);
+        bl.patch = donorPatch(p.tris, T, V, tMesh, vOffset, meshes, [bl.plane.o[0] + px, bl.plane.o[1] + py, bl.plane.o[2] + pz], bl.plane.rho);
+        balls.push(bl);
         // trim: pull the rim vertices onto the cut plane so the edge is a clean ring instead of a zigzag
         const {o, n, rho} = bl.plane;
         for (const w of loop) {
@@ -3002,21 +3116,33 @@ function buildParts(an, D) {
       if (!p.capSource || list.length > p.capSource.n) p.capSource = {mat: orig, n: list.length, mi};
     }
 
-    const useCol = !!(p.capSource && p.capSource.mat && p.capSource.mat.vertexColors);
-    if (bPos.length) {
+    for (const bl of balls) {
+      const patch = bl.patch;
       const cgeo = new THREE.BufferGeometry();
-      cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bPos), 3));
-      cgeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bUv), 2));
-      if (useCol) cgeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bCol), 3));
-      cgeo.setIndex(new THREE.BufferAttribute(bPos.length / 3 < 65536 ? new Uint16Array(bIdx) : new Uint32Array(bIdx), 1));
+      cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bl.pos), 3));
+      cgeo.setIndex(bl.idx);
+      let srcMat = p.capSource && p.capSource.mat;
+      if (patch) {
+        const t = patch.t, src = meshes[tMesh[t]];
+        srcMat = Array.isArray(src.material) ? src.material[tMat[t]] || src.material[0] : src.material;
+        cgeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(tileUV(bl, patch, bl.plane.rho)), 2));
+      }
+      if (srcMat && srcMat.vertexColors) {
+        const gv = patch ? patch.gv : T[p.tris[0] * 3];
+        let m = vOffset.length - 1;
+        while (vOffset[m] > gv) m--;
+        const col = meshes[m].geometry.attributes.color;
+        const c = col ? [0, 1, 2].map(a => col.getComponent(gv - vOffset[m], a)) : [1, 1, 1];
+        cgeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bl.pos.length).map((_, i) => c[i % 3]), 3));
+      }
       cgeo.computeVertexNormals();
       cgeo.computeBoundingSphere();
-      const srcMat = p.capSource && p.capSource.mat;
-      p.capMat = srcMat && srcMat.clone ? srcMat.clone() : new THREE.MeshStandardMaterial({color: materialColor(srcMat), roughness: 0.85, metalness: 0});
-      p.capMat.side = THREE.DoubleSide;
-      const cmesh = new THREE.Mesh(cgeo, p.capMat);
+      const mat = srcMat && srcMat.clone ? srcMat.clone() : new THREE.MeshStandardMaterial({color: materialColor(srcMat), roughness: 0.85, metalness: 0});
+      mat.side = THREE.DoubleSide;
+      (p.ballMats || (p.ballMats = [])).push(mat);
+      const cmesh = new THREE.Mesh(cgeo, mat);
       cmesh.userData.part = p;
-      cmesh.userData.orig = p.capMat;
+      cmesh.userData.orig = mat;
       const coverlay = new THREE.Mesh(cgeo, p.overlayMat);
       coverlay.raycast = () => {};
       coverlay.renderOrder = 2;
