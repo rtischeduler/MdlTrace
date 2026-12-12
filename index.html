@@ -2311,6 +2311,81 @@ function splitFar(groups, T, V, H) {
   return out.filter(g => g.tris.length);
 }
 
+// The outlines of every opening made by splitting the model into parts: edges a part uses once but the whole model
+// uses more than once. Holes that were already in the model are left alone.
+function openRims(tris, T, V, ids, count, uses) {
+  const gap = (a, b) => Math.hypot(V[a * 3] - V[b * 3], V[a * 3 + 1] - V[b * 3 + 1], V[a * 3 + 2] - V[b * 3 + 2]);
+  const key = (a, b) => a < b ? a * count + b : b * count + a;
+  const mine = new Map();
+  for (const t of tris) for (let k = 0; k < 3; k++) {
+    const g = T[t * 3 + k], h = T[t * 3 + (k + 1) % 3];
+    if (ids[g] === ids[h]) continue;
+    const e = key(ids[g], ids[h]), found = mine.get(e);
+    if (found) found.n++;
+    else mine.set(e, {n: 1, from: h, to: g});
+  }
+  const edges = [];
+  for (const [e, v] of mine) if (v.n === 1 && uses.get(e) > 1) edges.push(v);
+  const next = new Map(), entered = new Set();
+  for (const e of edges) {
+    const a = ids[e.from];
+    if (!next.has(a)) next.set(a, []);
+    next.get(a).push(e);
+    entered.add(ids[e.to]);
+  }
+  const used = new Set(), loops = [];
+  const walk = first => {
+    const loop = [];
+    for (let e = first; e;) {
+      used.add(e);
+      loop.push(e.from);
+      const at = ids[e.to], step = (next.get(at) || []).find(o => !used.has(o));
+      if (!step && at !== ids[first.from]) loop.push(e.to);
+      e = step;
+    }
+    if (loop.length < 3) return;
+    let length = 0, last = loop[loop.length - 1];
+    for (const g of loop) { length += gap(last, g); last = g; }
+    if (gap(loop[0], loop[loop.length - 1]) <= 0.34 * length) loops.push(loop);
+  };
+  for (const e of edges) if (!used.has(e) && !entered.has(ids[e.from])) walk(e);
+  for (const e of edges) if (!used.has(e)) walk(e);
+  return loops;
+}
+
+// A lid that starts exactly on the opening's own vertices and closes it, textured by mirror-repeating the donor patch.
+function makeLid(rim, patch) {
+  const n = rim.length;
+  const c = [0, 1, 2].map(d => rim.reduce((s, p) => s + p[d], 0) / n);
+  const radius = rim.reduce((s, p) => s + Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]), 0) / n;
+  const h = patch && patch.half || 0;
+  const scale = h ? patch.s / (4 * h) : 0;
+  const rings = Math.max(2, Math.min(8, Math.ceil(radius * scale * 4)));
+  const wave = x => 1 - 4 * Math.abs(x - Math.floor(x) - 0.5);
+  const arc = [0];
+  for (let i = 1; i <= n; i++) arc.push(arc[i - 1] + Math.hypot(...[0, 1, 2].map(d => rim[i % n][d] - rim[i - 1][d])));
+  const pos = [], uv = [], idx = [];
+  for (let r = 0; r < rings; r++) {
+    const f = 1 - r / rings;
+    for (let i = 0; i < n; i++) {
+      pos.push(...[0, 1, 2].map(d => c[d] + (rim[i][d] - c[d]) * f));
+      if (h) uv.push(patch.u + h * wave(Math.min(arc[i], arc[n] - arc[i]) * scale), patch.v + h * wave(radius * (1 - f) * scale + 0.25));
+    }
+  }
+  const mid = rings * n;
+  pos.push(...c);
+  if (h) uv.push(patch.u, patch.v);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    for (let r = 0; r + 1 < rings; r++) {
+      const a = r * n + i, b = r * n + j;
+      idx.push(a, b, a + n, b, b + n, a + n);
+    }
+    idx.push((rings - 1) * n + i, (rings - 1) * n + j, mid);
+  }
+  return {pos, idx, patch: h ? patch : null, uv: h ? uv : null};
+}
+
 function triangulate(P, B) {
   const n = P.length;
   let nx = 0, ny = 0, nz = 0;
@@ -3723,6 +3798,13 @@ function buildParts(an, D) {
   };
   const tailVerts = weldSet(['tail']), legVerts = weldSet(['leg', 'foot']);
 
+  const edgeUses = new Map();
+  if (an.wd) for (let t = 0; t < D.nT; t++) for (let k = 0; k < 3; k++) {
+    const a = an.wd.ids[T[t * 3 + k]], b = an.wd.ids[T[t * 3 + (k + 1) % 3]];
+    const e = a < b ? a * an.wd.count + b : b * an.wd.count + a;
+    edgeUses.set(e, (edgeUses.get(e) || 0) + 1);
+  }
+
   for (const p of parts) {
     p.group = new THREE.Group();
     p.group.name = p.label;
@@ -3786,6 +3868,15 @@ function buildParts(an, D) {
           if (Math.abs(d) <= 0.35 * rho && !rimMap.has(w)) rimMap.set(w, [x - d * n[0], y - d * n[1], z - d * n[2]]);
         }
       }
+    }
+
+    let shared = null, seen = 0;
+    if (an.wd) for (const loop of openRims(p.tris, T, V, an.wd.ids, an.wd.count, edgeUses).sort((x, y) => y.length - x.length)) {
+      const rim = loop.map(gv => rimMap.get(an.wd.ids[gv]) || [V[gv * 3] - p.pivot.x, V[gv * 3 + 1] - p.pivot.y, V[gv * 3 + 2] - p.pivot.z]);
+      const c = [0, 1, 2].map(d => loop.reduce((sum, gv) => sum + V[gv * 3 + d], 0) / loop.length);
+      const radius = loop.reduce((sum, gv) => sum + Math.hypot(V[gv * 3] - c[0], V[gv * 3 + 1] - c[1], V[gv * 3 + 2] - c[2]), 0) / loop.length;
+      if (seen++ < 8 || !shared) shared = donorPatch(p.tris, T, V, tMesh, vOffset, meshes, c, Math.max(radius, 1e-4));
+      balls.push(makeLid(rim, shared));
     }
 
     const buckets = new Map();
@@ -3874,7 +3965,7 @@ function buildParts(an, D) {
       if (patch) {
         const t = patch.t, src = meshes[tMesh[t]];
         srcMat = Array.isArray(src.material) ? src.material[tMat[t]] || src.material[0] : src.material;
-        cgeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(tileUV(bl, patch, bl.plane.rho)), 2));
+        cgeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bl.uv || tileUV(bl, patch, bl.plane.rho)), 2));
       }
       if (srcMat && srcMat.vertexColors) {
         const gv = patch ? patch.gv : T[p.tris[0] * 3];
@@ -4007,6 +4098,7 @@ function poseT(parts, fx, fz) {
   const right = new THREE.Vector3(-fz, 0, fx).normalize();
   const back = new THREE.Vector3(-fx, 0, -fz).normalize();
   const chain = ['arm', 'leg', 'tail', 'wing'];
+  const longTail = parts.filter(p => p.type === 'tail').length >= 6;
   const visit = p => {
     p.group.updateWorldMatrix(true, true);
     const at = p.group.getWorldPosition(new THREE.Vector3());
@@ -4021,7 +4113,7 @@ function poseT(parts, fx, fz) {
       const side = p.side ? (p.side === 'R' ? 1 : -1) : Math.sign(from.dot(right)) || 1;
       aim = right.clone().multiplyScalar(side);
     } else if (p.type === 'leg') aim = up.clone().negate();
-    else if (p.type === 'tail') aim = back;
+    else if (p.type === 'tail' && !(longTail && p.idx <= 2)) aim = back;
     // Feet keep facing the way they were modelled, so the soles stay level. Head, neck and body are not touched.
     const level = p.type === 'foot';
     if (level || (aim && from.lengthSq() > 1e-8)) {
@@ -4041,12 +4133,13 @@ function straightenTail(parts, fx, fz) {
   const tails = parts.filter(p => p.type === 'tail').sort((a, b) => a.idx - b.idx);
   if (!tails.length) return;
   const back = new THREE.Vector3(-fx, 0, -fz).normalize();
-  const root = tails[0];
+  const root = tails.length >= 6 ? tails.find(p => p.idx > 2) || tails[0] : tails[0];
   for (let pass = 0; pass < 2; pass++) {
     root.group.updateWorldMatrix(true, true);
     const at = root.group.getWorldPosition(new THREE.Vector3());
     let tip = null, far = 0;
     for (const p of tails) {
+      if (p.idx < root.idx) continue;
       const c = p.body.localToWorld(p.centroid.clone().sub(p.pivot));
       const d = c.distanceTo(at);
       if (d > far) { far = d; tip = c; }
