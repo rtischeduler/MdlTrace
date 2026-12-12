@@ -1671,6 +1671,83 @@ function reclaimTail(groups, T, V, wd, minGap) {
   return out.filter(g => g.tris.length);
 }
 
+// Last check on every part, rigged or not: a part may not be two clumps with empty space between them. Each stray
+// clump goes to whichever part it is actually beside, or becomes its own part when it is beside nothing.
+function splitFar(groups, T, V, H) {
+  const gap = 0.035 * H;
+  const clumps = [];
+  groups.forEach((g, gi) => {
+    if (g.type === 'dorsal' || g.type === 'prop') return;
+    const par = new Map(), owner = [];
+    const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+    for (const t of g.tris) {
+      const [a, b, c] = [0, 1, 2].map(k => T[t * 3 + k] * 3);
+      const long = Math.max(...[[a, b], [b, c], [c, a]].map(([p, q]) => Math.hypot(V[p] - V[q], V[p + 1] - V[q + 1], V[p + 2] - V[q + 2])));
+      const n = Math.max(1, Math.min(12, Math.ceil(long / gap)));
+      let first = null;
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+        const key = [0, 1, 2].map(d => Math.floor((V[a + d] * i + V[b + d] * j + V[c + d] * (n - i - j)) / n / gap)).join();
+        const r = find(key);
+        if (first === null) first = r; else par.set(r, find(first));
+      }
+      owner.push([t, first]);
+    }
+    for (const key of [...par.keys()]) {
+      const [x, y, z] = key.split(',').map(Number);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+        const o = (x + i) + ',' + (y + j) + ',' + (z + k);
+        if (par.has(o)) par.set(find(o), find(key));
+      }
+    }
+    const map = new Map();
+    for (const [t, key] of owner) {
+      const r = find(key);
+      if (!map.has(r)) map.set(r, []);
+      map.get(r).push(t);
+    }
+    for (const tris of map.values()) {
+      const pts = [], st = Math.max(1, Math.floor(tris.length / 150));
+      for (let i = 0; i < tris.length; i += st) for (let k = 0; k < 3; k++) { const v = T[tris[i] * 3 + k] * 3; pts.push(V[v], V[v + 1], V[v + 2]); }
+      clumps.push({gi, tris, pts});
+    }
+  });
+  const dist = (a, b) => {
+    let d = Infinity;
+    for (let i = 0; i < a.length; i += 3) for (let j = 0; j < b.length; j += 3)
+      d = Math.min(d, (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2 + (a[i + 2] - b[j + 2]) ** 2);
+    return Math.sqrt(d);
+  };
+  // Each part keeps one clump: a foot the one by its leg, a tail segment the one by the rest of the tail,
+  // anything else its biggest.
+  const main = new Map();
+  for (const gi of new Set(clumps.map(c => c.gi))) {
+    const g = groups[gi], mine = clumps.filter(c => c.gi === gi);
+    const kin = clumps.filter(c => c.gi !== gi && (g.type === 'foot' ? groups[c.gi].type === 'leg' && groups[c.gi].side === g.side : g.type === 'tail' && groups[c.gi].type === 'tail'));
+    const score = c => kin.length ? -Math.round(Math.min(...kin.map(k => dist(c.pts, k.pts))) / gap) : 0;
+    main.set(gi, mine.map(c => [c, score(c)]).sort((x, y) => y[1] - x[1] || y[0].tris.length - x[0].tris.length)[0][0]);
+  }
+  const out = groups.map((g, gi) => ({...g, tris: main.has(gi) ? main.get(gi).tris.slice() : Array.from(g.tris)}));
+  const anchors = [...main.values()];
+  let loose = clumps.filter(c => main.get(c.gi) !== c), extra = 0;
+  for (let grew = true; grew;) {
+    grew = false;
+    loose = loose.filter(c => {
+      let best = null, bd = 2 * gap;
+      for (const a of anchors) { const d = dist(c.pts, a.pts); if (d < bd) { bd = d; best = a; } }
+      if (!best) return true;
+      for (const t of c.tris) out[best.gi].tris.push(t);
+      anchors.push({gi: best.gi, pts: c.pts});
+      grew = true;
+      return false;
+    });
+  }
+  for (const c of loose) {
+    const g = groups[c.gi], idx = 90 + ++extra;
+    out.push({...g, key: 'prop|' + (g.side || '') + '|' + idx, type: 'prop', idx, tris: c.tris});
+  }
+  return out;
+}
+
 function triangulate(P, B) {
   const n = P.length;
   let nx = 0, ny = 0, nz = 0;
@@ -2793,6 +2870,7 @@ function buildParts(an, D) {
     const wd = an.wd || weld(V);
     // A rig is trusted unless the gap is large.
     groups = reclaimTail(cutBridges(groups, T, V, wd, H), T, V, wd, an.rigUsed ? 0.05 * H : 0);
+    groups = splitFar(groups, T, V, H);
   } catch (e) { console.warn('Tail check skipped', e); }
 
   for (const g of groups) {
