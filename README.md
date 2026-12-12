@@ -17,3 +17,7 @@ Blocky or kitbashed models (Roblox avatars, for example) are made of separate pi
 ## Interface
 
 Models, Parts and Tune tabs live in the left panel; tools sit on the viewport and display options are in the Options menu.
+
+## Smooth joints
+
+Vertices near each seam follow the neighbouring part by up to half, fading out smoothly, so moving or rotating a part bends the area around its joint instead of leaving a ripped edge. Part geometry is indexed and cap building has a global time budget, and Tune → Performance (Auto / Always light / Full detail) controls how much work huge models get.

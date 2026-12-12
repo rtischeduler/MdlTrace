@@ -180,6 +180,15 @@ details[open]>summary{margin-bottom:8px}
           <p class="hint">If head and tail come out swapped, change the facing direction.</p>
         </section>
         <section class="card">
+          <h2>Performance</h2>
+          <select id="perf">
+            <option value="auto">Auto (light on huge models)</option>
+            <option value="light">Always light</option>
+            <option value="full">Full detail</option>
+          </select>
+          <p class="hint">Light mode skips seam caps and crease snapping so very complex models stay responsive.</p>
+        </section>
+        <section class="card">
           <h2>Detection tuning</h2>
           <div id="tuning" style="display:flex;flex-direction:column;gap:8px"></div>
           <button id="defaults" type="button">Restore defaults</button>
@@ -301,10 +310,12 @@ const el = {
   view: $('#view'), msg: $('#msg'), bar: $('#bar i'), empty: $('#empty'),
   parts: $('#parts'), partsNote: $('#partsNote'), modelName: $('#modelName'),
   inspector: $('#inspector'), kv: $('#kv'), resetPart: $('#resetPart'), deselect: $('#deselect'),
-  up: $('#up'), fwd: $('#fwd'), tuning: $('#tuning'), defaults: $('#defaults'),
+  up: $('#up'), fwd: $('#fwd'), perf: $('#perf'), tuning: $('#tuning'), defaults: $('#defaults'),
   space: $('#space'), snap: $('#snap'), colors: $('#colors'), joints: $('#joints'), resetPose: $('#resetPose')
 };
 
+window.addEventListener('error', e => say('Error: ' + (e.message || 'something went wrong'), 'bad'));
+window.addEventListener('unhandledrejection', e => say('Error: ' + ((e.reason && e.reason.message) || e.reason), 'bad'));
 const tabBtns = [...document.querySelectorAll('[data-tab]')];
 function showTab(name) {
   for (const b of tabBtns) b.classList.toggle('on', b.dataset.tab === name);
@@ -377,6 +388,7 @@ resize();
 (function loop() {
   requestAnimationFrame(loop);
   orbit.update();
+  if (poseChanged()) updateBlend();
   renderer.render(scene, camera);
 })();
 
@@ -923,10 +935,11 @@ function rawPieces(T, nV, M) {
   return {out, n: seen.size};
 }
 
-function pieces(T, wd, tMesh, M, nV) {
+function pieces(T, wd, tMesh, M, nV, edgeOk) {
   // Separate parts normally own separate vertices; use that when it gives sensibly large pieces.
   const raw = rawPieces(T, nV, M);
   if (raw.n >= 2 && raw.n <= Math.max(8, M / 20)) return raw.out;
+  if (!edgeOk) return raw.n >= 2 ? raw.out : wd && components(T, wd.ids, wd.count, M);
   const ids = wd.ids, cnt = wd.count;
   const key = (t, i) => {
     let a = ids[T[t * 3 + i]], b = ids[T[t * 3 + (i + 1) % 3]];
@@ -1352,7 +1365,7 @@ function cutLoops(T, wd, owner, M, partCount) {
   return result;
 }
 
-function triangulate(P) {
+function triangulate(P, B) {
   const n = P.length;
   let nx = 0, ny = 0, nz = 0;
   for (let i = 0; i < n; i++) {
@@ -1382,11 +1395,13 @@ function triangulate(P) {
   const out = [];
   const idx = [];
   for (let i = 0; i < n; i++) idx.push(i);
-  let budget = 6e6;
+  let budget = Math.min(6e6, B ? B.left : 6e6);
+  const b0 = budget;
   while (idx.length > 3) {
     const L = idx.length;
     let found = false;
     for (let i = 0; i < L && budget > 0; i++) {
+      budget--;
       const a = idx[(i + L - 1) % L], b = idx[i], c = idx[(i + 1) % L];
       const cr = (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
       if (cr <= 1e-12) continue;
@@ -1412,10 +1427,12 @@ function triangulate(P) {
     }
     if (!found) {
       for (let i = 1; i + 1 < idx.length; i++) out.push(idx[0], idx[i], idx[i + 1]);
+      if (B) B.left -= b0 - budget;
       return out;
     }
   }
   if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
+  if (B) B.left -= b0 - budget;
   return out;
 }
 
@@ -1844,7 +1861,7 @@ function analyze(D, P, fwdOpt) {
   const wd = weld(V);
   const comp = components(T, wd.ids, wd.count, M);
   let piece = comp;
-  if (M <= 250000) try { piece = pieces(T, wd, D.tMesh, M, nV); } catch (e) { console.warn('Piece detection skipped', e); }
+  if (M <= 600000) try { piece = pieces(T, wd, D.tMesh, M, nV, !P.heavy && M <= 250000); } catch (e) { console.warn('Piece detection skipped', e); }
 
   let rigRes = null;
   if (P.rigMode && D.bones && D.bones.length) try {
@@ -2479,15 +2496,20 @@ function buildParts(an, D) {
       parent: null,
       meshes: []
     };
-    const pts = new Float32Array(g.tris.length * 9);
+    const step = Math.max(1, Math.floor(g.tris.length / 4000));
+    const pts = new Float32Array(Math.ceil(g.tris.length / step) * 9);
     let c = 0;
     const cen = new THREE.Vector3();
-    for (const t of g.tris) {
+    for (let ti = 0; ti < g.tris.length; ti++) {
+      const t = g.tris[ti];
+      const keep = ti % step === 0;
       for (let k = 0; k < 3; k++) {
         const gv = T[t * 3 + k] * 3;
-        pts[c++] = V[gv];
-        pts[c++] = V[gv + 1];
-        pts[c++] = V[gv + 2];
+        if (keep) {
+          pts[c++] = V[gv];
+          pts[c++] = V[gv + 1];
+          pts[c++] = V[gv + 2];
+        }
         cen.x += V[gv];
         cen.y += V[gv + 1];
         cen.z += V[gv + 2];
@@ -2503,7 +2525,9 @@ function buildParts(an, D) {
   parts.forEach((p, pi) => {
     for (const t of p.tris) owner[t] = pi;
   });
-  const loopsByPart = an.wd ? cutLoops(T, an.wd, owner, D.nT, parts.length) : parts.map(() => []);
+  let loopsByPart = parts.map(() => []);
+  if (an.wd && !state.heavy) try { loopsByPart = cutLoops(T, an.wd, owner, D.nT, parts.length); } catch (e) { console.warn('Caps skipped', e); }
+  const capBudget = {left: 2.5e7};
   const rep = new Int32Array(an.wd ? an.wd.count : 0).fill(-1);
   if (an.wd) for (let i = 0; i < D.nV; i++) if (rep[an.wd.ids[i]] < 0) rep[an.wd.ids[i]] = i;
 
@@ -2615,28 +2639,35 @@ function buildParts(an, D) {
   // A joint sits where its part meets its parent: the centre of the welded vertices they share.
   if (an.wd) {
     const ids = an.wd.ids;
-    for (const p of parts) {
+    const markS = new Int32Array(an.wd.count).fill(-1);
+    const seenS = new Int32Array(an.wd.count).fill(-1);
+    for (let pi = 0; pi < parts.length; pi++) {
+      const p = parts[pi];
       if (!p.parent) continue;
-      const mark = new Uint8Array(an.wd.count);
-      for (const t of p.parent.tris) for (let k = 0; k < 3; k++) mark[ids[T[t * 3 + k]]] = 1;
-      const seen = new Uint8Array(an.wd.count);
+      for (const t of p.parent.tris) for (let k = 0; k < 3; k++) markS[ids[T[t * 3 + k]]] = pi;
       const sum = new THREE.Vector3();
+      const shared = [];
       let n = 0;
       for (const t of p.tris) {
         for (let k = 0; k < 3; k++) {
           const gv = T[t * 3 + k];
           const w = ids[gv];
-          if (mark[w] && !seen[w]) {
-            seen[w] = 1;
+          if (markS[w] === pi && seenS[w] !== pi) {
+            seenS[w] = pi;
             sum.x += V[gv * 3];
             sum.y += V[gv * 3 + 1];
             sum.z += V[gv * 3 + 2];
+            shared.push(gv);
             n++;
           }
         }
       }
       if (n >= 3) {
         p.pivot = sum.divideScalar(n);
+        const st = Math.max(1, Math.floor(n / 150));
+        const sm = [];
+        for (let i = 0; i < n; i += st) sm.push(V[shared[i] * 3], V[shared[i] * 3 + 1], V[shared[i] * 3 + 2]);
+        p.seam = Float32Array.from(sm);
         continue;
       }
       // Loose pieces share no vertices: put the joint where the part comes closest to its parent.
@@ -2659,7 +2690,12 @@ function buildParts(an, D) {
       const take = Math.max(3, Math.ceil(ds.length * 0.06));
       const cp = new THREE.Vector3();
       for (let i = 0; i < take && i < ds.length; i++) cp.add(new THREE.Vector3(sp[ds[i][1]], sp[ds[i][1] + 1], sp[ds[i][1] + 2]));
-      if (ds.length) p.pivot = cp.divideScalar(Math.min(take, ds.length));
+      if (ds.length) {
+        p.pivot = cp.divideScalar(Math.min(take, ds.length));
+        const sm = [];
+        for (let i = 0; i < Math.max(take, 12) && i < ds.length; i++) sm.push(sp[ds[i][1]], sp[ds[i][1] + 1], sp[ds[i][1] + 2]);
+        p.seam = Float32Array.from(sm);
+      }
     }
   }
 
@@ -2670,6 +2706,9 @@ function buildParts(an, D) {
     }
   }
 
+  const gstamp = new Int32Array(D.nV).fill(-1);
+  const gmap = new Int32Array(D.nV);
+  let stampId = 0;
   const markerSize = 0.11;
   const sphereGeo = new THREE.SphereGeometry(markerSize, 12, 8);
 
@@ -2700,33 +2739,46 @@ function buildParts(an, D) {
       const sg = src.geometry;
       const uv = sg.attributes.uv;
       const col = sg.attributes.color;
-      const n = list.length * 3;
-      const pos = new Float32Array(n * 3);
-      const nor = new Float32Array(n * 3);
-      const uvs = uv ? new Float32Array(n * 2) : null;
-      const cols = col ? new Float32Array(n * col.itemSize) : null;
-      let i = 0;
+      const st0 = stampId++;
+      let nv = 0;
+      for (const t of list) for (let v = 0; v < 3; v++) {
+        const gv = T[t * 3 + v];
+        if (gstamp[gv] !== st0) { gstamp[gv] = st0; nv++; }
+      }
+      const pos = new Float32Array(nv * 3);
+      const nor = new Float32Array(nv * 3);
+      const uvs = uv ? new Float32Array(nv * 2) : null;
+      const cols = col ? new Float32Array(nv * col.itemSize) : null;
+      const index = nv < 65536 ? new Uint16Array(list.length * 3) : new Uint32Array(list.length * 3);
+      const st1 = stampId++;
+      let i = 0, ii = 0;
       for (const t of list) {
         for (let v = 0; v < 3; v++) {
           const gv = T[t * 3 + v];
-          pos[i * 3] = V[gv * 3] - p.pivot.x;
-          pos[i * 3 + 1] = V[gv * 3 + 1] - p.pivot.y;
-          pos[i * 3 + 2] = V[gv * 3 + 2] - p.pivot.z;
-          nor[i * 3] = N[gv * 3];
-          nor[i * 3 + 1] = N[gv * 3 + 1];
-          nor[i * 3 + 2] = N[gv * 3 + 2];
-          const lv = gv - vOffset[mi];
-          if (uvs) {
-            uvs[i * 2] = uv.getX(lv);
-            uvs[i * 2 + 1] = uv.getY(lv);
+          if (gstamp[gv] !== st1) {
+            gstamp[gv] = st1;
+            gmap[gv] = i;
+            pos[i * 3] = V[gv * 3] - p.pivot.x;
+            pos[i * 3 + 1] = V[gv * 3 + 1] - p.pivot.y;
+            pos[i * 3 + 2] = V[gv * 3 + 2] - p.pivot.z;
+            nor[i * 3] = N[gv * 3];
+            nor[i * 3 + 1] = N[gv * 3 + 1];
+            nor[i * 3 + 2] = N[gv * 3 + 2];
+            const lv = gv - vOffset[mi];
+            if (uvs) {
+              uvs[i * 2] = uv.getX(lv);
+              uvs[i * 2 + 1] = uv.getY(lv);
+            }
+            if (cols) for (let a = 0; a < col.itemSize; a++) cols[i * col.itemSize + a] = col.getComponent(lv, a);
+            i++;
           }
-          if (cols) for (let a = 0; a < col.itemSize; a++) cols[i * col.itemSize + a] = col.getComponent(lv, a);
-          i++;
+          index[ii++] = gmap[gv];
         }
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setIndex(new THREE.BufferAttribute(index, 1));
       if (uvs) geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       if (cols) geo.setAttribute('color', new THREE.BufferAttribute(cols, col.itemSize));
       if (!hasN[mi]) geo.computeVertexNormals();
@@ -2752,7 +2804,7 @@ function buildParts(an, D) {
         const r = rep[w] * 3;
         return [V[r] - p.pivot.x, V[r + 1] - p.pivot.y, V[r + 2] - p.pivot.z];
       });
-      const tri = triangulate(pts);
+      const tri = triangulate(pts, capBudget);
       for (const i of tri) capPos.push(pts[i][0], pts[i][1], pts[i][2]);
     }
     if (capPos.length) {
@@ -2795,7 +2847,12 @@ function buildParts(an, D) {
     }
   }
   world.updateMatrixWorld(true);
-  for (const p of parts) p.rest = {pos: p.group.position.clone()};
+  for (const p of parts) {
+    p.rest = {pos: p.group.position.clone()};
+    p.restWorld = p.body.matrixWorld.clone();
+    p.restInv = p.restWorld.clone().invert();
+  }
+  try { setupBlend(parts, H); } catch (e) { console.warn('Joint blending skipped', e); }
 
   scene.add(world);
   state.world = world;
@@ -2805,6 +2862,122 @@ function buildParts(an, D) {
   frame();
   renderPartList();
   return parts;
+}
+
+// Joint blending: vertices near a seam follow their neighbour part by up to half, fading smoothly to nothing, so a
+// moved or rotated part stays connected to its parent through a soft bend instead of showing a ripped edge.
+function setupBlend(parts, H) {
+  const idxOf = new Map(parts.map((q, i) => [q, i]));
+  const info = new Map();
+  const work = (X, Y, S, R, bb) => {
+    for (const m of X.meshes) {
+      const arr = m.geometry.attributes.position.array;
+      const nv = arr.length / 3;
+      let u = info.get(m);
+      if (!u) info.set(m, u = {w: new Float32Array(nv), p: new Int32Array(nv).fill(-1)});
+      const ox = X.pivot.x, oy = X.pivot.y, oz = X.pivot.z, R2 = R * R;
+      for (let i = 0; i < nv; i++) {
+        const x = arr[i * 3] + ox, y = arr[i * 3 + 1] + oy, z = arr[i * 3 + 2] + oz;
+        if (x < bb[0] - R || x > bb[3] + R || y < bb[1] - R || y > bb[4] + R || z < bb[2] - R || z > bb[5] + R) continue;
+        let bd = Infinity;
+        for (let j = 0; j < S.length; j += 3) {
+          const d = (x - S[j]) ** 2 + (y - S[j + 1]) ** 2 + (z - S[j + 2]) ** 2;
+          if (d < bd) bd = d;
+        }
+        if (bd >= R2) continue;
+        const t = Math.max(0, (Math.sqrt(bd) / R - 0.12) / 0.88);
+        const w = 0.5 * (1 - t * t * (3 - 2 * t));
+        if (w > u.w[i]) { u.w[i] = w; u.p[i] = idxOf.get(Y); }
+      }
+    }
+  };
+  for (const p of parts) {
+    if (!p.parent || !p.seam || p.seam.length < 3) continue;
+    const S = p.seam;
+    const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    let mx = 0, my = 0, mz = 0;
+    const n = S.length / 3;
+    for (let j = 0; j < S.length; j += 3) {
+      for (let k = 0; k < 3; k++) {
+        if (S[j + k] < bb[k]) bb[k] = S[j + k];
+        if (S[j + k] > bb[k + 3]) bb[k + 3] = S[j + k];
+      }
+      mx += S[j]; my += S[j + 1]; mz += S[j + 2];
+    }
+    mx /= n; my /= n; mz /= n;
+    let rr = 0;
+    for (let j = 0; j < S.length; j += 3) rr = Math.max(rr, Math.hypot(S[j] - mx, S[j + 1] - my, S[j + 2] - mz));
+    const R = Math.min(0.3 * H, Math.max(0.04 * H, 1.1 * rr + 0.02 * H));
+    work(p, p.parent, S, R, bb);
+    work(p.parent, p, S, R, bb);
+  }
+  for (const p of parts) {
+    const groups = [];
+    for (const m of p.meshes) {
+      const u = info.get(m);
+      if (!u) continue;
+      const arr = m.geometry.attributes.position.array;
+      const by = new Map();
+      for (let i = 0; i < u.p.length; i++) {
+        if (u.p[i] < 0) continue;
+        let g = by.get(u.p[i]);
+        if (!g) by.set(u.p[i], g = {partner: parts[u.p[i]], idx: [], w: []});
+        g.idx.push(i);
+        g.w.push(u.w[i]);
+      }
+      const list = [];
+      for (const g of by.values()) {
+        const rest = new Float32Array(g.idx.length * 3);
+        g.idx.forEach((v, k) => { rest[k * 3] = arr[v * 3]; rest[k * 3 + 1] = arr[v * 3 + 1]; rest[k * 3 + 2] = arr[v * 3 + 2]; });
+        list.push({partner: g.partner, idx: Int32Array.from(g.idx), w: Float32Array.from(g.w), rest});
+      }
+      if (list.length) {
+        m.userData.blend = list;
+        m.frustumCulled = false;
+        groups.push(m);
+      }
+    }
+    p.blendMeshes = groups;
+  }
+}
+
+const _ia = new THREE.Matrix4(), _K = new THREE.Matrix4();
+function updateBlend() {
+  state.world.updateMatrixWorld(true);
+  for (const p of state.parts) {
+    if (!p.blendMeshes || !p.blendMeshes.length) continue;
+    _ia.copy(p.body.matrixWorld).invert();
+    for (const m of p.blendMeshes) {
+      const arr = m.geometry.attributes.position.array;
+      for (const g of m.userData.blend) {
+        _K.copy(_ia).multiply(g.partner.body.matrixWorld).multiply(g.partner.restInv).multiply(p.restWorld);
+        const e = _K.elements, r = g.rest, w = g.w, ix = g.idx;
+        for (let k = 0; k < ix.length; k++) {
+          const x = r[k * 3], y = r[k * 3 + 1], z = r[k * 3 + 2], a = w[k], j = ix[k] * 3;
+          arr[j] = x + a * (e[0] * x + e[4] * y + e[8] * z + e[12] - x);
+          arr[j + 1] = y + a * (e[1] * x + e[5] * y + e[9] * z + e[13] - y);
+          arr[j + 2] = z + a * (e[2] * x + e[6] * y + e[10] * z + e[14] - z);
+        }
+      }
+      m.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+}
+let poseSig = null;
+function poseChanged() {
+  const parts = state.parts;
+  if (!parts.length) return false;
+  state.world.updateMatrixWorld(true);
+  if (!poseSig || poseSig.length !== parts.length * 32) poseSig = new Float32Array(parts.length * 32);
+  let changed = false;
+  parts.forEach((p, i) => {
+    const a = p.group.matrix.elements, b = p.body.matrix.elements;
+    for (let k = 0; k < 16; k++) {
+      if (poseSig[i * 32 + k] !== a[k]) { poseSig[i * 32 + k] = a[k]; changed = true; }
+      if (poseSig[i * 32 + 16 + k] !== b[k]) { poseSig[i * 32 + 16 + k] = b[k]; changed = true; }
+    }
+  });
+  return changed;
 }
 
 function frame() {
@@ -3350,8 +3523,10 @@ async function detect(first) {
     if (!state.data.nT) throw new Error('This model has no triangles to analyse.');
     say('Finding body parts…', 'busy');
     await new Promise(r => setTimeout(r, 30));
-    const heavy = state.data.nT > 250000;
-    const an = analyze(state.data, heavy ? {...state.params, snap: 0} : state.params, el.fwd.value);
+    const pf = el.perf.value;
+    const heavy = pf === 'light' || (pf === 'auto' && state.data.nT > 250000);
+    state.heavy = heavy;
+    const an = analyze(state.data, heavy ? {...state.params, snap: 0, heavy: 1} : state.params, el.fwd.value);
     const parts = buildParts(an, state.data);
     const kinds = new Set(parts.map(p => p.type));
     const missing = ['head', 'jaw_lower', 'tail', 'dorsal'].filter(t => !kinds.has(t));
@@ -3378,6 +3553,7 @@ el.demo.addEventListener('click', async () => {
 
 el.up.addEventListener('change', scheduleDetect);
 el.fwd.addEventListener('change', scheduleDetect);
+el.perf.addEventListener('change', scheduleDetect);
 
 const sliderEls = {};
 for (const [key, label, min, max, step] of SLIDERS) {
