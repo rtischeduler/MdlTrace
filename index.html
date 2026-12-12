@@ -5575,6 +5575,7 @@ const WALK_FIELDS = [
   ['stride', 'Stride (hip swing °)', 0, 60, 1, 28, true],
   ['thigh', 'Thigh lift °', 0, 60, 1, 18, true],
   ['knee', 'Knee bend °', 0, 90, 1, 45, true],
+  ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, true],
   ['ankle', 'Ankle roll °', 0, 40, 1, 14, true],
   ['bob', 'Extra bounce', 0, 0.05, 0.002, 0, true],
   ['sway', 'Side sway', 0, 0.06, 0.002, 0.015, true],
@@ -5876,7 +5877,7 @@ function buildCycle(kind, w) {
       } else if (p.type === 'foot') {
         const knees = p.parent && p.parent.type === 'leg' && legOrder(p.parent) > 0;
         axisRoll = side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2));
-        axisRight = -thighA + (knees ? shinA : 0) + wk * w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08));
+        axisRight = -thighA + (knees ? shinA : 0) + wk * w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08)) - wk * w.dangle * bump(own, 0.78, 0.15);
       } else if (p.type === 'pelvis') {
         if (walking) axisUp = -w.twist * c1;
         else {
@@ -5940,7 +5941,7 @@ function buildCycle(kind, w) {
           } else axis = new THREE.Vector3().crossVectors(dir, toward);
         }
         const ph = 2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0) - 0.4 * (p.idx % 10);
-        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)))).multiply(world);
+        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), (p.side === 'L' ? -1 : 1) * w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)))).multiply(world);
       }
       if (p.type === 'tail') tailAng.push({p, au: axisUp, ar: axisRight, world: f.info.get(p).world});
       if (!r && (axisUp || axisRight || axisRoll)) {
