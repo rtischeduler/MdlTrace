@@ -1804,7 +1804,9 @@ function legsFromTail(groups, T, V, pivots, ctx) {
       g.tris = list.length ? list[0] : [];
       for (const comp of list.slice(1)) {
         const c = mean(comp.map(centre)), l = nearest(c, leg.line), q = nearest(c, tailLine);
-        if (q.d / tailR < l.d / Math.max(leg.r[l.seg], 0.015 * H)) for (const t of comp) segOfTail(q.seg).tris.push(t);
+        const nl = l.d / Math.max(leg.r[l.seg], 0.015 * H);
+        const behind = (c[0] - leg.line[0][0]) * rz - (c[2] - leg.line[0][2]) * rx < 0.02 * H;
+        if (q.d / tailR < nl || (behind && nl > 1.2)) for (const t of comp) segOfTail(q.seg).tris.push(t);
         else for (const t of comp) g.tris.push(t);
       }
     }
@@ -3591,6 +3593,13 @@ function buildParts(an, D) {
   const markerSize = 0.11;
   const sphereGeo = new THREE.SphereGeometry(markerSize, 12, 8);
 
+  const weldSet = kinds => {
+    const set = new Set();
+    if (an.wd) for (const q of parts) if (kinds.includes(q.type)) for (const t of q.tris) for (let k = 0; k < 3; k++) set.add(an.wd.ids[T[t * 3 + k]]);
+    return set;
+  };
+  const tailVerts = weldSet(['tail']), legVerts = weldSet(['leg', 'foot']);
+
   for (const p of parts) {
     p.group = new THREE.Group();
     p.group.name = p.label;
@@ -3631,14 +3640,16 @@ function buildParts(an, D) {
         return {plus, minus, cp, cm};
       };
       const loops = depthK <= 0 ? [] : (loopsByPart[pi] || []).filter(l => l.length >= 8).sort((x, y) => y.length - x.length).slice(0, 4);
+      const across = p.type === 'leg' || p.type === 'foot' ? tailVerts : p.type === 'tail' ? legVerts : null;
       for (const loop of loops) {
+        const flat = !!across && loop.filter(w => across.has(w)).length > 0.3 * loop.length;
         const st = Math.max(1, Math.floor(loop.length / 160));
         const pts = [];
         for (let i = 0; i < loop.length; i += st) {
           const gv = rep[loop[i]];
           pts.push([V[gv * 3] - px, V[gv * 3 + 1] - py, V[gv * 3 + 2] - pz]);
         }
-        const bl = makeBall(pts, null, cloud, probe, depthK);
+        const bl = makeBall(pts, null, cloud, probe, flat ? 0.01 : depthK);
         if (!bl) continue;
         containBall(bl, V, T, D.nT, px, py, pz);
         bl.patch = donorPatch(p.tris, T, V, tMesh, vOffset, meshes, [bl.plane.o[0] + px, bl.plane.o[1] + py, bl.plane.o[2] + pz], bl.plane.rho);
