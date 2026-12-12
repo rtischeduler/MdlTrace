@@ -30,4 +30,4 @@ Tune -> Triangles kept lowers the displayed triangle count (100% restores the or
 
 ## T-pose
 
-Rigged models are straightened on load: arms out, legs down, tail back, torso and neck upright. Turn it off with Options -> T-pose rigs.
+Rigged models have their arms (out), legs (down) and tail (back) straightened on load; head, neck and body keep their pose. Turn it off with Options -> T-pose rigs.
