@@ -2310,6 +2310,114 @@ function splitFar(groups, T, V, H) {
   return out.filter(g => g.tris.length);
 }
 
+// Last word on the legs, after every other pass: thigh surface that a clean-up pass handed to the waist or torso goes
+// back, a thigh that stops well short of the other one takes back its share of the waist, and no triangle or clump may
+// tie the left leg to the right.
+function guardLegs(groups, before, T, V, wd, H, ctx) {
+  const {rx, rz, s0} = ctx;
+  const isLeg = g => g.type === 'leg' || g.type === 'foot';
+  const corner = (t, k) => T[t * 3 + k] * 3;
+  const latV = v => V[v] * rx + V[v + 2] * rz - s0;
+  const lat = t => (latV(corner(t, 0)) + latV(corner(t, 1)) + latV(corner(t, 2))) / 3;
+  const high = t => (V[corner(t, 0) + 1] + V[corner(t, 1) + 1] + V[corner(t, 2) + 1]) / 3;
+  const at = (list, f) => list.sort((a, b) => a - b)[Math.floor((list.length - 1) * f)];
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
+  const thighOf = (list, side) => list.filter(g => g.type === 'leg' && g.side === side && g.tris.length).sort((a, b) => a.idx - b.idx)[0];
+  const groupFor = src => {
+    let g = out.find(o => o.key === src.key);
+    if (!g) { g = {...src, tris: []}; out.push(g); }
+    return g;
+  };
+
+  const thighs = {L: thighOf(before, 'L'), R: thighOf(before, 'R')};
+  const top = {}, mid = {};
+  for (const side of ['L', 'R']) {
+    const g = thighs[side];
+    if (!g) continue;
+    top[side] = at(Array.from(g.tris, high), 0.95);
+    mid[side] = at(Array.from(g.tris, lat), 0.5);
+  }
+
+  const home = new Map();
+  for (const g of before) if (isLeg(g)) for (const t of g.tris) home.set(t, g);
+  for (const g of out.filter(g => g.type === 'pelvis' || g.type === 'torso')) {
+    g.tris = g.tris.filter(t => {
+      const src = home.get(t);
+      if (!src || high(t) > (top[src.side] || 0) + 0.02 * H) return true;
+      groupFor(src).tris.push(t);
+      return false;
+    });
+  }
+
+  if (!thighs.L || !thighs.R || !(mid.R - mid.L > 0.02 * H)) return out.filter(g => g.tris.length);
+  const centre = (mid.L + mid.R) / 2, half = (mid.R - mid.L) / 2;
+
+  for (const side of ['L', 'R']) {
+    const other = side === 'L' ? 'R' : 'L';
+    const mine = thighOf(out, side), theirs = thighOf(out, other);
+    if (!mine || !theirs) continue;
+    const reach = at(Array.from(theirs.tris, high), 0.95);
+    if (at(Array.from(mine.tris, high), 0.95) > reach - 0.03 * H) continue;
+    const sign = side === 'R' ? 1 : -1;
+    for (const g of out.filter(g => g.type === 'pelvis' || g.type === 'torso')) {
+      g.tris = g.tris.filter(t => {
+        if (sign * (lat(t) - centre) < 0.5 * half || high(t) > reach - 0.02 * H) return true;
+        mine.tris.push(t);
+        return false;
+      });
+    }
+  }
+
+  const legs = out.filter(isLeg);
+  const owner = new Map();
+  for (const g of legs) for (const t of g.tris) owner.set(t, g);
+  const sideLat = t => [0, 1, 2].map(k => latV(corner(t, k)) - centre);
+  const edge = (a, b) => Math.hypot(V[a] - V[b], V[a + 1] - V[b + 1], V[a + 2] - V[b + 2]);
+  const size = t => Math.max(edge(corner(t, 0), corner(t, 1)), edge(corner(t, 1), corner(t, 2)), edge(corner(t, 2), corner(t, 0)));
+  const lens = Array.from(owner.keys(), size);
+  const limit = lens.length ? Math.max(4 * at(lens, 0.5), 0.025 * H) : 0;
+  const web = new Set();
+  for (const t of owner.keys()) {
+    const s = sideLat(t);
+    if (size(t) > limit && Math.min(...s) < -0.25 * half && Math.max(...s) > 0.25 * half) web.add(t);
+  }
+  const par = new Map();
+  const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+  const id = (t, k) => wd.ids[T[t * 3 + k]];
+  for (const t of owner.keys()) if (!web.has(t)) for (let k = 1; k < 3; k++) par.set(find(id(t, k)), find(id(t, 0)));
+  const comps = new Map();
+  for (const t of owner.keys()) {
+    if (web.has(t)) continue;
+    const r = find(id(t, 0));
+    if (!comps.has(r)) comps.set(r, []);
+    comps.get(r).push(t);
+  }
+  const moves = new Map(), drop = new Set(web);
+  for (const tris of comps.values()) {
+    const right = tris.filter(t => lat(t) > centre).length / tris.length;
+    const whole = right > 0.9 ? 'R' : right < 0.1 ? 'L' : null;
+    for (const t of tris) {
+      const side = whole || (lat(t) > centre ? 'R' : 'L');
+      if (!whole) {
+        const s = sideLat(t);
+        if (Math.min(...s) < -1e-6 && Math.max(...s) > 1e-6) { drop.add(t); continue; }
+      }
+      const g = owner.get(t);
+      if (g.side !== side) moves.set(t, side);
+    }
+  }
+  const added = new Map();
+  for (const [t, side] of moves) {
+    const g = owner.get(t);
+    const to = legs.filter(o => o.side === side && o.type === g.type).sort((a, b) => Math.abs(a.idx - g.idx) - Math.abs(b.idx - g.idx))[0] || thighOf(out, side);
+    if (!to) { moves.delete(t); continue; }
+    if (!added.has(to)) added.set(to, []);
+    added.get(to).push(t);
+  }
+  for (const g of legs) g.tris = g.tris.filter(t => !drop.has(t) && !moves.has(t)).concat(added.get(g) || []);
+  return out.filter(g => g.tris.length);
+}
+
 function triangulate(P, B) {
   const n = P.length;
   let nx = 0, ny = 0, nz = 0;
@@ -3452,6 +3560,7 @@ function buildParts(an, D) {
     groups = legsFromTail(groups, T, V, an.rigPivot, an.ctx);
     groups = cutLoose(groups, T, V, wd, H, an.ctx);
   } catch (e) { console.warn('Tail check skipped', e); }
+  try { groups = guardLegs(groups, an.groups, T, V, an.wd || weld(V), H, an.ctx); } catch (e) { console.warn('Leg guard skipped', e); }
   groups = applyPaint(groups, D.paint);
 
   for (const g of groups) {
