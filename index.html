@@ -1459,6 +1459,86 @@ function limbAttach(T, V, wd, tris, key, tType, tSide, M) {
   return pick(true) || pick(false);
 }
 
+// Models built from separate pieces (blocky avatars, kitbashed props) have hard seams where parts end. When the model
+// is clearly made of several loose pieces, every piece keeps one label (the majority inside it) so a part never
+// spills across a seam. Welded, organic models have few big pieces and are left alone.
+function snapFaultLines(comp, M, tType, tSide, tIdx) {
+  const lists = new Map();
+  for (let t = 0; t < M; t++) {
+    let l = lists.get(comp[t]);
+    if (!l) lists.set(comp[t], l = []);
+    l.push(t);
+  }
+  let big = 0, largest = 0;
+  for (const l of lists.values()) {
+    if (l.length >= 0.005 * M) big++;
+    if (l.length > largest) largest = l.length;
+  }
+  if (big < 5 || largest > 0.4 * M) return {faulted: false, changed: 0};
+  let changed = 0;
+  for (const l of lists.values()) {
+    if (l.length < 6) continue;
+    const votes = new Map();
+    let labeled = 0;
+    for (const t of l) {
+      if (!tType[t]) continue;
+      labeled++;
+      const k = tType[t] + '|' + (tSide[t] || '');
+      const v = votes.get(k);
+      if (v) v.n++;
+      else votes.set(k, {n: 1, rep: t});
+    }
+    let top = null;
+    for (const v of votes.values()) if (!top || v.n > top.n) top = v;
+    if (!top || top.n < 0.5 * labeled) continue;
+    const ty = tType[top.rep], sd = tSide[top.rep], ix = tIdx[top.rep];
+    for (const t of l) {
+      if (tType[t] !== ty || tSide[t] !== sd) {
+        tType[t] = ty;
+        tSide[t] = sd;
+        tIdx[t] = ix;
+        changed++;
+      }
+    }
+  }
+  return {faulted: true, changed};
+}
+
+// Cut a limb into segments at the seams between its loose pieces, ordered away from where it joins the body.
+function splitByFaults(tris, tC, comp, attach, body, H) {
+  const cs = new Map();
+  for (const t of tris) {
+    let c = cs.get(comp[t]);
+    if (!c) cs.set(comp[t], c = {n: 0, x: 0, y: 0, z: 0});
+    c.n++;
+    c.x += tC[t * 3];
+    c.y += tC[t * 3 + 1];
+    c.z += tC[t * 3 + 2];
+  }
+  let use = [...cs.values()].filter(c => c.n >= 0.15 * tris.length);
+  if (use.length < 2) return null;
+  for (const c of use) { c.x /= c.n; c.y /= c.n; c.z /= c.n; }
+  const base = attach || body;
+  const dist = c => Math.hypot(c.x - base[0], c.y - base[1], c.z - base[2]);
+  use.sort((a, b) => dist(a) - dist(b));
+  use = use.slice(0, 6);
+  const idx = new Int16Array(tris.length);
+  tris.forEach((t, i) => {
+    let k = use.indexOf(cs.get(comp[t]));
+    if (k < 0) {
+      let bd = Infinity;
+      use.forEach((c, j) => {
+        const d = Math.hypot(c.x - tC[t * 3], c.y - tC[t * 3 + 1], c.z - tC[t * 3 + 2]);
+        if (d < bd) { bd = d; k = j; }
+      });
+    }
+    idx[i] = k + 1;
+  });
+  const far = use[use.length - 1];
+  const len = dist(far) || 1;
+  return {idx, axis: {base: new THREE.Vector3(base[0], base[1], base[2]), dir: new THREE.Vector3((far.x - base[0]) / len, (far.y - base[1]) / len, (far.z - base[2]) / len), len}};
+}
+
 function splitLimb(tris, tC, body, H, n, attach) {
   const m = tris.length;
   const B = [0, 0, 0];
@@ -2061,6 +2141,7 @@ function analyze(D, P, fwdOpt) {
   }
 
   refine(T, V, wd, comp, start, list, M, fixed, tType, tSide, tC, H, P.snap || 0);
+  const fault = snapFaultLines(comp, M, tType, tSide, tIdx);
 
   const bodyPts = [];
   for (let t = 0; t < M; t++) if (tType[t] === 'torso' || tType[t] === 'pelvis') bodyPts.push(t);
@@ -2169,7 +2250,8 @@ function analyze(D, P, fwdOpt) {
     }
     for (const [k, tris] of byLimb) {
       if (tris.length < 40) continue;
-      const r = splitLimb(tris, tC, body, H, limbN, limbAttach(T, V, wd, tris, k, tType, tSide, M));
+      const att = limbAttach(T, V, wd, tris, k, tType, tSide, M);
+      const r = (fault.faulted && splitByFaults(tris, tC, comp, att ? att : null, body, H)) || splitLimb(tris, tC, body, H, limbN, att);
       if (!r) continue;
       tris.forEach((t, i) => {
         tIdx[t] = r.idx[i];
@@ -2229,6 +2311,7 @@ function analyze(D, P, fwdOpt) {
     limbs,
     nameBased: labeled > 0,
     rigUsed: !!rigRes,
+    faulted: fault.faulted,
     rigPivot: rigRes ? rigRes.pivots : null,
     rigProp: rigRes ? rigRes.propParent : null,
     rigLog: rigRes ? rigRes.log : null
@@ -2475,7 +2558,31 @@ function buildParts(an, D) {
           }
         }
       }
-      if (n >= 3) p.pivot = sum.divideScalar(n);
+      if (n >= 3) {
+        p.pivot = sum.divideScalar(n);
+        continue;
+      }
+      // Loose pieces share no vertices: put the joint where the part comes closest to its parent.
+      const smp = (pts, cap) => {
+        const m = pts.length / 3, st = Math.max(1, Math.floor(m / cap)), out = [];
+        for (let i = 0; i < m; i += st) out.push(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]);
+        return out;
+      };
+      const sp = smp(p.pts, 500), sq = smp(p.parent.pts, 1200);
+      const ds = [];
+      for (let i = 0; i < sp.length; i += 3) {
+        let bd = Infinity;
+        for (let j = 0; j < sq.length; j += 3) {
+          const d = (sp[i] - sq[j]) ** 2 + (sp[i + 1] - sq[j + 1]) ** 2 + (sp[i + 2] - sq[j + 2]) ** 2;
+          if (d < bd) bd = d;
+        }
+        ds.push([bd, i]);
+      }
+      ds.sort((a, b) => a[0] - b[0]);
+      const take = Math.max(3, Math.ceil(ds.length * 0.06));
+      const cp = new THREE.Vector3();
+      for (let i = 0; i < take && i < ds.length; i++) cp.add(new THREE.Vector3(sp[ds[i][1]], sp[ds[i][1] + 1], sp[ds[i][1] + 2]));
+      if (ds.length) p.pivot = cp.divideScalar(Math.min(take, ds.length));
     }
   }
 
@@ -3169,7 +3276,7 @@ function detect(first) {
     const rg = state.data.rig;
     if (an.rigLog) console.info('Rig split:\n' + an.rigLog.join('\n'));
     const rigNote = an.rigUsed ? 'Split from the rig into ' + parts.length + ' parts (' + state.data.rig.bones + ' bones). ' : rg && rg.bones ? (rg.named >= 0.3 * rg.bones ? 'Rig found: used ' + rg.named + ' of ' + rg.bones + ' bones to find parts. ' : 'Rig found but only ' + rg.named + ' of ' + rg.bones + ' bone names were recognised, so shape detection filled in the rest. ') : '';
-    say(rigNote + (missing.length ? 'Not found: ' + missing.map(t => TYPE_NAME[t].toLowerCase()).join(', ') + '. Try the tuning sliders or orientation.' : ''));
+    say(rigNote + (an.faulted ? 'Followed the seams between loose pieces. ' : '') + (missing.length ? 'Not found: ' + missing.map(t => TYPE_NAME[t].toLowerCase()).join(', ') + '. Try the tuning sliders or orientation.' : ''));
     if (keepKey) select(parts.find(p => p.key === keepKey) || null);
     else select(null);
     if (state.tool === 'joint') syncGizmo();
