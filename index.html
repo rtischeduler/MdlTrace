@@ -1365,6 +1365,82 @@ function cutLoops(T, wd, owner, M, partCount) {
   return result;
 }
 
+// A cut opening is filled with an ellipsoid sized to the opening: its cross-section at the cut plane matches the
+// opening's outline, and its body sinks into the part like a ball joint. P is the opening's outline (local points),
+// away is a point inside the part so the dome can face outward.
+function makeBall(P, away) {
+  const n0 = P.length;
+  if (n0 < 3) return null;
+  let cx = 0, cy = 0, cz = 0;
+  for (const p of P) { cx += p[0]; cy += p[1]; cz += p[2]; }
+  cx /= n0; cy /= n0; cz /= n0;
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < n0; i++) {
+    const a = P[i], b = P[(i + 1) % n0];
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  let nl = Math.hypot(nx, ny, nz);
+  if (nl < 1e-9) return null;
+  nx /= nl; ny /= nl; nz /= nl;
+  // point the normal away from the inside of the part
+  if ((cx - away[0]) * nx + (cy - away[1]) * ny + (cz - away[2]) * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const hx = Math.abs(nx) < 0.9 ? 1 : 0, hy = hx ? 0 : 1;
+  let ux = hy * nz, uy = -hx * nz, uz = hx * ny - hy * nx;
+  const ul = Math.hypot(ux, uy, uz) || 1;
+  ux /= ul; uy /= ul; uz /= ul;
+  const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+  let sxx = 0, syy = 0, sxy = 0;
+  const X = new Float32Array(n0), Y = new Float32Array(n0);
+  for (let i = 0; i < n0; i++) {
+    const dx = P[i][0] - cx, dy = P[i][1] - cy, dz = P[i][2] - cz;
+    X[i] = dx * ux + dy * uy + dz * uz;
+    Y[i] = dx * vx + dy * vy + dz * vz;
+    sxx += X[i] * X[i]; syy += Y[i] * Y[i]; sxy += X[i] * Y[i];
+  }
+  const phi = 0.5 * Math.atan2(2 * sxy, sxx - syy), cp = Math.cos(phi), sp = Math.sin(phi);
+  let m1 = Infinity, M1 = -Infinity, m2 = Infinity, M2 = -Infinity;
+  for (let i = 0; i < n0; i++) {
+    const p1 = X[i] * cp + Y[i] * sp, p2 = -X[i] * sp + Y[i] * cp;
+    if (p1 < m1) m1 = p1; if (p1 > M1) M1 = p1;
+    if (p2 < m2) m2 = p2; if (p2 > M2) M2 = p2;
+  }
+  const a = Math.max((M1 - m1) / 2, 1e-4), b = Math.max((M2 - m2) / 2, 1e-4);
+  const o1 = (M1 + m1) / 2, o2 = (M2 + m2) / 2;
+  // in-plane axes e1, e2 (principal directions) in 3D
+  const e1 = [ux * cp + vx * sp, uy * cp + vy * sp, uz * cp + vz * sp];
+  const e2 = [-ux * sp + vx * cp, -uy * sp + vy * cp, -uz * sp + vz * cp];
+  const rho = Math.sqrt(a * b);
+  const C = rho * 1.05, d = 0.5 * C;
+  const k = 1 / Math.sqrt(1 - (d / C) * (d / C));
+  const A = a * k, B = b * k;
+  const oc = [cx + e1[0] * o1 + e2[0] * o2, cy + e1[1] * o1 + e2[1] * o2, cz + e1[2] * o1 + e2[2] * o2];
+  const ctr = [oc[0] - nx * d, oc[1] - ny * d, oc[2] - nz * d];
+  const slices = 18, stacks = 10, thMax = 2.2;
+  const pos = [], nor = [], idx = [];
+  for (let i = 0; i <= stacks; i++) {
+    const th = thMax * i / stacks, st = Math.sin(th), ct = Math.cos(th);
+    for (let j = 0; j <= slices; j++) {
+      const ps = 2 * Math.PI * j / slices, c1 = st * Math.cos(ps), c2 = st * Math.sin(ps);
+      pos.push(ctr[0] + e1[0] * A * c1 + e2[0] * B * c2 + nx * C * ct,
+               ctr[1] + e1[1] * A * c1 + e2[1] * B * c2 + ny * C * ct,
+               ctr[2] + e1[2] * A * c1 + e2[2] * B * c2 + nz * C * ct);
+      const gx = e1[0] * c1 / A + e2[0] * c2 / B + nx * ct / C;
+      const gy = e1[1] * c1 / A + e2[1] * c2 / B + ny * ct / C;
+      const gz = e1[2] * c1 / A + e2[2] * c2 / B + nz * ct / C;
+      const gl = Math.hypot(gx, gy, gz) || 1;
+      nor.push(gx / gl, gy / gl, gz / gl);
+    }
+  }
+  const row = slices + 1;
+  for (let i = 0; i < stacks; i++) for (let j = 0; j < slices; j++) {
+    const p = i * row + j;
+    idx.push(p, p + row, p + 1, p + 1, p + row, p + row + 1);
+  }
+  return {pos, nor, idx};
+}
+
 function triangulate(P, B) {
   const n = P.length;
   let nx = 0, ny = 0, nz = 0;
@@ -2527,7 +2603,6 @@ function buildParts(an, D) {
   });
   let loopsByPart = parts.map(() => []);
   if (an.wd && !state.heavy) try { loopsByPart = cutLoops(T, an.wd, owner, D.nT, parts.length); } catch (e) { console.warn('Caps skipped', e); }
-  const capBudget = {left: 2.5e7};
   const rep = new Int32Array(an.wd ? an.wd.count : 0).fill(-1);
   if (an.wd) for (let i = 0; i < D.nV; i++) if (rep[an.wd.ids[i]] < 0) rep[an.wd.ids[i]] = i;
 
@@ -2795,24 +2870,63 @@ function buildParts(an, D) {
       mesh.userData.overlay = overlay;
       p.body.add(mesh);
       p.meshes.push(mesh);
-      if (!p.capSource || list.length > p.capSource.n) p.capSource = {mat: orig, n: list.length};
+      if (!p.capSource || list.length > p.capSource.n) p.capSource = {mat: orig, n: list.length, mi};
     }
 
-    const capPos = [];
-    for (const loop of loopsByPart[parts.indexOf(p)]) {
-      const pts = loop.map(w => {
+    const useCol = !!(p.capSource && p.capSource.mat && p.capSource.mat.vertexColors);
+    const bPos = [], bNor = [], bUv = [], bCol = [], bIdx = [];
+    const px = p.pivot.x, py = p.pivot.y, pz = p.pivot.z;
+    const away = [p.centroid.x - px, p.centroid.y - py, p.centroid.z - pz];
+    const loops = (loopsByPart[parts.indexOf(p)] || []).filter(l => l.length >= 6).sort((x, y) => y.length - x.length).slice(0, 6);
+    for (const loop of loops) {
+      const full = loop.map(w => {
         const r = rep[w] * 3;
-        return [V[r] - p.pivot.x, V[r + 1] - p.pivot.y, V[r + 2] - p.pivot.z];
+        return [V[r] - px, V[r + 1] - py, V[r + 2] - pz];
       });
-      const tri = triangulate(pts, capBudget);
-      for (const i of tri) capPos.push(pts[i][0], pts[i][1], pts[i][2]);
+      const bl = makeBall(full, away);
+      if (!bl) continue;
+      // rim samples carry the texture coordinates (and colours) the ball stretches from
+      const st = Math.max(1, Math.floor(loop.length / 96));
+      const rim = [];
+      for (let i = 0; i < loop.length; i += st) {
+        const gv = rep[loop[i]];
+        let lo = 0, hi = vOffset.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (vOffset[mid] <= gv) lo = mid; else hi = mid - 1;
+        }
+        const g2 = meshes[lo].geometry, uv2 = g2.attributes.uv, c2 = g2.attributes.color, lv = gv - vOffset[lo];
+        rim.push({
+          x: V[gv * 3] - px, y: V[gv * 3 + 1] - py, z: V[gv * 3 + 2] - pz,
+          u: uv2 ? uv2.getX(lv) : 0, v: uv2 ? uv2.getY(lv) : 0,
+          c: c2 ? [c2.getComponent(lv, 0), c2.getComponent(lv, 1), c2.getComponent(lv, 2)] : [1, 1, 1]
+        });
+      }
+      const base = bPos.length / 3;
+      for (let i = 0; i < bl.pos.length; i += 3) {
+        let best = rim[0], bd = Infinity;
+        for (const q of rim) {
+          const d = (q.x - bl.pos[i]) ** 2 + (q.y - bl.pos[i + 1]) ** 2 + (q.z - bl.pos[i + 2]) ** 2;
+          if (d < bd) { bd = d; best = q; }
+        }
+        bPos.push(bl.pos[i], bl.pos[i + 1], bl.pos[i + 2]);
+        bNor.push(bl.nor[i], bl.nor[i + 1], bl.nor[i + 2]);
+        bUv.push(best.u, best.v);
+        if (useCol) bCol.push(best.c[0], best.c[1], best.c[2]);
+      }
+      for (const i of bl.idx) bIdx.push(base + i);
     }
-    if (capPos.length) {
+    if (bPos.length) {
       const cgeo = new THREE.BufferGeometry();
-      cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capPos), 3));
-      cgeo.computeVertexNormals();
+      cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bPos), 3));
+      cgeo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(bNor), 3));
+      cgeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bUv), 2));
+      if (useCol) cgeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bCol), 3));
+      cgeo.setIndex(new THREE.BufferAttribute(bPos.length / 3 < 65536 ? new Uint16Array(bIdx) : new Uint32Array(bIdx), 1));
       cgeo.computeBoundingSphere();
-      p.capMat = new THREE.MeshStandardMaterial({color: materialColor(p.capSource && p.capSource.mat), roughness: 0.85, metalness: 0, side: THREE.DoubleSide});
+      const srcMat = p.capSource && p.capSource.mat;
+      p.capMat = srcMat && srcMat.clone ? srcMat.clone() : new THREE.MeshStandardMaterial({color: materialColor(srcMat), roughness: 0.85, metalness: 0});
+      p.capMat.side = THREE.DoubleSide;
       const cmesh = new THREE.Mesh(cgeo, p.capMat);
       cmesh.userData.part = p;
       cmesh.userData.orig = p.capMat;
