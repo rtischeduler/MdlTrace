@@ -1814,7 +1814,7 @@ function legsFromTail(groups, T, V, pivots, ctx) {
   return out.filter(g => g.tris.length);
 }
 
-function cutLoose(groups, T, V, wd, H) {
+function cutLoose(groups, T, V, wd, H, ctx) {
   const limbs = ['leg', 'foot', 'tail', 'arm'];
   const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
   const at = (t, k) => T[t * 3 + k] * 3;
@@ -1881,6 +1881,16 @@ function cutLoose(groups, T, V, wd, H) {
         });
       }
       const isLeg = o => o.type === 'leg' || o.type === 'foot';
+      const forward = list => list.reduce((sum, p) => sum + p[0] * ctx.rz - p[2] * ctx.rx, 0) / list.length;
+      if (g.type === 'leg' && forward(pts) < forward(points(list[0]))) {
+        const small = thin(pts, 80);
+        let d = Infinity;
+        out.forEach((o, oi) => {
+          if (o.type !== 'tail' || !samples[oi].length) return;
+          const q = gapTo(small, samples[oi]);
+          if (q < d) { d = q; best = oi; }
+        });
+      }
       if (best >= 0 && !isLeg(out[best]) && (!isLeg(g) || out[best].type === 'tail')) moves.push({from: gi, to: best, tris});
     }
   });
@@ -3410,7 +3420,7 @@ function buildParts(an, D) {
     }
     groups = splitFar(groups, T, V, H);
     groups = legsFromTail(groups, T, V, an.rigPivot, an.ctx);
-    groups = cutLoose(groups, T, V, wd, H);
+    groups = cutLoose(groups, T, V, wd, H, an.ctx);
   } catch (e) { console.warn('Tail check skipped', e); }
 
   for (const g of groups) {
