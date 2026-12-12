@@ -5769,7 +5769,7 @@ function footSamples() {
   for (const p of feet) for (const m of p.meshes) {
     if (m.userData.ball) continue;
     const at = m.geometry.attributes.position;
-    for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 150))) out.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
+    for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 150))) out.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i), side: p.side});
   }
   return out;
 }
@@ -5955,7 +5955,10 @@ function buildCycle(kind, w) {
     }
     setPose(parts);
     let y = 0, x = 0;
-    if (w.ground && f.samples.length) y = f.floor - lowest(f.samples);
+    if (w.ground && f.samples.length) {
+      const planted = walking ? f.samples.filter(q => bump(q.side === 'R' ? u + 0.5 : u, 0.75, 0.2) < 0.35) : f.samples;
+      y = f.floor - lowest(planted.length ? planted : f.samples);
+    }
     y += w.height * f.H;
     if (walking) {
       y += w.bob * f.H * (0.5 - 0.5 * c2);
