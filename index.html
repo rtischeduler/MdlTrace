@@ -3874,11 +3874,27 @@ function buildParts(an, D) {
   // its parent instead.
   for (const p of parts) {
     if (!p.parent || gapBetween([p.pivot.x, p.pivot.y, p.pivot.z], p.pts) <= 0.08 * H) continue;
+    if (new THREE.Box3().setFromArray(p.pts).expandByScalar(0.04 * H).containsPoint(p.pivot)) continue;
     let bd = Infinity;
     for (let i = 0; i < p.pts.length; i += 3 * Math.max(1, Math.floor(p.pts.length / 1500))) {
       const d = gapBetween(p.pts.slice(i, i + 3), p.parent.pts);
       if (d < bd) { bd = d; p.pivot = new THREE.Vector3(p.pts[i], p.pts[i + 1], p.pts[i + 2]); }
     }
+  }
+
+  for (const p of parts) {
+    if (!['pelvis', 'torso', 'neck', 'head', 'jaw_lower'].includes(p.type)) continue;
+    const {rx, rz, s0} = an.ctx;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < p.pts.length; i += 3) {
+      const side = p.pts[i] * rx + p.pts[i + 2] * rz;
+      if (side < lo) lo = side;
+      if (side > hi) hi = side;
+    }
+    if (Math.abs((lo + hi) / 2 - s0) > 0.06 * H) continue;
+    const shift = s0 - (p.pivot.x * rx + p.pivot.z * rz);
+    p.pivot.x += shift * rx;
+    p.pivot.z += shift * rz;
   }
 
   let allN = 0;
@@ -4244,6 +4260,15 @@ function poseT(parts, fx, fz) {
     if (level || (aim && from.lengthSq() > 1e-8)) {
       const world = level ? new THREE.Quaternion() : new THREE.Quaternion().setFromUnitVectors(from.normalize(), aim).multiply(p.group.getWorldQuaternion(new THREE.Quaternion()));
       p.group.quaternion.copy(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+    }
+    if (p.type === 'head') {
+      const snout = p.children.find(c => c.type === 'jaw_lower') || p;
+      const face = snout.body.localToWorld(snout.centroid.clone().sub(snout.pivot)).sub(at);
+      const turn = Math.atan2(face.z * ahead.x - face.x * ahead.z, face.x * ahead.x + face.z * ahead.z);
+      if (Math.abs(turn) > 0.05 && Math.abs(turn) < 1.4) {
+        const world = new THREE.Quaternion().setFromAxisAngle(up, turn).multiply(p.group.getWorldQuaternion(new THREE.Quaternion()));
+        p.group.quaternion.copy(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+      }
     }
     p.group.updateWorldMatrix(false, true);
     p.children.forEach(visit);
