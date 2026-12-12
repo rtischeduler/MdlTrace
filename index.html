@@ -235,7 +235,9 @@ const DEFAULTS = {
   jawFrac: 0.38,
   dorsalSens: 0.012,
   tailSegs: 3,
-  snap: 0.05
+  snap: 0.05,
+  limbSegs: 2,
+  neckAuto: 1
 };
 
 const SLIDERS = [
@@ -250,7 +252,9 @@ const SLIDERS = [
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
   ['tailSegs', 'Tail segments', 1, 6, 1],
   ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
-  ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005]
+  ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005],
+  ['limbSegs', 'Arm and leg segments', 1, 3, 1],
+  ['neckAuto', 'Auto-find neck (0 = use heights)', 0, 1, 1]
 ];
 
 const TYPE_NAME = {
@@ -892,7 +896,7 @@ function absorbSlices(comp, M, fixed, tType, tSide) {
     const bk = target.get(comp[t]);
     if (!bk) continue;
     const ty = tType[t];
-    if (ty === 'torso' || ty === 'pelvis' || ty === 'neck') {
+    if (ty === 'torso' || ty === 'pelvis' || ty === 'neck' || ty === 'head' || ty === 'jaw_lower') {
       const [type, side] = bk.split('|');
       tType[t] = type;
       tSide[t] = side || null;
@@ -1050,6 +1054,160 @@ function triangulate(P) {
   return out;
 }
 
+function findNeck(V, nV, H, rx, rz) {
+  const nb = 60;
+  const lo = 0.5;
+  const bins = Array.from({length: nb}, () => []);
+  for (let i = 0; i < nV; i++) {
+    const hn = V[i * 3 + 1] / H;
+    if (hn < lo || hn > 1) continue;
+    const b = Math.min(nb - 1, Math.floor((hn - lo) / (1 - lo) * nb));
+    bins[b].push(V[i * 3] * rx + V[i * 3 + 2] * rz);
+  }
+  const raw = bins.map(b => b.length >= 3 ? (percentile(b, 0.97) - percentile(b, 0.03)) / H : -1);
+  for (let i = 0; i < nb; i++) {
+    if (raw[i] >= 0) continue;
+    let a = i - 1;
+    let b = i + 1;
+    while (a >= 0 && raw[a] < 0) a--;
+    while (b < nb && raw[b] < 0) b++;
+    if (a >= 0 && b < nb) raw[i] = -2 - (raw[a] + (raw[b] - raw[a]) * (i - a) / (b - a));
+  }
+  for (let i = 0; i < nb; i++) if (raw[i] <= -2) raw[i] = -2 - raw[i];
+  const w = new Float32Array(nb).fill(-1);
+  for (let i = 0; i < nb; i++) {
+    let s = 0, n = 0;
+    for (let j = Math.max(0, i - 1); j <= Math.min(nb - 1, i + 1); j++) {
+      if (raw[j] >= 0) {
+        s += raw[j];
+        n++;
+      }
+    }
+    if (n) w[i] = s / n;
+  }
+  const hOf = i => lo + i / nb * (1 - lo);
+  let best = -1;
+  let bs = 1.25;
+  for (let v = 2; v < nb - 2; v++) {
+    const hv = hOf(v + 0.5);
+    if (w[v] <= 0 || hv < 0.6 || hv > 0.95) continue;
+    let above = 0, below = 0;
+    for (let j = v + 1; j < nb; j++) if (w[j] > above) above = w[j];
+    for (let j = 0; j < v; j++) if (w[j] > below) below = w[j];
+    const sc = Math.min(above, below) / w[v];
+    if (sc > bs) {
+      bs = sc;
+      best = v;
+    }
+  }
+  if (best < 0) return null;
+  let a = best, b = best;
+  while (a > 0 && w[a - 1] > 0 && w[a - 1] <= w[best] * 1.3) a--;
+  while (b < nb - 1 && w[b + 1] > 0 && w[b + 1] <= w[best] * 1.3) b++;
+  return {neck: Math.max(0.55, hOf(a)), head: Math.min(0.97, hOf(b + 1))};
+}
+
+function findMouth(headTris, tH, tF, lo, hi, fl, fh) {
+  const nb = 24;
+  const span = hi - lo;
+  if (span <= 0 || fh - fl <= 0) return null;
+  const bins = Array.from({length: nb}, () => []);
+  for (const t of headTris) {
+    const b = Math.min(nb - 1, Math.max(0, Math.floor((tH[t] - lo) / span * nb)));
+    bins[b].push(tF[t]);
+  }
+  const fe = bins.map(b => b.length >= 4 ? percentile(b, 0.9) : null);
+  let best = null;
+  let bd = 0;
+  for (let i = 4; i <= 15; i++) {
+    if (fe[i] === null) continue;
+    let up = -Infinity, dn = -Infinity;
+    for (let j = 1; j <= 3; j++) {
+      if (fe[i + j] != null) up = Math.max(up, fe[i + j]);
+      if (fe[i - j] != null) dn = Math.max(dn, fe[i - j]);
+    }
+    if (up === -Infinity || dn === -Infinity) continue;
+    const depth = Math.min(up, dn) - fe[i];
+    if (depth > 0.08 * (fh - fl) && depth > bd) {
+      bd = depth;
+      best = i;
+    }
+  }
+  return best === null ? null : lo + (best + 0.5) / nb * span;
+}
+
+function splitLimb(tris, tC, body, H, n) {
+  const m = tris.length;
+  const dist = tris.map(t => Math.hypot(tC[t * 3] - body[0], tC[t * 3 + 1] - body[1], tC[t * 3 + 2] - body[2]));
+  const thr = percentile(dist, 0.08);
+  const B = [0, 0, 0];
+  let bn = 0;
+  tris.forEach((t, i) => {
+    if (dist[i] <= thr) {
+      B[0] += tC[t * 3];
+      B[1] += tC[t * 3 + 1];
+      B[2] += tC[t * 3 + 2];
+      bn++;
+    }
+  });
+  B[0] /= bn;
+  B[1] /= bn;
+  B[2] /= bn;
+  let far = -1;
+  let fi = tris[0];
+  for (const t of tris) {
+    const d = Math.hypot(tC[t * 3] - B[0], tC[t * 3 + 1] - B[1], tC[t * 3 + 2] - B[2]);
+    if (d > far) {
+      far = d;
+      fi = t;
+    }
+  }
+  const len = far;
+  if (len < 0.06 * H) return null;
+  const dx = (tC[fi * 3] - B[0]) / len, dy = (tC[fi * 3 + 1] - B[1]) / len, dz = (tC[fi * 3 + 2] - B[2]) / len;
+  const p = new Float32Array(m);
+  const r = new Float32Array(m);
+  tris.forEach((t, i) => {
+    const vx = tC[t * 3] - B[0], vy = tC[t * 3 + 1] - B[1], vz = tC[t * 3 + 2] - B[2];
+    const a = vx * dx + vy * dy + vz * dz;
+    p[i] = a / len;
+    r[i] = Math.hypot(vx - a * dx, vy - a * dy, vz - a * dz);
+  });
+  let cuts = [];
+  if (n === 2) {
+    const nb = 20;
+    const sum = new Float32Array(nb);
+    const cnt = new Float32Array(nb);
+    for (let i = 0; i < m; i++) {
+      const b = Math.min(nb - 1, Math.max(0, Math.floor(p[i] * nb)));
+      sum[b] += r[i];
+      cnt[b]++;
+    }
+    const mean = Array.from(sum, (v, i) => cnt[i] >= 2 ? v / cnt[i] : null);
+    let bj = -1;
+    let bsc = Infinity;
+    for (let j = 6; j <= 13; j++) {
+      const vals = [mean[j - 1], mean[j], mean[j + 1]].filter(v => v !== null);
+      if (mean[j] === null || !vals.length) continue;
+      const sc = (vals.reduce((a, b) => a + b, 0) / vals.length) * (1 + 0.6 * Math.abs((j + 0.5) / nb - 0.5));
+      if (sc < bsc) {
+        bsc = sc;
+        bj = j;
+      }
+    }
+    cuts = [bj < 0 ? 0.5 : (bj + 0.5) / nb];
+  } else {
+    for (let k = 1; k < n; k++) cuts.push(k / n);
+  }
+  const idx = new Int16Array(m);
+  for (let i = 0; i < m; i++) {
+    let s = 1;
+    for (const c of cuts) if (p[i] >= c) s++;
+    idx[i] = s;
+  }
+  return {idx, axis: {base: new THREE.Vector3(B[0], B[1], B[2]), dir: new THREE.Vector3(dx, dy, dz), len}};
+}
+
 const matColors = new Map();
 function materialColor(mat) {
   if (matColors.has(mat)) return matColors.get(mat);
@@ -1199,9 +1357,19 @@ function analyze(D, P, fwdOpt) {
     }
   }
 
+  let headStart = P.headStart;
+  let neckStart = P.neckStart;
+  if (P.neckAuto) {
+    const z = findNeck(V, nV, H, rx, rz);
+    if (z) {
+      headStart = z.head;
+      neckStart = z.neck;
+    }
+  }
+
   let headSum = 0, headN = 0;
   for (let t = 0; t < M; t++) {
-    if (tH[t] >= P.headStart) {
+    if (tH[t] >= headStart) {
       headSum += tF[t];
       headN++;
     }
@@ -1369,12 +1537,12 @@ function analyze(D, P, fwdOpt) {
     if (fixed[t]) continue;
     const h = tH[t], f = tF[t], s = tS[t], as = Math.abs(s);
     let type;
-    if (h >= P.headStart) type = 'head';
+    if (h >= headStart) type = 'head';
     else if (f < -P.tailBack && h < P.tailTop) type = 'tail';
     else if (as > P.armSide && h >= P.armLow) type = 'arm';
     else if (h < P.footTop) type = 'foot';
     else if (h < P.legTop) type = as < PELVIS_HALF && h > 0.25 ? 'pelvis' : 'leg';
-    else if (h >= P.neckStart && as < P.armSide) type = 'neck';
+    else if (h >= neckStart && as < P.armSide) type = 'neck';
     else type = 'torso';
     tType[t] = type;
     if (type === 'arm' || type === 'leg' || type === 'foot') tSide[t] = s > 0 ? 'R' : 'L';
@@ -1451,11 +1619,16 @@ function analyze(D, P, fwdOpt) {
       const fs = headTris.map(t => tF[t]);
       const lo = percentile(hs, 0.03), hi = percentile(hs, 0.97);
       const fl = percentile(fs, 0.03), fh = percentile(fs, 0.97);
-      for (const t of headTris) {
-        if (tH[t] < lo + P.jawFrac * (hi - lo) && tF[t] > fl + 0.25 * (fh - fl)) tType[t] = 'jaw_lower';
+      const mouth = findMouth(headTris, tH, tF, lo, hi, fl, fh);
+      const cutH = mouth !== null ? mouth : lo + P.jawFrac * (hi - lo);
+      let jaw = headTris.filter(t => tH[t] < cutH && tF[t] > fl + 0.25 * (fh - fl));
+      if (jaw.length < Math.max(12, 0.03 * headTris.length)) {
+        const wide = lo + Math.min(0.55, P.jawFrac + 0.15) * (hi - lo);
+        jaw = headTris.filter(t => tH[t] < wide && tF[t] > fl + 0.1 * (fh - fl));
       }
+      for (const t of jaw) tType[t] = 'jaw_lower';
       for (let t = 0; t < M; t++) {
-        if (!fixed[t] && tType[t] === 'neck' && tF[t] > fl + 0.35 * (fh - fl) && tH[t] > P.neckStart) tType[t] = 'jaw_lower';
+        if (!fixed[t] && tType[t] === 'neck' && tF[t] > fl + 0.35 * (fh - fl) && tH[t] > neckStart) tType[t] = 'jaw_lower';
       }
     }
   }
@@ -1515,9 +1688,34 @@ function analyze(D, P, fwdOpt) {
     tail = {base: new THREE.Vector3(B[0], B[1], B[2]), dir, len, segs};
   }
 
+  const limbs = {};
+  const limbN = Math.round(P.limbSegs || 1);
+  if (limbN > 1) {
+    const byLimb = new Map();
+    for (let t = 0; t < M; t++) {
+      if (tType[t] !== 'arm' && tType[t] !== 'leg') continue;
+      const k = tType[t] + '|' + (tSide[t] || '');
+      let l = byLimb.get(k);
+      if (!l) {
+        l = [];
+        byLimb.set(k, l);
+      }
+      l.push(t);
+    }
+    for (const [k, tris] of byLimb) {
+      if (tris.length < 40) continue;
+      const r = splitLimb(tris, tC, body, H, limbN);
+      if (!r) continue;
+      tris.forEach((t, i) => {
+        tIdx[t] = r.idx[i];
+      });
+      limbs[k] = r.axis;
+    }
+  }
+
   const groups = new Map();
   for (let t = 0; t < M; t++) {
-    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' ? tIdx[t] : -1;
+    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' || tType[t] === 'arm' || tType[t] === 'leg' ? tIdx[t] : -1;
     const key = tType[t] + '|' + (tSide[t] || '') + '|' + idx;
     let g = groups.get(key);
     if (!g) {
@@ -1550,12 +1748,15 @@ function analyze(D, P, fwdOpt) {
     tail,
     ctx: {fx, fz, rx, rz, H, f0, s0, body, tF, tS, tH},
     wd,
+    limbs,
     nameBased: labeled > 0
   };
 }
 
 function partLabel(g, tailSegs) {
   let name = TYPE_NAME[g.type] || g.type;
+  if (g.type === 'arm' && g.idx > 0) name = ['Upper arm', 'Forearm', 'Hand'][g.idx - 1] || name;
+  if (g.type === 'leg' && g.idx > 0) name = ['Thigh', 'Shin', 'Ankle'][g.idx - 1] || name;
   if (g.type === 'tail' && tailSegs > 1) name += ' ' + g.idx;
   if (g.type === 'dorsal') name += ' ' + String(g.idx).padStart(2, '0');
   if (g.side) name += ' ' + g.side;
@@ -1570,6 +1771,7 @@ function partColor(g) {
   if (g.side === 'R') l = 0.62;
   if (g.type === 'tail') l = 0.42 + 0.09 * ((g.idx - 1) % 4);
   if (g.type === 'dorsal') l = 0.5 + 0.08 * (g.idx % 2);
+  if ((g.type === 'arm' || g.type === 'leg') && g.idx > 0) l = Math.min(0.75, l + 0.09 * (g.idx - 1));
   c.setHSL(hue, 0.7, l);
   return c;
 }
@@ -1670,9 +1872,11 @@ function buildParts(an, D) {
       case 'torso': break;
       case 'pelvis':
       case 'neck':
-      case 'arm':
       case 'wing':
         parent = find('torso');
+        break;
+      case 'arm':
+        parent = p.idx > 1 ? first(find('arm', p.side, p.idx - 1), find('torso')) : find('torso');
         break;
       case 'head':
         parent = first(find('neck'), find('torso'));
@@ -1681,11 +1885,13 @@ function buildParts(an, D) {
         parent = first(find('head'), find('neck'), find('torso'));
         break;
       case 'leg':
-        parent = first(find('pelvis'), find('torso'));
+        parent = p.idx > 1 ? first(find('leg', p.side, p.idx - 1), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
         break;
-      case 'foot':
-        parent = first(find('leg', p.side), find('pelvis'), find('torso'));
+      case 'foot': {
+        const legs = parts.filter(q => q.type === 'leg' && q.side === p.side).sort((a, b) => b.idx - a.idx);
+        parent = first(legs[0], find('pelvis'), find('torso'));
         break;
+      }
       case 'tail':
         parent = p.idx > 1 ? first(find('tail', undefined, p.idx - 1), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
         break;
@@ -1726,9 +1932,12 @@ function buildParts(an, D) {
         break;
       case 'arm':
       case 'wing':
-      case 'leg':
-        p.pivot = lowestAverage(pts, (x, y, z) => Math.hypot(x - pc.x, y - pc.y, z - pc.z), 0.1);
+      case 'leg': {
+        const ax = p.idx > 0 && an.limbs ? an.limbs[p.type + '|' + (p.side || '')] : null;
+        if (ax) p.pivot = lowestAverage(pts, (x, y, z) => (x - ax.base.x) * ax.dir.x + (y - ax.base.y) * ax.dir.y + (z - ax.base.z) * ax.dir.z, 0.1);
+        else p.pivot = lowestAverage(pts, (x, y, z) => Math.hypot(x - pc.x, y - pc.y, z - pc.z), 0.1);
         break;
+      }
       case 'foot':
         p.pivot = lowestAverage(pts, (x, y) => -y, 0.15);
         break;
