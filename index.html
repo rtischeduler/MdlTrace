@@ -1695,6 +1695,124 @@ function reclaimTail(groups, T, V, wd, minGap) {
   return out.filter(g => g.tris.length);
 }
 
+// Cuts thin necks and slivers that tie a tail part to a leg or foot part (or the other way round), then re-hangs the
+// piece that was held on by them on the part it really sits against. Only stretched or sliver triangles and 1-2 triangle
+// wide strips count as thin; everything else keeps its part. A triangle left bridging the two kinds is dropped.
+function trimThin(groups, T, V, wd, H) {
+  const kind = g => g.type === 'tail' ? 1 : (g.type === 'leg' || g.type === 'foot') ? 2 : 0;
+  if (!groups.some(g => kind(g) === 1) || !groups.some(g => kind(g) === 2)) return groups;
+  const W = t => [0, 1, 2].map(k => wd.ids[T[t * 3 + k]]);
+  const P = (t, k) => T[t * 3 + k] * 3;
+  const long2 = t => {
+    let m = 0;
+    for (let k = 0; k < 3; k++) {
+      const a = P(t, k), b = P(t, (k + 1) % 3);
+      m = Math.max(m, Math.hypot(V[a] - V[b], V[a + 1] - V[b + 1], V[a + 2] - V[b + 2]));
+    }
+    return m;
+  };
+  const area2 = t => {
+    const a = P(t, 0), b = P(t, 1), c = P(t, 2);
+    const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2];
+    const vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+    return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  };
+  const ek = (a, b) => a < b ? a * wd.count + b : b * wd.count + a;
+  const lens = [];
+  for (const g of groups) if (kind(g)) for (const t of g.tris) lens.push(long2(t));
+  lens.sort((x, y) => x - y);
+  const stretch = Math.max(5 * (lens[lens.length >> 1] || 0), 0.03 * H);
+  const info = groups.map(g => {
+    if (!kind(g)) return null;
+    const bad = new Set(), alive = [];
+    for (const t of g.tris) {
+      const l = long2(t), a = area2(t);
+      if (l > stretch || (a > 0 ? l * l / a > 25 : true)) bad.add(t); else alive.push(t);
+    }
+    // Peel strips that are only one or two triangles wide: a triangle with two edges nobody in its part shares.
+    let cur = alive;
+    for (let it = 0; it < 2; it++) {
+      const use = new Map();
+      for (const t of cur) { const w = W(t); for (let k = 0; k < 3; k++) { const key = ek(w[k], w[(k + 1) % 3]); use.set(key, (use.get(key) || 0) + 1); } }
+      const next = [];
+      for (const t of cur) {
+        const w = W(t);
+        let open = 0;
+        for (let k = 0; k < 3; k++) if (use.get(ek(w[k], w[(k + 1) % 3])) === 1) open++;
+        if (open >= 2 && cur.length > 60) bad.add(t); else next.push(t);
+      }
+      cur = next;
+    }
+    return {alive: cur, bad};
+  });
+  const sample = (tris, cap) => {
+    const pts = [], st = Math.max(1, Math.floor(tris.length / cap));
+    for (let i = 0; i < tris.length; i += st) for (let k = 0; k < 3; k++) { const v = P(tris[i], k); pts.push(V[v], V[v + 1], V[v + 2]); }
+    return pts;
+  };
+  const dist = (a, b) => {
+    let d = Infinity;
+    for (let i = 0; i < a.length; i += 3) for (let j = 0; j < b.length; j += 3)
+      d = Math.min(d, (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2 + (a[i + 2] - b[j + 2]) ** 2);
+    return Math.sqrt(d);
+  };
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
+  const comps = [];
+  groups.forEach((g, gi) => {
+    if (!info[gi] || !info[gi].alive.length) return;
+    const par = new Map();
+    const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+    for (const t of info[gi].alive) { const w = W(t); par.set(find(w[1]), find(w[0])); par.set(find(w[2]), find(w[0])); }
+    const by = new Map();
+    for (const t of info[gi].alive) { const r = find(W(t)[0]); if (!by.has(r)) by.set(r, []); by.get(r).push(t); }
+    const list = [...by.values()].sort((x, y) => y.length - x.length);
+    list.slice(0, 40).forEach((tris, i) => comps.push({gi, tris, pts: sample(tris, i ? 80 : 600), main: i === 0}));
+    // Whatever is past the 40 biggest stays where it is.
+  });
+  const move = new Map();
+  for (const c of comps) {
+    if (c.main) continue;
+    const mine = comps.find(o => o.gi === c.gi && o.main);
+    const dm = dist(c.pts, mine.pts);
+    let best = null, bd = Infinity;
+    for (const o of comps) {
+      if (!o.main || kind(groups[o.gi]) === kind(groups[c.gi])) continue;
+      const d = dist(c.pts, o.pts);
+      if (d < bd) { bd = d; best = o; }
+    }
+    // Only a piece clearly nearer the other kind than its own part, and not simply touching its own part, is handed over.
+    if (best && bd < 0.6 * dm && dm > 0.004 * H) for (const t of c.tris) move.set(t, best.gi);
+  }
+  if (!move.size && !info.some(i => i && i.bad.size)) return groups;
+  // Where each welded corner now belongs, to place the triangles that were cut loose.
+  const vg = new Map();
+  groups.forEach((g, gi) => {
+    if (!info[gi]) return;
+    const kept = new Set(info[gi].alive);
+    for (const t of kept) {
+      const own = move.has(t) ? move.get(t) : gi;
+      for (const w of W(t)) { const was = vg.get(w); vg.set(w, was === undefined || was === own ? own : -2); }
+    }
+  });
+  const add = groups.map(() => []), kept = groups.map(() => null);
+  groups.forEach((g, gi) => {
+    if (!info[gi]) return;
+    const keep = [];
+    const alive = new Set(info[gi].alive);
+    for (const t of g.tris) {
+      if (alive.has(t)) { if (move.has(t)) add[move.get(t)].push(t); else keep.push(t); continue; }
+      const owners = new Set(W(t).map(w => vg.get(w)).filter(o => o !== undefined));
+      const kinds = new Set([...owners].filter(o => o >= 0).map(o => kind(groups[o])));
+      if (kinds.size >= 2) continue;
+      if (owners.size === 1 && [...owners][0] >= 0) { const o = [...owners][0]; if (o === gi) keep.push(t); else add[o].push(t); continue; }
+      keep.push(t);
+    }
+    kept[gi] = keep;
+  });
+  out.forEach((g, gi) => { g.tris = (kept[gi] || g.tris).concat(add[gi]); });
+  return out.filter(g => g.tris.length);
+}
+
 // Last check on every part, rigged or not: a part may not be two clumps with empty space between them. Each stray
 // clump goes to whichever part it is actually beside, or becomes its own part when it is beside nothing.
 function splitFar(groups, T, V, H) {
@@ -2926,6 +3044,7 @@ function buildParts(an, D) {
     const wd = an.wd || weld(V);
     // A rig is trusted unless the gap is large.
     groups = reclaimTail(cutBridges(groups, T, V, wd, H), T, V, wd, an.rigUsed ? 0.05 * H : 0);
+    groups = trimThin(groups, T, V, wd, H);
     groups = splitFar(groups, T, V, H);
   } catch (e) { console.warn('Tail check skipped', e); }
 
@@ -3394,6 +3513,7 @@ function buildParts(an, D) {
   scene.add(world);
   if (an.rigUsed && $('#tpose').checked) {
     poseT(parts, fx, fz);
+    straightenTail(parts, fx, fz);
     for (const p of parts) p.rest.quat.copy(p.group.quaternion);
     // Stand the straightened model back on the floor.
     world.updateMatrixWorld(true);
@@ -3493,6 +3613,32 @@ function poseT(parts, fx, fz) {
     p.children.forEach(visit);
   };
   parts.filter(p => !p.parent).forEach(visit);
+}
+
+// Final check on the tail after T-posing: whatever the segments did one by one, the tail as a whole has to run level
+// and straight back from where it leaves the body. If its far end sits below or beside its root, turn the whole tail
+// about its root until it runs back.
+function straightenTail(parts, fx, fz) {
+  const tails = parts.filter(p => p.type === 'tail').sort((a, b) => a.idx - b.idx);
+  if (!tails.length) return;
+  const back = new THREE.Vector3(-fx, 0, -fz).normalize();
+  const root = tails[0];
+  for (let pass = 0; pass < 2; pass++) {
+    root.group.updateWorldMatrix(true, true);
+    const at = root.group.getWorldPosition(new THREE.Vector3());
+    let tip = null, far = 0;
+    for (const p of tails) {
+      const c = p.body.localToWorld(p.centroid.clone().sub(p.pivot));
+      const d = c.distanceTo(at);
+      if (d > far) { far = d; tip = c; }
+    }
+    if (!tip || far < 1e-6) return;
+    const dir = tip.sub(at).normalize();
+    if (dir.angleTo(back) < 0.05) return;
+    const world = new THREE.Quaternion().setFromUnitVectors(dir, back).multiply(root.group.getWorldQuaternion(new THREE.Quaternion()));
+    root.group.quaternion.copy(root.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+    root.group.updateWorldMatrix(false, true);
+  }
 }
 
 function frame() {
