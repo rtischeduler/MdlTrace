@@ -1338,7 +1338,7 @@ function cutLoops(T, wd, owner, M, partCount) {
   for (let t = 0; t < M; t++) {
     for (let k = 0; k < 3; k++) {
       const e = slot[t * 3 + k];
-      if (e < 0 || ec[e] !== 2 || !em[e]) continue;
+      if (owner[t] < 0 || e < 0 || ec[e] !== 2 || !em[e]) continue;
       from[owner[t]].push(ids[T[t * 3 + (k + 1) % 3]]);
       to[owner[t]].push(ids[T[t * 3 + k]]);
     }
@@ -1585,11 +1585,44 @@ function tileUV(bl, patch, rho) {
   return uv;
 }
 
-// Leg or foot triangles that are cut off from their leg by a gap, and sit closer to the tail, belong to the tail.
-function reclaimTail(groups, T, V, wd) {
+// Drops stretched triangles that web the tail to a leg or foot across a gap.
+function cutBridges(groups, T, V, wd, H) {
+  const isLeg = g => g.type === 'leg' || g.type === 'foot';
+  const edge = (a, b) => Math.hypot(V[a * 3] - V[b * 3], V[a * 3 + 1] - V[b * 3 + 1], V[a * 3 + 2] - V[b * 3 + 2]);
+  const size = t => Math.max(edge(T[t * 3], T[t * 3 + 1]), edge(T[t * 3 + 1], T[t * 3 + 2]), edge(T[t * 3 + 2], T[t * 3]));
+  const all = groups.flatMap(g => Array.from(g.tris));
+  const lens = Float32Array.from(all, size).sort();
+  const limit = Math.max(6 * (lens[Math.floor(lens.length / 2)] || 0), 0.04 * H);
+  const par = new Int32Array(wd.count).map((_, i) => i);
+  const find = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  const short = groups.map(g => Array.from(g.tris).filter(t => size(t) <= limit));
+  for (const list of short) for (const t of list) for (let k = 1; k < 3; k++) par[find(wd.ids[T[t * 3 + k]])] = find(wd.ids[T[t * 3]]);
+  const vert = new Uint8Array(wd.count), isle = new Map();
+  groups.forEach((g, i) => {
+    const bit = g.type === 'tail' ? 1 : isLeg(g) ? 2 : 0;
+    if (!bit) return;
+    for (const t of short[i]) {
+      for (let k = 0; k < 3; k++) vert[wd.ids[T[t * 3 + k]]] |= bit;
+      const r = find(wd.ids[T[t * 3]]), n = isle.get(r) || [0, 0];
+      n[bit - 1]++;
+      isle.set(r, n);
+    }
+  });
+  const isleKind = w => { const n = isle.get(find(w)); return !n || n[0] === n[1] ? 0 : n[0] > n[1] ? 1 : 2; };
+  const bridge = t => {
+    if (size(t) <= limit) return false;
+    const w = [0, 1, 2].map(k => wd.ids[T[t * 3 + k]]);
+    return [x => vert[x], isleKind].some(kind => { const k = w.map(kind); return k.includes(1) && k.includes(2); });
+  };
+  return groups.map(g => ({...g, tris: Array.from(g.tris).filter(t => !bridge(t))})).filter(g => g.tris.length);
+}
+
+// Pieces cut off from their own leg or tail by a gap, and much closer to the other one, are handed over to it.
+function reclaimTail(groups, T, V, wd, minGap) {
   const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
   const tails = out.filter(g => g.type === 'tail');
-  if (!tails.length) return out;
+  const legs = out.filter(g => g.type === 'leg' || g.type === 'foot');
+  if (!tails.length || !legs.length) return out;
   const sample = (tris, cap) => {
     const pts = [], st = Math.max(1, Math.floor(tris.length / cap));
     for (let i = 0; i < tris.length; i += st) for (let k = 0; k < 3; k++) { const v = T[tris[i] * 3 + k] * 3; pts.push(V[v], V[v + 1], V[v + 2]); }
@@ -1601,13 +1634,10 @@ function reclaimTail(groups, T, V, wd) {
       d = Math.min(d, (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2 + (a[i + 2] - b[j + 2]) ** 2);
     return Math.sqrt(d);
   };
-  const tailPts = tails.map(g => sample(g.tris, 500));
-  const isLeg = g => g.type === 'leg' || g.type === 'foot';
-  for (const side of new Set(out.filter(isLeg).map(g => g.side))) {
-    const limb = out.filter(g => isLeg(g) && g.side === side);
+  const move = (own, others) => {
     const par = new Map();
     const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
-    const all = limb.flatMap(g => g.tris);
+    const all = own.flatMap(g => g.tris);
     for (const t of all) for (let k = 1; k < 3; k++) par.set(find(wd.ids[T[t * 3 + k]]), find(wd.ids[T[t * 3]]));
     const comps = new Map();
     for (const t of all) {
@@ -1615,26 +1645,29 @@ function reclaimTail(groups, T, V, wd) {
       if (!comps.has(r)) comps.set(r, []);
       comps.get(r).push(t);
     }
-    if (comps.size < 2) continue;
+    if (comps.size < 2) return;
     const sorted = [...comps.values()].sort((a, b) => b.length - a.length);
-    // Grow the leg outward from its biggest piece, so a foot held on by a separate shin still counts as leg.
-    const moved = new Set();
+    const otherPts = others.map(g => sample(g.tris, 500)), moved = new Set();
+    // Grow outward from the biggest piece, so a foot held on by a separate shin still counts as leg.
     let joined = sample(sorted[0], 1000), loose = sorted.slice(1, 40).map(comp => {
-      const pts = sample(comp, 60), ds = tailPts.map(tp => dist(pts, tp)), best = ds.indexOf(Math.min(...ds));
-      return {comp, pts, best, tail: ds[best]};
+      const pts = sample(comp, 60), ds = otherPts.map(o => dist(pts, o)), best = ds.indexOf(Math.min(...ds));
+      return {comp, pts, best, near: ds[best]};
     });
     for (let grew = true; grew;) {
       grew = false;
       loose = loose.filter(c => {
-        if (c.tail < 0.5 * dist(c.pts, joined)) return true;
+        const d = dist(c.pts, joined);
+        if (c.near < 0.5 * d && d > minGap) return true;
         joined = joined.concat(c.pts);
         grew = true;
         return false;
       });
     }
-    for (const c of loose) for (const t of c.comp) { moved.add(t); tails[c.best].tris.push(t); }
-    if (moved.size) for (const g of limb) g.tris = g.tris.filter(t => !moved.has(t));
-  }
+    for (const c of loose) for (const t of c.comp) { moved.add(t); others[c.best].tris.push(t); }
+    if (moved.size) for (const g of own) g.tris = g.tris.filter(t => !moved.has(t));
+  };
+  for (const side of new Set(legs.map(g => g.side))) move(legs.filter(g => g.side === side), tails);
+  move(tails, legs);
   return out.filter(g => g.tris.length);
 }
 
@@ -2756,7 +2789,11 @@ function buildParts(an, D) {
   const parts = [];
 
   let groups = an.groups;
-  try { if (!an.rigUsed) groups = reclaimTail(groups, T, V, an.wd || weld(V)); } catch (e) { console.warn('Tail check skipped', e); }
+  try {
+    const wd = an.wd || weld(V);
+    // A rig is trusted unless the gap is large.
+    groups = reclaimTail(cutBridges(groups, T, V, wd, H), T, V, wd, an.rigUsed ? 0.05 * H : 0);
+  } catch (e) { console.warn('Tail check skipped', e); }
 
   for (const g of groups) {
     const part = {
