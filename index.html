@@ -90,7 +90,8 @@ ul#parts .t{font:11px var(--mono);color:var(--muted)}
 ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:0 4px}
 .slider{display:grid;grid-template-columns:1fr 46px;gap:2px 8px;align-items:center}
 .slider label{grid-column:1/2}.slider output{font:11px var(--mono);color:var(--muted);text-align:right}
-.slider input{grid-column:1/3;accent-color:var(--accent);width:100%}
+.slider input{grid-column:1/3;accent-color:var(--accent);width:100%;touch-action:pan-y}
+#walkFields[data-kind=idle] .walkonly{display:none}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
@@ -5569,38 +5570,46 @@ window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camer
 
 const FPS = 30;
 const WALK_FIELDS = [
-  ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2],
-  ['stride', 'Stride (hip swing °)', 0, 60, 1, 28],
-  ['thigh', 'Thigh lift °', 0, 60, 1, 18],
-  ['knee', 'Knee bend °', 0, 90, 1, 45],
-  ['ankle', 'Ankle roll °', 0, 40, 1, 14],
-  ['bob', 'Extra bounce', 0, 0.05, 0.002, 0],
-  ['sway', 'Side sway', 0, 0.06, 0.002, 0.015],
-  ['twist', 'Hip and chest twist °', 0, 20, 0.5, 6],
-  ['lean', 'Forward lean °', -10, 30, 1, 6],
+  ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, true],
+  ['stride', 'Stride (hip swing °)', 0, 60, 1, 28, true],
+  ['thigh', 'Thigh lift °', 0, 60, 1, 18, true],
+  ['knee', 'Knee bend °', 0, 90, 1, 45, true],
+  ['ankle', 'Ankle roll °', 0, 40, 1, 14, true],
+  ['bob', 'Extra bounce', 0, 0.05, 0.002, 0, true],
+  ['sway', 'Side sway', 0, 0.06, 0.002, 0.015, true],
+  ['twist', 'Hip and chest twist °', 0, 20, 0.5, 6, true],
+  ['lean', 'Forward lean °', -10, 30, 1, 6, true],
   ['armDrop', 'Arms lowered', 0, 1, 0.05, 0.6],
-  ['armSwing', 'Arm swing °', 0, 60, 1, 18],
+  ['armSwing', 'Arm swing °', 0, 60, 1, 18, true],
   ['elbow', 'Elbow bend °', 0, 90, 1, 20],
-  ['forearm', 'Forearm swing °', 0, 60, 1, 25],
-  ['wrist', 'Hand flap °', 0, 40, 1, 10],
+  ['forearm', 'Forearm swing °', 0, 60, 1, 25, true],
+  ['wrist', 'Hand flap °', 0, 40, 1, 10, true],
   ['fingers', 'Finger curl °', 0, 80, 1, 25],
+  ['bend', 'Leg bend: thigh forward °', 0, 60, 1, 0],
+  ['kneeHold', 'Leg bend: knee bend °', 0, 90, 1, 0],
+  ['height', 'Body height offset', -0.15, 0.15, 0.005, 0],
+  ['armRaise', 'Arms raised forward °', -30, 60, 1, 0],
+  ['armIn', 'Arms rotated inward °', -30, 60, 1, 0],
+  ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0],
   ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0],
   ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0],
   ['tail', 'Tail sway °', 0, 40, 1, 12],
   ['delay', 'Tail wave delay', 0, 0.3, 0.01, 0.1],
-  ['nod', 'Head nod °', 0, 15, 0.5, 3],
+  ['nod', 'Head nod °', 0, 15, 0.5, 3, true],
   ['jaw', 'Jaw movement °', 0, 30, 1, 4],
-  ['keys', 'Keyframes per cycle', 8, 32, 1, 16]
+  ['keys', 'Keyframes per cycle', 8, 32, 1, 16, true]
 ];
 const JIGGLE_FIELDS = [
   ['freq', 'Stiffness', 0.8, 6, 0.1, 2.4],
   ['damp', 'Damping', 0.05, 1, 0.05, 0.3],
-  ['amount', 'Amount', 0, 2, 0.05, 1]
+  ['amount', 'Amount', 0, 2, 0.05, 1],
+  ['headAmt', 'Head and neck strength', 0, 1, 0.05, 0.4]
 ];
 const JIGGLE_GROUPS = [
   ['tail', 'Tail', ['tail']],
   ['head', 'Head and neck', ['head', 'neck']],
   ['jaw', 'Jaw and tongue', ['jaw_lower', 'tongue']],
+  ['legs', 'Legs and thighs', ['leg', 'foot']],
   ['arms', 'Arms and wings', ['arm', 'wing']],
   ['extras', 'Dorsals and props', ['dorsal', 'prop']]
 ];
@@ -5614,7 +5623,7 @@ function newAnim() {
   return {
     clips: [newClip('Walk')], cur: 0, auto: true,
     walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, jiggle: true},
-    jig: {...Object.fromEntries(JIGGLE_FIELDS.map(f => [f[0], f[5]])), tail: true, head: true, jaw: true, arms: false, extras: true}
+    jig: {...Object.fromEntries(JIGGLE_FIELDS.map(f => [f[0], f[5]])), tail: true, head: true, jaw: true, legs: false, arms: false, extras: true}
   };
 }
 
@@ -5814,13 +5823,13 @@ function buildCycle(kind, w) {
       const flex = w.knee * (bump(own, 0.75, 0.13) + 0.2 * bump(own, 0.12, 0.08));
       let r = null;
       let axisUp = 0, axisRight = 0;
+      const wk = walking ? 1 : 0;
+      const thighA = wk * hip + w.bend, shinA = wk * flex + w.kneeHold;
       if (p.type === 'leg') {
-        if (walking) axisRight = legOrder(p) === 0 ? hip : legOrder(p) === 1 ? -flex : 0;
+        axisRight = legOrder(p) === 0 ? thighA : legOrder(p) === 1 ? -shinA : 0;
       } else if (p.type === 'foot') {
-        if (walking) {
-          const knees = p.parent && p.parent.type === 'leg' && legOrder(p.parent) > 0;
-          axisRight = -hip + (knees ? flex : 0) + w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08));
-        }
+        const knees = p.parent && p.parent.type === 'leg' && legOrder(p.parent) > 0;
+        axisRight = -thighA + (knees ? shinA : 0) + wk * w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08));
       } else if (p.type === 'pelvis') {
         if (walking) axisUp = -w.twist * c1;
       } else if (p.type === 'torso') {
@@ -5855,22 +5864,23 @@ function buildCycle(kind, w) {
         if (p.type === 'arm' && first) {
           const axis = new THREE.Vector3().crossVectors(dir, up.clone().negate());
           const drop = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), dir.angleTo(up.clone().negate()) * w.armDrop) : new THREE.Quaternion();
-          r = about(right, walking ? side * w.armSwing * c1 : 2 * s1).multiply(drop);
+          r = about(up, side * w.armIn).multiply(about(right, w.armRaise + (walking ? side * w.armSwing * c1 : 2 * s1))).multiply(drop);
         } else if (p.type === 'arm' && p.parent.type === 'arm' && p.parent.parent.type !== 'arm') {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
-          if (axis.lengthSq() > 1e-6) r = about(axis.normalize(), walking ? w.elbow + w.forearm * (0.5 + 0.5 * side * c1) : w.elbow);
+          r = about(up, side * w.foreIn);
+          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), walking ? w.elbow + w.forearm * (0.5 + 0.5 * side * c1) : w.elbow));
         } else if (p.type === 'arm' && p.parent.type === 'arm' && p.parent.parent.type === 'arm' && !(p.parent.parent.parent && p.parent.parent.parent.type === 'arm')) {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
           if (axis.lengthSq() > 1e-6) r = about(axis.normalize(), walking ? w.wrist * -side * Math.cos(2 * Math.PI * u - 0.9) : 0);
         } else if (p.type === 'wing' && first) r = about(ahead, side * 5 * s1);
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
-      if (!r && p.type === 'finger' && walking && w.fingers) {
+      if (!r && p.type === 'finger' && w.fingers) {
         const {dir, world} = f.info.get(p);
         const toward = dir.dot(ahead) > 0.9 ? up.clone().negate() : ahead;
         const axis = new THREE.Vector3().crossVectors(dir, toward);
         const ph = 2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0) - 0.4 * (p.idx % 10);
-        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), w.fingers * (0.55 + 0.45 * Math.sin(ph)))).multiply(world);
+        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)))).multiply(world);
       }
       if (!r && (axisUp || axisRight)) {
         const {world} = f.info.get(p);
@@ -5881,11 +5891,12 @@ function buildCycle(kind, w) {
     }
     setPose(parts);
     let y = 0, x = 0;
+    if (w.ground && f.samples.length) y = f.floor - lowest(f.samples);
+    y += w.height * f.H;
     if (walking) {
-      if (w.ground && f.samples.length) y = f.floor - lowest(f.samples);
       y += w.bob * f.H * (0.5 - 0.5 * c2);
       x = w.sway * f.H * -s1;
-    } else y = -0.004 * f.H * (0.5 - 0.5 * c1);
+    } else y += -0.004 * f.H * (0.5 - 0.5 * c1);
     for (const p of state.parts.filter(q => !q.parent)) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
       o.p = [right.x * x, y, right.z * x];
@@ -5933,7 +5944,7 @@ function jiggleKeys(c, base, cfg) {
       const to = s.x.clone().sub(joint).normalize();
       const axis = new THREE.Vector3().crossVectors(from, to);
       if (axis.lengthSq() < 1e-12) continue;
-      turnInWorld(p.group, new THREE.Quaternion().setFromAxisAngle(axis.normalize(), Math.min(0.8, from.angleTo(to) * cfg.amount)));
+      turnInWorld(p.group, new THREE.Quaternion().setFromAxisAngle(axis.normalize(), Math.min(0.8, from.angleTo(to) * cfg.amount * (p.type === 'head' || p.type === 'neck' ? cfg.headAmt : 1))));
     }
     while (next < out.length && n >= warm && local >= out[next] - dt / 2) {
       const parts = {};
@@ -5948,6 +5959,7 @@ function jiggleKeys(c, base, cfg) {
 }
 
 function generate(kind, live) {
+  $('#walkFields').dataset.kind = kind;
   if (!state.parts.length) {
     say('Load a model first.', 'bad');
     return;
@@ -6027,6 +6039,7 @@ function drawHead() {
 }
 
 function refreshAnim() {
+  if ($('#walkFields')) $('#walkFields').dataset.kind = clip().gen === 'idle' ? 'idle' : 'walk';
   if (!state.anim) return;
   const c = clip(), pick = $('#clipPick');
   pick.textContent = '';
@@ -6127,9 +6140,9 @@ function placeKey(k, t) {
 
 {
   const fill = (box, fields, group) => {
-    for (const [key, label, min, max, step] of fields) {
+    for (const [key, label, min, max, step, , walkOnly] of fields) {
       const wrap = document.createElement('div');
-      wrap.className = 'slider';
+      wrap.className = 'slider' + (walkOnly ? ' walkonly' : '');
       wrap.innerHTML = '<label>' + label + '</label><output></output>';
       const input = document.createElement('input');
       Object.assign(input, {type: 'range', min, max, step});
