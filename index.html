@@ -132,6 +132,11 @@ details[open]>summary{margin-bottom:8px}
           <div id="keyState" class="pill"></div>
         </section>
         <section class="card">
+          <h2>Saved models</h2>
+          <div id="saved" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto"></div>
+          <p class="hint" id="savedNote">Models you open are saved in this browser with their settings and poses.</p>
+        </section>
+        <section class="card">
           <h2>Search models</h2>
           <form id="searchForm" class="row">
             <input id="q" type="search" placeholder="godzilla, kaiju, dinosaur…" autocomplete="off">
@@ -383,7 +388,12 @@ const state = {
   sel: null,
   hover: null,
   tool: 'select',
-  busy: false
+  busy: false,
+  id: null,
+  thumb: '',
+  poses: {},
+  framed: false,
+  cam: null
 };
 
 const renderer = new THREE.WebGLRenderer({antialias: true});
@@ -3597,6 +3607,7 @@ function gapBetween(a, b) {
 }
 
 function buildParts(an, D) {
+  capturePoses();
   disposePartsGroup();
   transform.detach();
   const {V, N, T, tMesh, tMat, hasN, meshes, vOffset} = D;
@@ -4197,9 +4208,17 @@ function buildParts(an, D) {
   state.world = world;
   state.parts = parts;
   applyHeadTurn();
+  applyPoses();
   applyColorMode();
   applyJointVisibility();
-  frame();
+  if (!state.framed) {
+    frame();
+    if (state.cam) {
+      camera.position.fromArray(state.cam.pos);
+      orbit.target.fromArray(state.cam.target);
+    }
+    state.framed = true;
+  }
   renderPartList();
   applyTriangles();
   fillTargets();
@@ -4400,6 +4419,10 @@ function straightenHeads(parts, fx, fz) {
 
 function applyHeadTurn() {
   const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Number($('#headTurn').value) * Math.PI / 180);
+  const posed = state.parts.map(p => p.group.quaternion.clone());
+  const extra = state.parts.map(p => p.rest.quat.clone().invert().multiply(p.group.quaternion));
+  for (const p of state.parts) p.group.quaternion.copy(p.rest.quat);
+  state.world && state.world.updateMatrixWorld(true);
   for (const p of state.parts) {
     if (!p.straight) continue;
     p.group.quaternion.copy(p.straight);
@@ -4407,12 +4430,18 @@ function applyHeadTurn() {
     turnInWorld(p.group, turn);
     p.rest.quat.copy(p.group.quaternion);
   }
+  state.parts.forEach((p, i) => p.group.quaternion.copy(p.straight ? p.rest.quat.clone().multiply(extra[i]) : posed[i]));
+  state.world && state.world.updateMatrixWorld(true);
+}
+
+function turnLabel(v) {
+  return v === 0 ? 'Straight' : Math.abs(v) + '° ' + (v > 0 ? 'left' : 'right');
 }
 
 function setHeadTurn(deg) {
   const v = Math.max(-90, Math.min(90, deg));
   $('#headTurn').value = v;
-  $('#headTurnOut').textContent = v === 0 ? 'Straight' : Math.abs(v) + '° ' + (v > 0 ? 'left' : 'right');
+  $('#headTurnOut').textContent = turnLabel(v);
   applyHeadTurn();
   syncGizmo();
   refreshInspector();
@@ -4537,12 +4566,15 @@ function applyPivotMove() {
 }
 
 function setTool(tool) {
+  const was = state.tool;
+  capturePoses();
   state.tool = tool;
+  if (was === 'joint' && tool !== 'joint') applyOffsets();
   $('#paintBar').hidden = tool !== 'paint';
   if (tool === 'paint') select(null);
   else cursor.visible = false;
   document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
-  if (tool === 'joint' && state.parts.length) say('Pose reset so the joint pivot can be moved at rest. The mesh stays put.');
+  if (tool === 'joint' && state.parts.length) say('Your pose is set aside while you move the pivot and comes back when you switch tools.');
   else if (!state.busy) say('');
   syncGizmo();
 }
@@ -4689,6 +4721,10 @@ el.joints.addEventListener('change', applyJointVisibility);
 $('#tpose').addEventListener('change', scheduleDetect);
 el.resetPose.addEventListener('click', () => {
   resetPoses();
+  for (const e of Object.values(state.poses)) {
+    delete e.p;
+    delete e.q;
+  }
   refreshInspector();
   syncGizmo();
 });
@@ -4698,6 +4734,10 @@ el.resetPart.addEventListener('click', () => {
   p.group.position.copy(p.rest.pos);
   p.group.quaternion.copy(p.rest.quat);
   p.group.updateMatrixWorld(true);
+  if (state.poses[p.key]) {
+    delete state.poses[p.key].p;
+    delete state.poses[p.key].q;
+  }
   refreshInspector();
   syncGizmo();
 });
@@ -5016,26 +5056,31 @@ async function parseZip(buffer) {
 
 async function loadModel(item) {
   if (state.busy) return;
-  if (!getKey()) {
-    setKeyState('Enter your API token to download models.', 'bad');
-    say('An API token is needed to download a model.', 'bad');
-    return;
-  }
   state.busy = true;
   progress(0.03);
   try {
-    say('Requesting download for “' + item.name + '”…', 'busy');
-    const info = await api(API + '/models/' + item.uid + '/download');
-    const g = info.gltf;
-    if (!g || !g.url) throw new Error('This model has no glTF download.');
-    say('Downloading “' + item.name + '”…', 'busy');
-    const buffer = await fetchBuffer(g.url, g.size);
+    const record = await dbGet('models', item.uid);
+    let buffer = await dbGet('files', item.uid);
+    const fresh = !buffer;
+    if (fresh) {
+      if (!getKey()) {
+        setKeyState('Enter your API token to download models.', 'bad');
+        throw new Error('An API token is needed to download a model.');
+      }
+      say('Requesting download for “' + item.name + '”…', 'busy');
+      const info = await api(API + '/models/' + item.uid + '/download');
+      const g = info.gltf;
+      if (!g || !g.url) throw new Error('This model has no glTF download.');
+      say('Downloading “' + item.name + '”…', 'busy');
+      buffer = await fetchBuffer(g.url, g.size);
+    }
     say('Unpacking…', 'busy');
     progress(0.75);
     const gltf = await parseZip(buffer);
     progress(0.85);
-    await useSource(gltf.scene, item.name);
+    await useSource(gltf.scene, item.name, item.uid, pickThumb(item) || (record && record.thumb) || '', record && record.settings);
     say('');
+    if (fresh && !await dbPut('files', buffer, item.uid)) say('Not enough browser storage to keep this model file. Its settings are still saved.', 'bad');
   } catch (e) {
     say(e.message || String(e), 'bad');
   } finally {
@@ -5079,13 +5124,24 @@ function demoKaiju() {
   return g;
 }
 
-async function useSource(source, name) {
+async function useSource(source, name, id, thumb, saved) {
+  await saveNow();
+  transform.detach();
+  disposePartsGroup();
+  state.id = id;
+  state.thumb = thumb || '';
+  restoreSettings(saved);
+  try {
+    localStorage.setItem(LAST_KEY, id);
+  } catch (e) {}
   state.source = source;
   state.name = name;
   state.data = null;
   state.dataUp = null;
   await new Promise(r => setTimeout(r, 20));
-  detect(true);
+  await detect(true);
+  await saveNow();
+  await renderSaved();
 }
 
 let detectTimer = null;
@@ -5138,7 +5194,7 @@ async function detect(first) {
 
 el.demo.addEventListener('click', async () => {
   if (state.busy) return;
-  await useSource(demoKaiju(), 'Demo kaiju');
+  await openSaved({id: 'demo', name: 'Demo kaiju'});
 });
 
 el.up.addEventListener('change', scheduleDetect);
@@ -5447,6 +5503,207 @@ logCopy.addEventListener('click', async () => {
 });
 
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
+
+const LAST_KEY = 'mdltrace.last';
+let database = null;
+
+function openDb() {
+  if (!database) database = new Promise((res, rej) => {
+    const req = indexedDB.open('mdltrace', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('models');
+      req.result.createObjectStore('files');
+    };
+    req.onsuccess = () => res(req.result);
+    req.onerror = () => rej(req.error);
+  });
+  return database;
+}
+
+async function dbRun(store, mode, action) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, mode);
+    const req = action(tx.objectStore(store));
+    tx.oncomplete = () => res(req.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  });
+}
+
+async function dbGet(store, key) {
+  try {
+    return await dbRun(store, 'readonly', o => o.get(key));
+  } catch (e) {
+    return undefined;
+  }
+}
+
+async function dbPut(store, value, key) {
+  try {
+    await dbRun(store, 'readwrite', o => o.put(value, key));
+    return true;
+  } catch (e) {
+    console.warn('Could not save', e);
+    return false;
+  }
+}
+
+function capturePoses() {
+  for (const p of state.parts) {
+    if (!p.rest) continue;
+    const e = state.poses[p.key] || {};
+    if (state.tool !== 'joint') {
+      const off = p.group.position.clone().sub(p.rest.pos);
+      const rot = p.rest.quat.clone().invert().multiply(p.group.quaternion);
+      if (off.lengthSq() > 1e-10) e.p = off.toArray();
+      else delete e.p;
+      if (rot.angleTo(new THREE.Quaternion()) > 1e-4) e.q = rot.toArray();
+      else delete e.q;
+    }
+    if (p.body.position.lengthSq() > 1e-10) e.b = p.body.position.toArray();
+    else delete e.b;
+    if (Object.keys(e).length) state.poses[p.key] = e;
+    else delete state.poses[p.key];
+  }
+}
+
+function applyOffsets() {
+  for (const p of state.parts) {
+    const e = state.poses[p.key];
+    p.group.position.copy(p.rest.pos);
+    p.group.quaternion.copy(p.rest.quat);
+    if (e && e.p) p.group.position.add(new THREE.Vector3().fromArray(e.p));
+    if (e && e.q) p.group.quaternion.multiply(new THREE.Quaternion().fromArray(e.q));
+  }
+  state.world && state.world.updateMatrixWorld(true);
+}
+
+function applyPoses() {
+  for (const p of state.parts) {
+    const e = state.poses[p.key];
+    if (!e || !e.b) continue;
+    const inPart = new THREE.Vector3().fromArray(e.b).negate();
+    p.group.position.add(inPart.clone().applyQuaternion(p.group.quaternion));
+    p.body.position.sub(inPart);
+    for (const c of p.children) c.group.position.sub(inPart);
+  }
+  for (const p of state.parts) p.rest.pos.copy(p.group.position);
+  if (state.tool !== 'joint') applyOffsets();
+}
+
+function readSettings() {
+  return {
+    up: el.up.value, fwd: el.fwd.value, perf: el.perf.value, tri: $('#triPct').value, head: $('#headTurn').value,
+    params: {...state.params}, poses: state.poses,
+    colors: el.colors.checked, joints: el.joints.checked, tpose: $('#tpose').checked, snap: el.snap.checked, space: el.space.textContent,
+    cam: {pos: camera.position.toArray(), target: orbit.target.toArray()}
+  };
+}
+
+function restoreSettings(saved) {
+  const v = saved || {};
+  clearTimeout(detectTimer);
+  el.up.value = v.up || '+y';
+  el.fwd.value = v.fwd || 'auto';
+  if (v.perf) el.perf.value = v.perf;
+  $('#triPct').value = v.tri || 100;
+  $('#triOut').textContent = $('#triPct').value + '%';
+  $('#headTurn').value = v.head || 0;
+  $('#headTurnOut').textContent = turnLabel(Number($('#headTurn').value));
+  state.params = {...DEFAULTS, ...v.params};
+  for (const [key, {input, out}] of Object.entries(sliderEls)) {
+    input.value = state.params[key];
+    out.textContent = String(state.params[key]);
+  }
+  for (const [box, on] of [[el.colors, v.colors], [el.joints, v.joints], [$('#tpose'), v.tpose], [el.snap, v.snap]]) if (on != null) box.checked = on;
+  if (v.space) el.space.textContent = v.space;
+  state.poses = v.poses ? structuredClone(v.poses) : {};
+  state.cam = v.cam || null;
+  state.framed = false;
+}
+
+let saveTimer = null;
+async function saveNow() {
+  clearTimeout(saveTimer);
+  if (!state.id || !state.parts.length) return;
+  capturePoses();
+  await dbPut('models', {id: state.id, name: state.name, thumb: state.thumb, time: Date.now(), settings: readSettings()}, state.id);
+}
+
+function saveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 400);
+}
+for (const type of ['input', 'change', 'click', 'pointerup', 'keyup', 'wheel']) document.addEventListener(type, saveSoon, {passive: true});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveNow();
+});
+addEventListener('pagehide', saveNow);
+
+async function openSaved(record) {
+  if (record.id !== 'demo') {
+    await loadModel({uid: record.id, name: record.name});
+    return;
+  }
+  if (state.busy) return;
+  const kept = await dbGet('models', 'demo');
+  await useSource(demoKaiju(), 'Demo kaiju', 'demo', '', kept && kept.settings);
+}
+
+async function renderSaved() {
+  let list = [];
+  try {
+    list = await dbRun('models', 'readonly', o => o.getAll());
+  } catch (e) {
+    $('#savedNote').textContent = 'This browser is blocking storage, so models cannot be saved.';
+    return;
+  }
+  const box = $('#saved');
+  box.textContent = '';
+  for (const record of list.sort((a, b) => b.time - a.time)) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.style.cssText = 'flex:1;min-width:0;display:flex;align-items:center;gap:8px;text-align:left';
+    if (record.thumb) {
+      const img = document.createElement('img');
+      img.src = record.thumb;
+      img.alt = '';
+      img.style.cssText = 'width:40px;height:28px;object-fit:cover;border-radius:4px';
+      open.appendChild(img);
+    }
+    const name = document.createElement('span');
+    name.textContent = record.name;
+    name.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    open.appendChild(name);
+    open.addEventListener('click', () => openSaved(record));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '✕';
+    remove.title = 'Forget this model';
+    remove.addEventListener('click', async () => {
+      if (state.id === record.id) state.id = null;
+      try {
+        await dbRun('models', 'readwrite', o => o.delete(record.id));
+        await dbRun('files', 'readwrite', o => o.delete(record.id));
+      } catch (e) {}
+      renderSaved();
+    });
+    row.append(open, remove);
+    box.appendChild(row);
+  }
+}
+
+(async () => {
+  await renderSaved();
+  let last = null;
+  try {
+    last = localStorage.getItem(LAST_KEY);
+  } catch (e) {}
+  const record = last && await dbGet('models', last);
+  if (record && !state.source) await openSaved(record);
+})();
 </script>
 </body>
 </html>

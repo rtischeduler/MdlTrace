@@ -55,3 +55,7 @@ Press B or click Fix to correct detection by hand. Choose the part under Move to
 The head is turned and levelled using its own left-right symmetry, so it faces straight ahead. Tune -> Orientation -> Head turn then turns it anywhere from full left to full right, with Half left and Half right buttons.
 
 Materials that would draw a part completely invisible (empty alpha or zero opacity) are made solid on load, missing texture paths are matched by file name, and older specular-glossiness textures are read.
+
+## Saved models
+
+Every model you open is kept in this browser (IndexedDB) with its file, settings, camera view, head turn, pivots and poses, and the last one reopens when you return. Changing tuning keeps your poses; only Reset pose and Reset this pose clear them. Remove a saved model with its ✕ button on the Models tab.
