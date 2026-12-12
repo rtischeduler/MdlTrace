@@ -1880,7 +1880,8 @@ function cutLoose(groups, T, V, wd, H) {
           if (q < d) { d = q; best = oi; }
         });
       }
-      if (best >= 0) moves.push({from: gi, to: best, tris});
+      const isLeg = o => o.type === 'leg' || o.type === 'foot';
+      if (best >= 0 && !isLeg(out[best]) && (!isLeg(g) || out[best].type === 'tail')) moves.push({from: gi, to: best, tris});
     }
   });
   for (const m of moves) {
