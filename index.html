@@ -1814,6 +1814,83 @@ function legsFromTail(groups, T, V, pivots, ctx) {
   return out.filter(g => g.tris.length);
 }
 
+function cutLoose(groups, T, V, wd, H) {
+  const limbs = ['leg', 'foot', 'tail', 'arm'];
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
+  const at = (t, k) => T[t * 3 + k] * 3;
+  const ids = t => [0, 1, 2].map(k => wd.ids[T[t * 3 + k]]);
+  const shape = t => {
+    const a = at(t, 0), b = at(t, 1), c = at(t, 2);
+    const ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2];
+    const vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+    const long = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(vx - ux, vy - uy, vz - uz));
+    const area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    return {long, thin: area > 0 ? long * long / area : Infinity};
+  };
+  const lens = out.flatMap(g => g.tris.map(t => shape(t).long)).sort((a, b) => a - b);
+  const stretch = Math.max(4 * (lens[lens.length >> 1] || 0), 0.025 * H);
+  for (const g of out) {
+    if (!limbs.includes(g.type)) continue;
+    g.tris = g.tris.filter(t => { const s = shape(t); return !(s.long > stretch && s.thin > 8); });
+  }
+  const owners = new Map();
+  out.forEach((g, gi) => { for (const t of g.tris) for (const w of ids(t)) { if (!owners.has(w)) owners.set(w, new Set()); owners.get(w).add(gi); } });
+  const near = 0.004 * H;
+  const points = tris => tris.flatMap(t => {
+    const p = [0, 1, 2].map(k => [V[at(t, k)], V[at(t, k) + 1], V[at(t, k) + 2]]);
+    return [...p, [0, 1, 2].map(d => (p[0][d] + p[1][d] + p[2][d]) / 3)];
+  });
+  const thin = (pts, cap) => pts.filter((p, i) => i % Math.max(1, Math.ceil(pts.length / cap)) === 0);
+  const gapTo = (a, b) => {
+    let d = Infinity;
+    for (const p of a) for (const q of b) d = Math.min(d, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2);
+    return Math.sqrt(d);
+  };
+  const samples = out.map(g => thin(points(g.tris), 700));
+  const moves = [];
+  out.forEach((g, gi) => {
+    if (!limbs.includes(g.type)) return;
+    const par = new Map();
+    const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+    for (const t of g.tris) { const w = ids(t); par.set(find(w[1]), find(w[0])); par.set(find(w[2]), find(w[0])); }
+    const by = new Map();
+    for (const t of g.tris) { const r = find(wd.ids[T[t * 3]]); if (!by.has(r)) by.set(r, []); by.get(r).push(t); }
+    const list = [...by.values()].sort((a, b) => b.length - a.length);
+    if (list.length < 2) return;
+    const cells = new Set();
+    const cell = (p, i, j, k) => (Math.floor(p[0] / near) + i) + ',' + (Math.floor(p[1] / near) + j) + ',' + (Math.floor(p[2] / near) + k);
+    for (const p of points(list[0])) cells.add(cell(p, 0, 0, 0));
+    const touches = p => {
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (cells.has(cell(p, i, j, k))) return true;
+      return false;
+    };
+    for (const tris of list.slice(1)) {
+      const pts = points(tris);
+      if (pts.some(touches)) continue;
+      const shared = new Map();
+      for (const t of tris) for (const w of ids(t)) for (const o of owners.get(w)) if (o !== gi) shared.set(o, (shared.get(o) || 0) + 1);
+      let best = -1;
+      if (shared.size) best = [...shared].sort((a, b) => b[1] - a[1])[0][0];
+      else {
+        const small = thin(pts, 80);
+        let d = Infinity;
+        out.forEach((o, oi) => {
+          if (oi === gi || !samples[oi].length || o.type === 'dorsal' || o.type === 'prop') return;
+          const q = gapTo(small, samples[oi]);
+          if (q < d) { d = q; best = oi; }
+        });
+      }
+      if (best >= 0) moves.push({from: gi, to: best, tris});
+    }
+  });
+  for (const m of moves) {
+    const gone = new Set(m.tris);
+    out[m.from].tris = out[m.from].tris.filter(t => !gone.has(t));
+    for (const t of m.tris) out[m.to].tris.push(t);
+  }
+  return out.filter(g => g.tris.length);
+}
+
 // Cuts slivers and thin strips that tie one kind of part to another (tail, leg, waist, torso, neck, head, arm), then
 // re-hangs the piece that was held on by them on the part it really sits against. Only stretched or sliver triangles and 1-2 triangle
 // wide strips count as thin; everything else keeps its part. A triangle left bridging the two kinds is dropped.
@@ -3332,6 +3409,7 @@ function buildParts(an, D) {
     }
     groups = splitFar(groups, T, V, H);
     groups = legsFromTail(groups, T, V, an.rigPivot, an.ctx);
+    groups = cutLoose(groups, T, V, wd, H);
   } catch (e) { console.warn('Tail check skipped', e); }
 
   for (const g of groups) {
