@@ -250,7 +250,7 @@ const DEFAULTS = {
   dorsalSens: 0.012,
   tailSegs: 0,
   rigMode: 1,
-  ballDepth: 1,
+  ballDepth: 1.4,
   snap: 0.05,
   limbSegs: 2,
   neckAuto: 1
@@ -267,7 +267,7 @@ const SLIDERS = [
   ['tailBack', 'Tail starts this far behind body', 0, 0.5, 0.01],
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
   ['rigMode', 'Split parts from the rig when there is one (0 = off)', 0, 1, 1],
-  ['ballDepth', 'Joint ball depth into the part (0 = off)', 0, 1.6, 0.1],
+  ['ballDepth', 'Joint ball reach into the neighbour (0 = off)', 0, 2.4, 0.1],
   ['tailSegs', 'Tail segments (0 = auto, no rig only)', 0, 32, 1],
   ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
   ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005],
@@ -1366,11 +1366,11 @@ function cutLoops(T, wd, owner, M, partCount) {
   return result;
 }
 
-// A cut opening is filled with a ball seated in it: the shape starts exactly on the opening's outline (no gap, nothing
-// pokes past the cut) and rounds down into the part like the lower half of a ball. P holds the outline's local points
-// with their texture data in A; cloud (local points of the whole part) tells which side of the cut the part's mass is on,
-// and box keeps the ball inside the part.
-function makeBall(P, A, cloud, box, depthK) {
+// A cut opening gets a ball joint: a rounded dome that starts exactly on the opening's outline (so the end is smooth,
+// with no sharp rim) and bulges out of the cut into the neighbouring body part, ending inside it. P holds the outline's
+// local points with texture data in A; cloud is the part's own local points; probe(o, n, rho) reports how far other
+// parts reach on each side of the cut.
+function makeBall(P, A, cloud, probe, depthK) {
   const n0 = P.length;
   if (n0 < 4) return null;
   let cx = 0, cy = 0, cz = 0;
@@ -1391,7 +1391,6 @@ function makeBall(P, A, cloud, box, depthK) {
   const ul = Math.hypot(ux, uy, uz) || 1;
   ux /= ul; uy /= ul; uz /= ul;
   const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
-  // outline in the cut plane, and how flat it is (wiggly seams, such as where a fin joined, get no ball)
   const X = new Float64Array(n0), Y = new Float64Array(n0);
   let off = 0;
   for (let i = 0; i < n0; i++) {
@@ -1407,10 +1406,9 @@ function makeBall(P, A, cloud, box, depthK) {
     rms += X[i] * X[i] + Y[i] * Y[i];
   }
   rms = Math.sqrt(rms / n0);
-  if (Math.abs(area) < 1e-12 || Math.sqrt(off / n0) > 0.5 * rms) return null;
+  if (Math.abs(area) < 1e-12 || Math.sqrt(off / n0) > 0.6 * rms) return null;
   let mx = gx / (3 * area), my = gy / (3 * area);
   if (!isFinite(mx) || !isFinite(my) || Math.hypot(mx, my) > rms) { mx = 0; my = 0; }
-  // radius of the outline in each direction (nearest crossing, so the ball never leaves the outline), lightly smoothed
   const K = 36;
   const R = new Float64Array(K);
   let sumR = 0, cntR = 0;
@@ -1437,8 +1435,9 @@ function makeBall(P, A, cloud, box, depthK) {
   for (let k = 0; k < K; k++) Rs[k] = Math.min(R[k], 0.25 * R[(k + K - 1) % K] + 0.5 * R[k] + 0.25 * R[(k + 1) % K]);
   const rho = Math.sqrt(Rs.reduce((q, v) => q + v * v, 0) / K);
   if (rho < 1e-6) return null;
-  const ox = cx + ux * mx + vx * my, oy = cy + uy * mx + vy * my, oz = cz + uz * mx + vz * my;
-  // which way is into the part: away from where most of the part's nearby mass lies... no: toward it
+  let ox = cx + ux * mx + vx * my, oy = cy + uy * mx + vy * my, oz = cz + uz * mx + vz * my;
+
+  // which way is out: away from the part's own mass, confirmed by another part touching the cut on that side
   let side = 0, near = 0;
   const rr2 = (3.5 * rho) ** 2;
   for (let i = 0; i < cloud.length; i += 3) {
@@ -1447,20 +1446,21 @@ function makeBall(P, A, cloud, box, depthK) {
     side += dx * nx + dy * ny + dz * nz;
     near++;
   }
-  if (near < 5) return null;
-  // (nx,ny,nz) must point into the part
-  if (side < 0) { nx = -nx; ny = -ny; nz = -nz; }
-  // depth: like the lower half of a ball, shortened until the bottom stays inside the part's bounds
-  let D = rho * depthK;
-  const inside = d => {
-    const x = ox + nx * d, y = oy + ny * d, z = oz + nz * d;
-    return x >= box[0] && x <= box[3] && y >= box[1] && y <= box[4] && z >= box[2] && z <= box[5];
-  };
-  for (let i = 0; i < 8 && !inside(D); i++) D *= 0.7;
-  if (D < 0.05 * rho) return null;
-  const stacks = 7, row = K + 1;
+  const e = probe([ox, oy, oz], [nx, ny, nz], rho);
+  let sgn = near >= 5 ? (side > 0 ? -1 : 1) : (e.plus >= e.minus ? 1 : -1);
+  const touchOut = () => (sgn > 0 ? e.cp : e.cm);
+  if (!touchOut() && (sgn > 0 ? e.cm : e.cp)) sgn = -sgn;
+  if (sgn < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const contact = sgn > 0 ? e.cp : e.cm, ext = sgn > 0 ? e.plus : e.minus;
+  // reach: far, but the tip stays inside the neighbour
+  let D = contact ? Math.min(rho * depthK, Math.max(0.85 * ext, 0.25 * rho)) : rho * Math.min(depthK, 0.7);
+  const sink = 0.03 * rho;
+  const plane = {o: [ox, oy, oz], n: [nx, ny, nz], rho};
+  ox -= nx * sink; oy -= ny * sink; oz -= nz * sink;
+  D += sink;
+
+  const stacks = 8, row = K + 1;
   const pos = [], idx = [], uv = [], col = [];
-  // texture follows the outline: each slice of the ball takes the data of the outline vertex in the same direction
   const ang = new Float64Array(n0);
   for (let i = 0; i < n0; i++) ang[i] = Math.atan2(Y[i] - my, X[i] - mx);
   const pick = new Int32Array(K + 1);
@@ -1489,7 +1489,7 @@ function makeBall(P, A, cloud, box, depthK) {
     const p = i * row + k;
     idx.push(p, p + row, p + 1, p + 1, p + row, p + row + 1);
   }
-  return {pos, uv, col, idx};
+  return {pos, uv, col, idx, plane};
 }
 
 function triangulate(P, B) {
@@ -2832,6 +2832,18 @@ function buildParts(an, D) {
     }
   }
 
+  let allN = 0;
+  for (const q of parts) allN += q.pts.length;
+  const allPts = new Float32Array(allN);
+  const allOwner = new Int32Array(allN / 3);
+  {
+    let o = 0;
+    parts.forEach((q, qi) => {
+      allPts.set(q.pts, o);
+      allOwner.fill(qi, o / 3, (o + q.pts.length) / 3);
+      o += q.pts.length;
+    });
+  }
   const gstamp = new Int32Array(D.nV).fill(-1);
   const gmap = new Int32Array(D.nV);
   let stampId = 0;
@@ -2847,6 +2859,71 @@ function buildParts(an, D) {
     p.group.add(p.body);
     p.overlayMat = new THREE.MeshBasicMaterial({color: HIGHLIGHT, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1});
     p.colorMat = new THREE.MeshStandardMaterial({color: p.color, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide});
+
+    // Ball joints for this part's cut openings; the jagged cut rim is also flattened onto a clean plane.
+    const bPos = [], bUv = [], bCol = [], bIdx = [];
+    const rimMap = new Map();
+    {
+      const px = p.pivot.x, py = p.pivot.y, pz = p.pivot.z, pi = parts.indexOf(p);
+      const cloud = new Float32Array(p.pts.length);
+      for (let i = 0; i < p.pts.length; i += 3) {
+        cloud[i] = p.pts[i] - px;
+        cloud[i + 1] = p.pts[i + 1] - py;
+        cloud[i + 2] = p.pts[i + 2] - pz;
+      }
+      const depthK = state.params.ballDepth == null ? 1.4 : state.params.ballDepth;
+      const probe = (o, n, rho) => {
+        const wx = o[0] + px, wy = o[1] + py, wz = o[2] + pz;
+        const lim2 = (3 * rho) ** 2, tmax = 8 * rho;
+        let plus = 0, minus = 0, cp = false, cm = false;
+        for (let q = 0; q < allPts.length; q += 3) {
+          if (allOwner[q / 3] === pi) continue;
+          const dx = allPts[q] - wx, dy = allPts[q + 1] - wy, dz = allPts[q + 2] - wz;
+          const t = dx * n[0] + dy * n[1] + dz * n[2];
+          if (t > tmax || t < -tmax) continue;
+          if (dx * dx + dy * dy + dz * dz - t * t > lim2) continue;
+          if (t > 0 && t > plus) plus = t;
+          if (t < 0 && -t > minus) minus = -t;
+          if (t >= -0.3 * rho && t <= 0.6 * rho) cp = true;
+          if (t <= 0.3 * rho && t >= -0.6 * rho) cm = true;
+        }
+        return {plus, minus, cp, cm};
+      };
+      const loops = depthK <= 0 ? [] : (loopsByPart[pi] || []).filter(l => l.length >= 8).sort((x, y) => y.length - x.length).slice(0, 4);
+      for (const loop of loops) {
+        const st = Math.max(1, Math.floor(loop.length / 160));
+        const pts = [], attrs = [];
+        for (let i = 0; i < loop.length; i += st) {
+          const gv = rep[loop[i]];
+          let lo = 0, hi = vOffset.length - 1;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (vOffset[mid] <= gv) lo = mid; else hi = mid - 1;
+          }
+          const g2 = meshes[lo].geometry, uv2 = g2.attributes.uv, c2 = g2.attributes.color, lv = gv - vOffset[lo];
+          pts.push([V[gv * 3] - px, V[gv * 3 + 1] - py, V[gv * 3 + 2] - pz]);
+          attrs.push({
+            u: uv2 ? uv2.getX(lv) : 0, v: uv2 ? uv2.getY(lv) : 0,
+            c: c2 ? [c2.getComponent(lv, 0), c2.getComponent(lv, 1), c2.getComponent(lv, 2)] : [1, 1, 1]
+          });
+        }
+        const bl = makeBall(pts, attrs, cloud, probe, depthK);
+        if (!bl) continue;
+        const base = bPos.length / 3;
+        for (const v of bl.pos) bPos.push(v);
+        for (const v of bl.uv) bUv.push(v);
+        for (const v of bl.col) bCol.push(v);
+        for (const i of bl.idx) bIdx.push(base + i);
+        // trim: pull the rim vertices onto the cut plane so the edge is a clean ring instead of a zigzag
+        const {o, n, rho} = bl.plane;
+        for (const w of loop) {
+          const r = rep[w] * 3;
+          const x = V[r] - px, y = V[r + 1] - py, z = V[r + 2] - pz;
+          const d = (x - o[0]) * n[0] + (y - o[1]) * n[1] + (z - o[2]) * n[2];
+          if (Math.abs(d) <= 0.35 * rho && !rimMap.has(w)) rimMap.set(w, [x - d * n[0], y - d * n[1], z - d * n[2]]);
+        }
+      }
+    }
 
     const buckets = new Map();
     for (const t of p.tris) {
@@ -2884,9 +2961,10 @@ function buildParts(an, D) {
           if (gstamp[gv] !== st1) {
             gstamp[gv] = st1;
             gmap[gv] = i;
-            pos[i * 3] = V[gv * 3] - p.pivot.x;
-            pos[i * 3 + 1] = V[gv * 3 + 1] - p.pivot.y;
-            pos[i * 3 + 2] = V[gv * 3 + 2] - p.pivot.z;
+            const rm = rimMap.size && an.wd ? rimMap.get(an.wd.ids[gv]) : null;
+            pos[i * 3] = rm ? rm[0] : V[gv * 3] - p.pivot.x;
+            pos[i * 3 + 1] = rm ? rm[1] : V[gv * 3 + 1] - p.pivot.y;
+            pos[i * 3 + 2] = rm ? rm[2] : V[gv * 3 + 2] - p.pivot.z;
             nor[i * 3] = N[gv * 3];
             nor[i * 3 + 1] = N[gv * 3 + 1];
             nor[i * 3 + 2] = N[gv * 3 + 2];
@@ -2925,48 +3003,6 @@ function buildParts(an, D) {
     }
 
     const useCol = !!(p.capSource && p.capSource.mat && p.capSource.mat.vertexColors);
-    const bPos = [], bUv = [], bCol = [], bIdx = [];
-    const px = p.pivot.x, py = p.pivot.y, pz = p.pivot.z;
-    const cloud = new Float32Array(p.pts.length);
-    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < p.pts.length; i += 3) {
-      cloud[i] = p.pts[i] - px;
-      cloud[i + 1] = p.pts[i + 1] - py;
-      cloud[i + 2] = p.pts[i + 2] - pz;
-      for (let k = 0; k < 3; k++) {
-        if (cloud[i + k] < box[k]) box[k] = cloud[i + k];
-        if (cloud[i + k] > box[k + 3]) box[k + 3] = cloud[i + k];
-      }
-    }
-    const pad = 0.02 * Math.max(box[3] - box[0], box[4] - box[1], box[5] - box[2]);
-    for (let k = 0; k < 3; k++) { box[k] -= pad; box[k + 3] += pad; }
-    const depthK = state.params.ballDepth == null ? 1 : state.params.ballDepth;
-    const loops = depthK <= 0 ? [] : (loopsByPart[parts.indexOf(p)] || []).filter(l => l.length >= 8).sort((x, y) => y.length - x.length).slice(0, 6);
-    for (const loop of loops) {
-      const st = Math.max(1, Math.floor(loop.length / 160));
-      const pts = [], attrs = [];
-      for (let i = 0; i < loop.length; i += st) {
-        const gv = rep[loop[i]];
-        let lo = 0, hi = vOffset.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi + 1) >> 1;
-          if (vOffset[mid] <= gv) lo = mid; else hi = mid - 1;
-        }
-        const g2 = meshes[lo].geometry, uv2 = g2.attributes.uv, c2 = g2.attributes.color, lv = gv - vOffset[lo];
-        pts.push([V[gv * 3] - px, V[gv * 3 + 1] - py, V[gv * 3 + 2] - pz]);
-        attrs.push({
-          u: uv2 ? uv2.getX(lv) : 0, v: uv2 ? uv2.getY(lv) : 0,
-          c: c2 ? [c2.getComponent(lv, 0), c2.getComponent(lv, 1), c2.getComponent(lv, 2)] : [1, 1, 1]
-        });
-      }
-      const bl = makeBall(pts, attrs, cloud, box, depthK);
-      if (!bl) continue;
-      const base = bPos.length / 3;
-      for (const v of bl.pos) bPos.push(v);
-      for (const v of bl.uv) bUv.push(v);
-      if (useCol) for (const v of bl.col) bCol.push(v);
-      for (const i of bl.idx) bIdx.push(base + i);
-    }
     if (bPos.length) {
       const cgeo = new THREE.BufferGeometry();
       cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bPos), 3));
