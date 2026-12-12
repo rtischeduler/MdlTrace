@@ -1136,23 +1136,60 @@ function findMouth(headTris, tH, tF, lo, hi, fl, fh) {
   return best === null ? null : lo + (best + 0.5) / nb * span;
 }
 
-function splitLimb(tris, tC, body, H, n) {
-  const m = tris.length;
-  const dist = tris.map(t => Math.hypot(tC[t * 3] - body[0], tC[t * 3 + 1] - body[1], tC[t * 3 + 2] - body[2]));
-  const thr = percentile(dist, 0.08);
-  const B = [0, 0, 0];
-  let bn = 0;
-  tris.forEach((t, i) => {
-    if (dist[i] <= thr) {
-      B[0] += tC[t * 3];
-      B[1] += tC[t * 3 + 1];
-      B[2] += tC[t * 3 + 2];
-      bn++;
+// Where a limb really joins the body: the centre of the welded vertices that its triangles share
+// with triangles of other parts (torso and waist first). Null when the limb touches nothing.
+function limbAttach(T, V, wd, tris, key, tType, tSide, M) {
+  const ids = wd.ids;
+  const mine = new Uint8Array(wd.count);
+  for (const t of tris) for (let k = 0; k < 3; k++) mine[ids[T[t * 3 + k]]] = 1;
+  const pick = (pref) => {
+    const seen = new Uint8Array(wd.count);
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let t = 0; t < M; t++) {
+      const ty = tType[t];
+      if (ty + '|' + (tSide[t] || '') === key) continue;
+      if (pref ? !(ty === 'torso' || ty === 'pelvis' || ty === 'neck') : (ty === 'dorsal' || ty === 'tail')) continue;
+      for (let k = 0; k < 3; k++) {
+        const gv = T[t * 3 + k];
+        const w = ids[gv];
+        if (mine[w] && !seen[w]) {
+          seen[w] = 1;
+          sum[0] += V[gv * 3];
+          sum[1] += V[gv * 3 + 1];
+          sum[2] += V[gv * 3 + 2];
+          n++;
+        }
+      }
     }
-  });
-  B[0] /= bn;
-  B[1] /= bn;
-  B[2] /= bn;
+    return n ? [sum[0] / n, sum[1] / n, sum[2] / n] : null;
+  };
+  return pick(true) || pick(false);
+}
+
+function splitLimb(tris, tC, body, H, n, attach) {
+  const m = tris.length;
+  const B = [0, 0, 0];
+  if (attach) {
+    B[0] = attach[0];
+    B[1] = attach[1];
+    B[2] = attach[2];
+  } else {
+    const dist = tris.map(t => Math.hypot(tC[t * 3] - body[0], tC[t * 3 + 1] - body[1], tC[t * 3 + 2] - body[2]));
+    const thr = percentile(dist, 0.08);
+    let bn = 0;
+    tris.forEach((t, i) => {
+      if (dist[i] <= thr) {
+        B[0] += tC[t * 3];
+        B[1] += tC[t * 3 + 1];
+        B[2] += tC[t * 3 + 2];
+        bn++;
+      }
+    });
+    B[0] /= bn;
+    B[1] /= bn;
+    B[2] /= bn;
+  }
   let far = -1;
   let fi = tris[0];
   for (const t of tris) {
@@ -1708,7 +1745,7 @@ function analyze(D, P, fwdOpt) {
     }
     for (const [k, tris] of byLimb) {
       if (tris.length < 40) continue;
-      const r = splitLimb(tris, tC, body, H, limbN);
+      const r = splitLimb(tris, tC, body, H, limbN, limbAttach(T, V, wd, tris, k, tType, tSide, M));
       if (!r) continue;
       tris.forEach((t, i) => {
         tIdx[t] = r.idx[i];
@@ -1734,7 +1771,19 @@ function analyze(D, P, fwdOpt) {
   const out = [];
   for (const g of groups.values()) {
     if (g.tris.length < minTris && g.type !== 'dorsal' && torsoKey && g.key !== torsoKey) {
-      const tg = groups.get(torsoKey);
+      let tg = null;
+      if (g.type === 'arm' || g.type === 'leg' || g.type === 'tail') {
+        let bd = Infinity;
+        for (const q of groups.values()) {
+          if (q === g || q.type !== g.type || q.side !== g.side || q.tris.length < minTris) continue;
+          const d = Math.abs(q.idx - g.idx);
+          if (d < bd) {
+            bd = d;
+            tg = q;
+          }
+        }
+      }
+      if (!tg) tg = groups.get(torsoKey);
       for (const t of g.tris) tg.tris.push(t);
       continue;
     }
@@ -1870,6 +1919,11 @@ function buildParts(an, D) {
 
   const find = (type, side, idx) => parts.find(p => p.type === type && (side === undefined || p.side === side) && (idx === undefined || p.idx === idx));
   const first = (...c) => c.find(Boolean) || null;
+  const prevSeg = (p) => {
+    let best = null;
+    for (const q of parts) if (q !== p && q.type === p.type && q.side === p.side && q.idx < p.idx && (!best || q.idx > best.idx)) best = q;
+    return best;
+  };
 
   for (const p of parts) {
     let parent = null;
@@ -1883,7 +1937,7 @@ function buildParts(an, D) {
         parent = find('torso');
         break;
       case 'arm':
-        parent = p.idx > 1 ? first(find('arm', p.side, p.idx - 1), find('torso')) : find('torso');
+        parent = p.idx > 1 ? first(prevSeg(p), find('torso')) : find('torso');
         break;
       case 'head':
         parent = first(find('neck'), find('torso'));
@@ -1892,7 +1946,7 @@ function buildParts(an, D) {
         parent = first(find('head'), find('neck'), find('torso'));
         break;
       case 'leg':
-        parent = p.idx > 1 ? first(find('leg', p.side, p.idx - 1), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
+        parent = p.idx > 1 ? first(prevSeg(p), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
         break;
       case 'foot': {
         const legs = parts.filter(q => q.type === 'leg' && q.side === p.side).sort((a, b) => b.idx - a.idx);
@@ -1900,7 +1954,7 @@ function buildParts(an, D) {
         break;
       }
       case 'tail':
-        parent = p.idx > 1 ? first(find('tail', undefined, p.idx - 1), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
+        parent = p.idx > 1 ? first(prevSeg(p), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
         break;
       case 'dorsal': {
         const tails = parts.filter(q => q.type === 'tail');
@@ -1962,6 +2016,33 @@ function buildParts(an, D) {
         break;
       default:
         p.pivot = p.centroid.clone();
+    }
+  }
+
+  // A joint sits where its part meets its parent: the centre of the welded vertices they share.
+  if (an.wd) {
+    const ids = an.wd.ids;
+    for (const p of parts) {
+      if (!p.parent) continue;
+      const mark = new Uint8Array(an.wd.count);
+      for (const t of p.parent.tris) for (let k = 0; k < 3; k++) mark[ids[T[t * 3 + k]]] = 1;
+      const seen = new Uint8Array(an.wd.count);
+      const sum = new THREE.Vector3();
+      let n = 0;
+      for (const t of p.tris) {
+        for (let k = 0; k < 3; k++) {
+          const gv = T[t * 3 + k];
+          const w = ids[gv];
+          if (mark[w] && !seen[w]) {
+            seen[w] = 1;
+            sum.x += V[gv * 3];
+            sum.y += V[gv * 3 + 1];
+            sum.z += V[gv * 3 + 2];
+            n++;
+          }
+        }
+      }
+      if (n >= 3) p.pivot = sum.divideScalar(n);
     }
   }
 
