@@ -60,6 +60,9 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #toolbar button.on{background:var(--accent);color:var(--accent-ink)}
 #toolbar kbd{font:10px var(--mono);opacity:.6;margin-left:6px}
 #paintBar{position:absolute;top:64px;left:12px;z-index:2;width:220px;padding:12px;display:flex;flex-direction:column;gap:8px}
+#logPanel{position:absolute;inset:8px;z-index:6;padding:10px;display:flex;flex-direction:column;gap:8px}
+#logText{flex:1;min-height:0;width:100%;resize:none;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:11px/1.5 var(--mono);white-space:pre;user-select:text;-webkit-user-select:text}
+@media (max-width:860px){#paintBar{width:170px;padding:8px;gap:5px}#paintBar .hint{display:none}}
 #optWrap{position:absolute;top:12px;right:12px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #optBtn{padding:8px 13px}
 #optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
@@ -232,7 +235,12 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
           <label class="check"><input id="tpose" type="checkbox" checked> T-pose rigs</label>
           <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
+          <button id="logOpen" type="button">Console</button>
         </div>
+      </div>
+      <div id="logPanel" class="glass" hidden>
+        <div class="row"><button id="logCopy" class="primary" type="button">Copy</button><button id="logClose" type="button">Close</button></div>
+        <textarea id="logText" readonly spellcheck="false"></textarea>
       </div>
       <div id="empty"><div><b>No model loaded</b><br>Open the Models tab, search, and click a model.<br>Or load the demo kaiju.</div></div>
       <div id="status"><div class="msg glass" id="msg" hidden></div></div>
@@ -247,6 +255,16 @@ import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+
+const logLines = [];
+for (const kind of ['log', 'info', 'warn', 'error']) {
+  const original = console[kind].bind(console);
+  console[kind] = (...args) => {
+    original(...args);
+    logLines.push((kind === 'log' || kind === 'info' ? '' : kind.toUpperCase() + ': ') + args.map(a => a instanceof Error ? a.stack || a.message : typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' '));
+    if (logLines.length > 300) logLines.shift();
+  };
+}
 
 const API = 'https://api.sketchfab.com/v3';
 const STORE_KEY = 'mdltrace.token';
@@ -4885,6 +4903,45 @@ window.addEventListener('keydown', ev => {
     ev.preventDefault();
     undoPaint();
   }
+});
+
+function report() {
+  const out = ['Model: ' + (state.name || 'none')];
+  const data = state.data;
+  if (data) {
+    out.push('Triangles: ' + data.nT + ', bones: ' + data.bones.length);
+    out.push('', 'Parts:');
+    for (const p of state.parts) out.push(p.label + ' | ' + p.src + ' | ' + p.tris.length + ' | parent ' + (p.parent ? p.parent.label : 'none'));
+    out.push('', 'Meshes:');
+    for (const m of data.meshes) out.push((m.name || '(unnamed)') + (m.isSkinnedMesh ? ' [skinned]' : ''));
+    out.push('', 'Bones (name < parent):');
+    for (const b of data.bones) out.push(b.name + ' < ' + (b.parent >= 0 ? data.bones[b.parent].name : 'root') + ' @ ' + b.pos.map(v => v.toFixed(1)).join(','));
+  }
+  out.push('', 'Log:', ...logLines);
+  return out.join('\n');
+}
+
+const logPanel = $('#logPanel'), logText = $('#logText'), logCopy = $('#logCopy');
+$('#logOpen').addEventListener('click', () => {
+  logText.value = report();
+  logCopy.textContent = 'Copy';
+  logPanel.hidden = false;
+  optMenu.hidden = true;
+  optBtn.classList.remove('on');
+});
+$('#logClose').addEventListener('click', () => { logPanel.hidden = true; });
+logCopy.addEventListener('click', async () => {
+  let done = false;
+  try {
+    await navigator.clipboard.writeText(logText.value);
+    done = true;
+  } catch (e) {
+    logText.focus();
+    logText.select();
+    logText.setSelectionRange(0, logText.value.length);
+    done = document.execCommand('copy');
+  }
+  logCopy.textContent = done ? 'Copied' : 'Select the text and copy it';
 });
 
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
