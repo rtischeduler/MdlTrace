@@ -66,6 +66,13 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #optWrap{position:absolute;top:12px;right:12px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #optBtn{padding:8px 13px}
 #optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
+#timeline{position:absolute;left:12px;right:12px;bottom:12px;z-index:3;display:flex;align-items:center;gap:10px;padding:8px 10px}
+#timeline[hidden]{display:none}
+#tlTime{font:11px var(--mono);color:var(--muted);white-space:nowrap}
+#tlTrack{position:relative;flex:1;height:30px;background:var(--bg);border:1px solid var(--line);border-radius:8px;cursor:pointer;touch-action:none;margin:0 2px}
+.tlKey{position:absolute;top:8px;width:12px;height:12px;margin-left:-6px;background:var(--muted);transform:rotate(45deg);cursor:grab}
+.tlKey.on{background:var(--accent)}
+#tlHead{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--accent);pointer-events:none}
 #status{position:absolute;left:12px;bottom:12px;right:12px;pointer-events:none}
 #status .msg{display:inline-block;padding:7px 12px;font-size:12px;max-width:100%}
 #status .msg.bad{border-color:var(--bad);color:var(--bad)}
@@ -111,6 +118,7 @@ details[open]>summary{margin-bottom:8px}
       <button data-tab="models" class="on">Models</button>
       <button data-tab="parts">Parts</button>
       <button data-tab="tune">Tune</button>
+      <button data-tab="anim">Animate</button>
     </nav>
     <div class="panes">
       <div class="pane" data-pane="models">
@@ -168,6 +176,44 @@ details[open]>summary{margin-bottom:8px}
             <button id="resetPart" type="button">Reset this pose</button>
             <button id="deselect" type="button">Deselect</button>
           </div>
+        </section>
+      </div>
+
+      <div class="pane" data-pane="anim" hidden>
+        <section class="card">
+          <h2>Animation</h2>
+          <select id="clipPick" aria-label="Animation"></select>
+          <div class="row"><input id="clipName" type="text" aria-label="Name"><button id="clipNew" type="button">New</button><button id="clipDelete" type="button">Delete</button></div>
+          <div class="grid2">
+            <div><label for="clipLength">Length (s)</label><input id="clipLength" type="text" inputmode="decimal"></div>
+            <div><label for="clipSpeed">Preview speed</label><input id="clipSpeed" type="text" inputmode="decimal"></div>
+          </div>
+          <label class="check"><input id="clipLoop" type="checkbox"> Loop</label>
+        </section>
+        <section class="card">
+          <h2>Keyframes</h2>
+          <label class="check"><input id="autoKey" type="checkbox"> Key a part when I move or rotate it</label>
+          <div class="row"><button id="keyAdd" type="button">Key whole pose</button><button id="keyPart" type="button">Key selected</button></div>
+          <div class="grid2">
+            <div><label for="keyTime">Time (s)</label><input id="keyTime" type="text" inputmode="decimal"></div>
+            <div><label for="keyEase">Easing</label><select id="keyEase"><option value="smooth">Smooth</option><option value="linear">Linear</option><option value="hold">Hold</option></select></div>
+          </div>
+          <div class="row"><button id="keyCopy" type="button">Copy</button><button id="keyPaste" type="button">Paste</button><button id="keyDelete" type="button">Delete</button><button id="keyClear" type="button">Clear</button></div>
+          <p class="hint">Drag the diamonds on the timeline to move them. Space plays, K keys the pose.</p>
+        </section>
+        <section class="card">
+          <h2>Generators</h2>
+          <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeIdle" type="button">Generate idle</button></div>
+          <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
+          <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
+          <p class="hint">Sliders update a generated cycle live until you edit its keyframes by hand.</p>
+          <div id="walkFields" style="display:flex;flex-direction:column;gap:8px"></div>
+        </section>
+        <section class="card">
+          <h2>Jiggle physics</h2>
+          <div id="jigFields" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div id="jigGroups" style="display:flex;flex-direction:column;gap:4px"></div>
+          <div class="row"><button id="jigAdd" type="button">Apply to keyframes</button><button id="jigRemove" type="button">Remove</button></div>
         </section>
       </div>
 
@@ -253,6 +299,12 @@ details[open]>summary{margin-bottom:8px}
         <textarea id="logText" readonly spellcheck="false"></textarea>
       </div>
       <div id="empty"><div><b>No model loaded</b><br>Open the Models tab, search, and click a model.<br>Or load the demo kaiju.</div></div>
+      <div id="timeline" class="glass" hidden>
+        <button id="tlPlay" type="button" title="Play or pause">▶</button>
+        <span id="tlTime"></span>
+        <div id="tlTrack"><i id="tlHead"></i></div>
+        <button id="tlKeyAdd" type="button" title="Add a keyframe here">+ Key</button>
+      </div>
       <div id="status"><div class="msg glass" id="msg" hidden></div></div>
     </div>
   </main>
@@ -369,6 +421,7 @@ const tabBtns = [...document.querySelectorAll('[data-tab]')];
 function showTab(name) {
   for (const b of tabBtns) b.classList.toggle('on', b.dataset.tab === name);
   for (const p of document.querySelectorAll('.pane')) p.hidden = p.dataset.pane !== name;
+  setAnimating(name === 'anim');
 }
 tabBtns.forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -393,7 +446,11 @@ const state = {
   thumb: '',
   poses: {},
   framed: false,
-  cam: null
+  cam: null,
+  anim: null,
+  animating: false,
+  playing: false,
+  time: 0
 };
 
 const renderer = new THREE.WebGLRenderer({antialias: true});
@@ -441,6 +498,7 @@ resize();
 
 (function loop() {
   requestAnimationFrame(loop);
+  animTick();
   orbit.update();
   renderer.render(scene, camera);
 })();
@@ -4222,6 +4280,8 @@ function buildParts(an, D) {
   renderPartList();
   applyTriangles();
   fillTargets();
+  anim.tracks = null;
+  refreshAnim();
   return parts;
 }
 
@@ -4403,7 +4463,7 @@ function straightenHeads(parts, fx, fz) {
     if (pts.length) {
       const fit = mirrorPlane(pts, right);
       if (fit.err < 0.09) {
-        if (fit.err < fit.start * 0.97) turnInWorld(p.group, new THREE.Quaternion().setFromUnitVectors(fit.n, right));
+        if (fit.err < fit.start * 0.9) turnInWorld(p.group, new THREE.Quaternion().setFromUnitVectors(fit.n, right));
       } else {
         const snout = p.children.find(c => c.type === 'jaw_lower') || p;
         const face = snout.body.localToWorld(snout.centroid.clone().sub(snout.pivot)).sub(p.group.getWorldPosition(new THREE.Vector3()));
@@ -4516,7 +4576,7 @@ function select(p) {
   applyJointVisibility();
   syncGizmo();
   refreshInspector();
-  if (p) showTab('parts');
+  if (p && !state.animating) showTab('parts');
   for (const li of el.parts.children) li.classList.toggle('sel', li.dataset.key === (p && p.key));
 }
 
@@ -4721,7 +4781,8 @@ el.joints.addEventListener('change', applyJointVisibility);
 $('#tpose').addEventListener('change', scheduleDetect);
 el.resetPose.addEventListener('click', () => {
   resetPoses();
-  for (const e of Object.values(state.poses)) {
+  state.playing = false;
+  if (!state.animating) for (const e of Object.values(state.poses)) {
     delete e.p;
     delete e.q;
   }
@@ -4734,7 +4795,9 @@ el.resetPart.addEventListener('click', () => {
   p.group.position.copy(p.rest.pos);
   p.group.quaternion.copy(p.rest.quat);
   p.group.updateMatrixWorld(true);
-  if (state.poses[p.key]) {
+  if (state.animating) {
+    if (state.anim.auto) recordKey([p]);
+  } else if (state.poses[p.key]) {
     delete state.poses[p.key].p;
     delete state.poses[p.key].q;
   }
@@ -5106,11 +5169,11 @@ function demoKaiju() {
   add(sphere(), [0, 5.4, 0], [0, 0, 0], [1.3, 2.0, 1.2]);
   add(sphere(), [0, 3.9, -0.1], [0, 0, 0], [1.1, 0.9, 1.0]);
   for (const sx of [-0.85, 0.85]) {
-    add(new THREE.CylinderGeometry(0.55, 0.65, 3.6, 20), [sx, 2.0, 0], [0, 0, 0], [1, 1, 1]);
+    add(new THREE.CylinderGeometry(0.55, 0.65, 3.6, 20, 14), [sx, 2.0, 0], [0, 0, 0], [1, 1, 1]);
     add(sphere(), [sx, 0.3, 0.5], [0, 0, 0], [0.65, 0.3, 1.0]);
   }
-  for (const sx of [-1.9, 1.9]) add(new THREE.CylinderGeometry(0.3, 0.24, 2.2, 16), [sx, 5.9, 0.5], [0.5, 0, 0], [1, 1, 1]);
-  add(new THREE.CylinderGeometry(0.6, 0.8, 1.5, 20), [0, 7.6, 0.3], [0.2, 0, 0], [1, 1, 1]);
+  for (const sx of [-1.9, 1.9]) add(new THREE.CylinderGeometry(0.3, 0.24, 2.2, 16, 10), [sx, 5.9, 0.5], [0.5, 0, 0], [1, 1, 1]);
+  add(new THREE.CylinderGeometry(0.6, 0.8, 1.5, 20, 2), [0, 7.6, 0.3], [0.2, 0, 0], [1, 1, 1]);
   add(sphere(), [0, 8.9, 0.9], [0, 0, 0], [0.8, 0.75, 1.5]);
   add(sphere(), [0, 8.2, 1.3], [0, 0, 0], [0.55, 0.25, 1.1]);
   add(new THREE.ConeGeometry(1.0, 6.5, 32), [0, 2.2, -3.65], [-Math.PI / 2 - 0.2, 0, 0], [1, 1, 1]);
@@ -5504,6 +5567,737 @@ logCopy.addEventListener('click', async () => {
 
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
 
+const FPS = 30;
+const WALK_FIELDS = [
+  ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2],
+  ['stride', 'Stride (hip swing °)', 0, 60, 1, 28],
+  ['knee', 'Knee bend °', 0, 90, 1, 45],
+  ['ankle', 'Ankle roll °', 0, 40, 1, 14],
+  ['bob', 'Extra bounce', 0, 0.05, 0.002, 0],
+  ['sway', 'Side sway', 0, 0.06, 0.002, 0.015],
+  ['twist', 'Hip and chest twist °', 0, 20, 0.5, 6],
+  ['lean', 'Forward lean °', -10, 30, 1, 6],
+  ['armDrop', 'Arms lowered', 0, 1, 0.05, 0.6],
+  ['armSwing', 'Arm swing °', 0, 60, 1, 18],
+  ['elbow', 'Elbow bend °', 0, 90, 1, 20],
+  ['tail', 'Tail sway °', 0, 40, 1, 12],
+  ['delay', 'Tail wave delay', 0, 0.3, 0.01, 0.1],
+  ['nod', 'Head nod °', 0, 15, 0.5, 3],
+  ['jaw', 'Jaw movement °', 0, 30, 1, 4],
+  ['keys', 'Keyframes per cycle', 8, 32, 1, 16]
+];
+const JIGGLE_FIELDS = [
+  ['freq', 'Stiffness', 0.8, 6, 0.1, 2.4],
+  ['damp', 'Damping', 0.05, 1, 0.05, 0.3],
+  ['amount', 'Amount', 0, 2, 0.05, 1]
+];
+const JIGGLE_GROUPS = [
+  ['tail', 'Tail', ['tail']],
+  ['head', 'Head and neck', ['head', 'neck']],
+  ['jaw', 'Jaw and tongue', ['jaw_lower', 'tongue']],
+  ['arms', 'Arms and wings', ['arm', 'wing']],
+  ['extras', 'Dorsals and props', ['dorsal', 'prop']]
+];
+const anim = {sel: null, drag: null, tracks: null, clock: 0, timer: null};
+
+function newClip(name) {
+  return {name, length: 1.2, loop: true, speed: 1, keys: [], base: null, gen: null};
+}
+
+function newAnim() {
+  return {
+    clips: [newClip('Walk')], cur: 0, auto: true,
+    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, jiggle: true},
+    jig: {...Object.fromEntries(JIGGLE_FIELDS.map(f => [f[0], f[5]])), tail: true, head: true, jaw: true, arms: false, extras: true}
+  };
+}
+
+function clip() {
+  return state.anim.clips[state.anim.cur];
+}
+
+function snapTime(t, c = clip()) {
+  const max = c.loop ? c.length - 1 / FPS : c.length;
+  return Math.round(Math.max(0, Math.min(max, t)) * FPS) / FPS;
+}
+
+function buildTracks(c) {
+  const tracks = new Map();
+  for (const k of [...c.keys].sort((a, b) => a.t - b.t)) {
+    for (const [key, o] of Object.entries(k.parts)) {
+      if (!tracks.has(key)) tracks.set(key, []);
+      tracks.get(key).push({t: k.t, ease: k.ease, v: [...(o.p || [0, 0, 0]), ...(o.q || [0, 0, 0, 1])]});
+    }
+  }
+  for (const [key, list] of tracks) {
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1].v, b = list[i].v;
+      if (a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6] < 0) for (let j = 3; j < 7; j++) b[j] = -b[j];
+    }
+    if (c.loop && list.length > 1) {
+      const shift = (k, by) => {
+        const near = by < 0 ? list[0].v : list[list.length - 1].v;
+        const sign = k.v[3] * near[3] + k.v[4] * near[4] + k.v[5] * near[5] + k.v[6] * near[6] < 0 ? -1 : 1;
+        return {t: k.t + by, ease: k.ease, v: k.v.map((x, j) => j < 3 ? x : x * sign)};
+      };
+      tracks.set(key, [...list.slice(-2).map(k => shift(k, -c.length)), ...list, ...list.slice(0, 2).map(k => shift(k, c.length))]);
+    }
+  }
+  return tracks;
+}
+
+function sampleTracks(tracks, t) {
+  const out = {};
+  for (const [key, list] of tracks) {
+    let i = 0;
+    while (i < list.length - 1 && list[i + 1].t <= t) i++;
+    const a = list[i], b = list[Math.min(i + 1, list.length - 1)];
+    let v = a.v;
+    if (a !== b && t > a.t && a.ease !== 'hold') {
+      const span = b.t - a.t, u = (t - a.t) / span, u2 = u * u, u3 = u2 * u;
+      const prev = list[i - 1] || a, next = list[i + 2] || b;
+      v = a.v.map((x, j) => {
+        if (a.ease === 'linear') return x + (b.v[j] - x) * u;
+        const m0 = (b.v[j] - prev.v[j]) / (b.t - prev.t) * span;
+        const m1 = (next.v[j] - x) / (next.t - a.t) * span;
+        return (2 * u3 - 3 * u2 + 1) * x + (u3 - 2 * u2 + u) * m0 + (3 * u2 - 2 * u3) * b.v[j] + (u3 - u2) * m1;
+      });
+    }
+    const len = Math.hypot(v[3], v[4], v[5], v[6]) || 1;
+    out[key] = {p: v.slice(0, 3), q: v.slice(3).map(x => x / len)};
+  }
+  return out;
+}
+
+function setPose(map) {
+  for (const p of state.parts) {
+    const o = map[p.key];
+    p.group.position.copy(p.rest.pos);
+    p.group.quaternion.copy(p.rest.quat);
+    if (o && o.p) p.group.position.add(new THREE.Vector3().fromArray(o.p));
+    if (o && o.q) p.group.quaternion.multiply(new THREE.Quaternion().fromArray(o.q));
+  }
+  state.world && state.world.updateMatrixWorld(true);
+}
+
+function showFrame() {
+  if (!state.anim || !state.parts.length || state.tool === 'joint' || !clip().keys.length) return;
+  if (!anim.tracks) anim.tracks = buildTracks(clip());
+  setPose(sampleTracks(anim.tracks, state.time));
+}
+
+function offsetOf(p) {
+  const off = p.group.position.clone().sub(p.rest.pos);
+  const q = p.rest.quat.clone().invert().multiply(p.group.quaternion);
+  const o = {q: q.toArray()};
+  if (off.lengthSq() > 1e-10) o.p = off.toArray();
+  return o;
+}
+
+function manualEdit() {
+  clip().base = null;
+  clip().gen = null;
+  anim.tracks = null;
+}
+
+function keyAt(t) {
+  const c = clip();
+  let k = c.keys.find(x => Math.abs(x.t - t) < 0.5 / FPS);
+  if (!k) {
+    k = {t, ease: 'smooth', parts: {}};
+    c.keys.push(k);
+    c.keys.sort((a, b) => a.t - b.t);
+  }
+  return k;
+}
+
+function recordKey(list) {
+  if (!state.parts.length) return;
+  const t = snapTime(state.time);
+  const fresh = list.filter(p => !clip().keys.some(k => k.parts[p.key]));
+  const k = keyAt(t);
+  for (const p of list) k.parts[p.key] = offsetOf(p);
+  if (t > 0 && fresh.length && list.length === 1) {
+    const first = keyAt(0);
+    first.parts[list[0].key] = {q: [0, 0, 0, 1]};
+  }
+  state.time = t;
+  anim.sel = k;
+  manualEdit();
+  showFrame();
+  refreshAnim();
+}
+
+function orderedParts() {
+  const out = [];
+  const visit = p => {
+    out.push(p);
+    p.children.forEach(visit);
+  };
+  state.parts.filter(p => !p.parent).forEach(visit);
+  return out;
+}
+
+function footSamples() {
+  let feet = state.parts.filter(p => p.type === 'foot' || p.type === 'toe');
+  if (!feet.length) feet = state.parts.filter(p => p.type === 'leg' && !p.children.some(c => c.type === 'leg'));
+  const out = [];
+  for (const p of feet) for (const m of p.meshes) {
+    if (m.userData.ball) continue;
+    const at = m.geometry.attributes.position;
+    for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 150))) out.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
+  }
+  return out;
+}
+
+function lowest(samples) {
+  const v = new THREE.Vector3();
+  let y = Infinity;
+  for (const s of samples) y = Math.min(y, v.copy(s.v).applyMatrix4(s.m.matrixWorld).y);
+  return y;
+}
+
+function motionFrame() {
+  setPose({});
+  const {fx, fz} = state.an.ctx;
+  const up = new THREE.Vector3(0, 1, 0);
+  const ahead = new THREE.Vector3(fx, 0, fz).normalize();
+  const right = new THREE.Vector3(-fz, 0, fx).normalize();
+  const box = new THREE.Box3().setFromObject(state.world);
+  const info = new Map();
+  for (const p of state.parts) {
+    const at = p.group.getWorldPosition(new THREE.Vector3());
+    const next = p.children.filter(c => c.type === p.type && c.side === p.side)[0];
+    const to = next ? next.group.getWorldPosition(new THREE.Vector3()) : p.body.localToWorld(p.centroid.clone().sub(p.pivot));
+    info.set(p, {world: p.group.getWorldQuaternion(new THREE.Quaternion()), dir: to.sub(at).normalize()});
+  }
+  const samples = footSamples();
+  return {up, ahead, right, info, samples, floor: lowest(samples), H: box.max.y - box.min.y || 10};
+}
+
+function legOrder(p) {
+  let n = 0;
+  for (let q = p.parent; q && q.type === 'leg' && q.side === p.side; q = q.parent) n++;
+  return n;
+}
+
+function buildCycle(kind, w) {
+  const f = motionFrame();
+  const {up, ahead, right} = f;
+  const rad = Math.PI / 180;
+  const about = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * rad);
+  const bump = (u, c, width) => {
+    const d = ((u - c) % 1 + 1.5) % 1 - 0.5;
+    return Math.exp(-((d / width) ** 2));
+  };
+  const walking = kind === 'walk';
+  const length = walking ? w.cycle : 3.2;
+  const count = walking ? Math.round(w.keys) : 12;
+  const tails = state.parts.filter(p => p.type === 'tail').length || 1;
+  const keys = [];
+  for (let n = 0; n < count; n++) {
+    const t = Math.round(n / count * length * FPS) / FPS;
+    const u = t / length;
+    const c1 = Math.cos(2 * Math.PI * u), s1 = Math.sin(2 * Math.PI * u), c2 = Math.cos(4 * Math.PI * u);
+    const parts = {};
+    for (const p of state.parts) {
+      const side = p.side === 'R' ? 1 : -1;
+      const own = p.side === 'R' ? u + 0.5 : u;
+      const hip = w.stride * Math.cos(2 * Math.PI * own);
+      const flex = w.knee * (bump(own, 0.75, 0.13) + 0.2 * bump(own, 0.12, 0.08));
+      let r = null;
+      let axisUp = 0, axisRight = 0;
+      if (p.type === 'leg') {
+        if (walking) axisRight = legOrder(p) === 0 ? hip : legOrder(p) === 1 ? -flex : 0;
+      } else if (p.type === 'foot') {
+        if (walking) {
+          const knees = p.parent && p.parent.type === 'leg' && legOrder(p.parent) > 0;
+          axisRight = -hip + (knees ? flex : 0) + w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08));
+        }
+      } else if (p.type === 'pelvis') {
+        if (walking) axisUp = -w.twist * c1;
+      } else if (p.type === 'torso') {
+        if (walking) {
+          axisUp = 2 * w.twist * c1;
+          axisRight = -w.lean + 1.5 * c2;
+        } else axisRight = 2 * s1;
+      } else if (p.type === 'neck') {
+        if (walking) {
+          axisUp = -w.twist * 0.5 * c1;
+          axisRight = w.lean * 0.5;
+        } else axisRight = -1 * s1;
+      } else if (p.type === 'head') {
+        if (walking) {
+          axisUp = -w.twist * 0.5 * c1;
+          axisRight = w.lean * 0.5 + w.nod * Math.cos(4 * Math.PI * u - 0.8);
+        } else {
+          axisUp = 6 * s1;
+          axisRight = -1.5 * s1;
+        }
+      } else if (p.type === 'jaw_lower') {
+        axisRight = walking ? -w.jaw * (0.5 - 0.5 * Math.cos(4 * Math.PI * u - 1.2)) : -w.jaw * (0.5 - 0.5 * c1);
+      } else if (p.type === 'tail') {
+        const i = Math.max(1, p.idx);
+        const phase = 2 * Math.PI * (u - i * w.delay);
+        const amp = (walking ? w.tail : w.tail * 0.6) * (0.5 + i / tails) / Math.sqrt(tails);
+        axisUp = amp * Math.sin(phase);
+        axisRight = amp * 0.25 * Math.sin(2 * phase);
+      } else if (p.type === 'arm' || p.type === 'wing') {
+        const {dir, world} = f.info.get(p);
+        const first = !p.parent || p.parent.type !== p.type;
+        if (p.type === 'arm' && first) {
+          const axis = new THREE.Vector3().crossVectors(dir, up.clone().negate());
+          const drop = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), dir.angleTo(up.clone().negate()) * w.armDrop) : new THREE.Quaternion();
+          r = about(right, walking ? side * w.armSwing * c1 : 2 * s1).multiply(drop);
+        } else if (p.type === 'arm' && p.parent.type === 'arm' && p.parent.parent.type !== 'arm') {
+          const axis = new THREE.Vector3().crossVectors(dir, ahead);
+          if (axis.lengthSq() > 1e-6) r = about(axis.normalize(), w.elbow * (walking ? 1 + 0.35 * side * c1 : 1));
+        } else if (p.type === 'wing' && first) r = about(ahead, side * 5 * s1);
+        if (r) r = world.clone().invert().multiply(r).multiply(world);
+      }
+      if (!r && (axisUp || axisRight)) {
+        const {world} = f.info.get(p);
+        r = world.clone().invert().multiply(about(up, axisUp).multiply(about(right, axisRight))).multiply(world);
+      }
+      if (r) parts[p.key] = {q: r.toArray()};
+      else if (['leg', 'foot', 'torso', 'neck', 'head', 'pelvis'].includes(p.type)) parts[p.key] = {q: [0, 0, 0, 1]};
+    }
+    setPose(parts);
+    let y = 0, x = 0;
+    if (walking) {
+      if (w.ground && f.samples.length) y = f.floor - lowest(f.samples);
+      y += w.bob * f.H * (0.5 - 0.5 * c2);
+      x = w.sway * f.H * -s1;
+    } else y = -0.004 * f.H * (0.5 - 0.5 * c1);
+    for (const p of state.parts.filter(q => !q.parent)) {
+      const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
+      o.p = [right.x * x, y, right.z * x];
+    }
+    keys.push({t, ease: 'smooth', parts});
+  }
+  return {keys, length};
+}
+
+function jiggleKeys(c, base, cfg) {
+  const types = new Set(JIGGLE_GROUPS.filter(g => cfg[g[0]]).flatMap(g => g[2]));
+  const list = orderedParts().filter(p => p.parent && types.has(p.type));
+  if (!list.length || !cfg.amount) return structuredClone(base);
+  const tracks = buildTracks({...c, keys: base});
+  const L = c.length;
+  const times = new Set(base.map(k => k.t));
+  const even = Math.max(8, Math.round(L * 10));
+  if (base.length < even) for (let i = 0; i < even; i++) {
+    const t = Math.round(i / even * L * FPS) / FPS;
+    if (!base.some(k => Math.abs(k.t - t) < 2.5 / FPS)) times.add(t);
+  }
+  const out = [...times].sort((a, b) => a - b).filter((t, i, all) => !i || t - all[i - 1] > 0.5 / FPS);
+  const steps = Math.ceil(L * 120), dt = L / steps;
+  const warm = c.loop ? 3 * steps : 120;
+  const sim = new Map();
+  const result = [];
+  let next = 0;
+  for (let n = 0; n <= warm + steps; n++) {
+    const local = n < warm ? (c.loop ? (n % steps) * dt : 0) : (n - warm) * dt;
+    const pose = sampleTracks(tracks, local);
+    setPose(pose);
+    for (const p of list) {
+      p.group.updateWorldMatrix(true, false);
+      const joint = p.group.getWorldPosition(new THREE.Vector3());
+      const target = p.group.localToWorld(p.body.position.clone().add(p.centroid).sub(p.pivot));
+      const reach = target.distanceTo(joint);
+      if (reach < 1e-4) continue;
+      let s = sim.get(p);
+      if (!s) sim.set(p, s = {x: target.clone(), v: new THREE.Vector3()});
+      const w = 2 * Math.PI * cfg.freq * (p.type === 'tail' ? 1 - Math.min(0.5, Math.max(0, p.idx) * 0.08) : 1);
+      s.v.addScaledVector(target.clone().sub(s.x), w * w * dt).addScaledVector(s.v, -Math.min(1, 2 * cfg.damp * w * dt));
+      s.x.addScaledVector(s.v, dt);
+      s.x.sub(joint).setLength(reach).add(joint);
+      const from = target.sub(joint).normalize();
+      const to = s.x.clone().sub(joint).normalize();
+      const axis = new THREE.Vector3().crossVectors(from, to);
+      if (axis.lengthSq() < 1e-12) continue;
+      turnInWorld(p.group, new THREE.Quaternion().setFromAxisAngle(axis.normalize(), Math.min(0.8, from.angleTo(to) * cfg.amount)));
+    }
+    while (next < out.length && n >= warm && local >= out[next] - dt / 2) {
+      const parts = {};
+      for (const [key, o] of Object.entries(pose)) parts[key] = {q: o.q, p: o.p};
+      for (const p of list) parts[p.key] = offsetOf(p);
+      const src = base.find(k => Math.abs(k.t - out[next]) < 0.5 / FPS);
+      result.push({t: out[next], ease: src ? src.ease : 'smooth', parts});
+      next++;
+    }
+  }
+  return result;
+}
+
+function generate(kind, live) {
+  if (!state.parts.length) {
+    say('Load a model first.', 'bad');
+    return;
+  }
+  const c = clip();
+  if (!live && c.keys.length && !c.gen && !confirm('Replace the keyframes in “' + c.name + '”?')) return;
+  const made = buildCycle(kind, state.anim.walk);
+  c.length = made.length;
+  c.loop = true;
+  c.gen = kind;
+  if (state.anim.walk.jiggle) {
+    c.base = made.keys;
+    c.keys = jiggleKeys(c, made.keys, state.anim.jig);
+  } else {
+    c.base = null;
+    c.keys = made.keys;
+  }
+  anim.tracks = null;
+  anim.sel = null;
+  state.time = Math.min(state.time, snapTime(c.length));
+  if (!live) {
+    state.playing = true;
+    anim.clock = performance.now();
+  }
+  showFrame();
+  refreshAnim();
+  saveSoon();
+}
+
+function addJiggle() {
+  const c = clip();
+  if (!state.parts.length || !c.keys.length) {
+    say('Add or generate some keyframes first.', 'bad');
+    return;
+  }
+  if (!c.base) c.base = structuredClone(c.keys);
+  c.keys = jiggleKeys(c, c.base, state.anim.jig);
+  anim.tracks = null;
+  anim.sel = null;
+  showFrame();
+  refreshAnim();
+  saveSoon();
+}
+
+function removeJiggle() {
+  const c = clip();
+  if (!c.base) return;
+  c.keys = c.base;
+  c.base = null;
+  anim.tracks = null;
+  anim.sel = null;
+  showFrame();
+  refreshAnim();
+  saveSoon();
+}
+
+function drawTimeline() {
+  if (!state.anim) return;
+  const c = clip(), track = $('#tlTrack');
+  track.querySelectorAll('.tlKey').forEach(e => e.remove());
+  for (const k of c.keys) {
+    const d = document.createElement('i');
+    d.className = 'tlKey' + (k === anim.sel ? ' on' : '');
+    d.style.left = (k.t / c.length * 100) + '%';
+    d.title = k.t.toFixed(2) + 's';
+    d.keyRef = k;
+    track.appendChild(d);
+  }
+  drawHead();
+}
+
+function drawHead() {
+  if (!state.anim) return;
+  $('#tlHead').style.left = (state.time / clip().length * 100) + '%';
+  $('#tlTime').textContent = state.time.toFixed(2) + ' / ' + clip().length.toFixed(2) + 's';
+  $('#tlPlay').textContent = state.playing ? '❚❚' : '▶';
+}
+
+function refreshAnim() {
+  if (!state.anim) return;
+  const c = clip(), pick = $('#clipPick');
+  pick.textContent = '';
+  state.anim.clips.forEach((x, i) => pick.add(new Option(x.name, i)));
+  pick.value = state.anim.cur;
+  $('#clipName').value = c.name;
+  $('#clipLength').value = +c.length.toFixed(2);
+  $('#clipSpeed').value = c.speed;
+  $('#clipLoop').checked = c.loop;
+  $('#autoKey').checked = state.anim.auto;
+  if (anim.sel && !c.keys.includes(anim.sel)) anim.sel = null;
+  $('#keyTime').value = anim.sel ? anim.sel.t.toFixed(2) : '';
+  $('#keyEase').value = anim.sel ? anim.sel.ease : 'smooth';
+  for (const [group, obj] of [['walk', state.anim.walk], ['jig', state.anim.jig]]) {
+    for (const input of document.querySelectorAll('[data-' + group + ']')) {
+      const v = obj[input.dataset[group]];
+      if (input.type === 'checkbox') input.checked = v;
+      else {
+        input.value = v;
+        input.previousElementSibling.textContent = input.value;
+      }
+    }
+  }
+  drawTimeline();
+}
+
+function setAnimating(on) {
+  if (on === state.animating || !state.anim) return;
+  if (on) capturePoses();
+  state.animating = on;
+  state.playing = false;
+  $('#timeline').hidden = !on;
+  $('#status').style.bottom = on ? '74px' : '';
+  if (on) {
+    anim.tracks = null;
+    showFrame();
+    refreshAnim();
+  } else if (state.parts.length && state.tool !== 'joint') applyOffsets();
+  syncGizmo();
+}
+
+function seek(t) {
+  state.time = snapTime(t);
+  showFrame();
+  drawHead();
+  refreshInspector();
+}
+
+function togglePlay() {
+  if (!clip().keys.length) return;
+  state.playing = !state.playing;
+  anim.clock = performance.now();
+  if (state.playing && !clip().loop && state.time >= clip().length) state.time = 0;
+  drawHead();
+}
+
+function animTick() {
+  if (!state.playing) return;
+  const now = performance.now();
+  const dt = Math.min(0.1, (now - anim.clock) / 1000);
+  anim.clock = now;
+  if (!state.playing || !state.animating || state.tool === 'joint' || transform.dragging) return;
+  const c = clip();
+  state.time += dt * c.speed;
+  if (state.time >= c.length) {
+    if (c.loop) state.time %= c.length;
+    else {
+      state.time = c.length;
+      state.playing = false;
+    }
+  }
+  showFrame();
+  drawHead();
+}
+
+function removeKey() {
+  const c = clip();
+  const k = anim.sel || c.keys.find(x => Math.abs(x.t - state.time) < 0.5 / FPS);
+  if (!k) return;
+  c.keys.splice(c.keys.indexOf(k), 1);
+  anim.sel = null;
+  manualEdit();
+  if (c.keys.length) showFrame();
+  else setPose({});
+  refreshAnim();
+}
+
+function placeKey(k, t) {
+  const c = clip();
+  const other = c.keys.find(x => x !== k && Math.abs(x.t - t) < 0.5 / FPS);
+  if (other) {
+    k.parts = {...other.parts, ...k.parts};
+    c.keys.splice(c.keys.indexOf(other), 1);
+  }
+  k.t = t;
+  c.keys.sort((a, b) => a.t - b.t);
+}
+
+{
+  const fill = (box, fields, group) => {
+    for (const [key, label, min, max, step] of fields) {
+      const wrap = document.createElement('div');
+      wrap.className = 'slider';
+      wrap.innerHTML = '<label>' + label + '</label><output></output>';
+      const input = document.createElement('input');
+      Object.assign(input, {type: 'range', min, max, step});
+      input.dataset[group] = key;
+      wrap.appendChild(input);
+      box.appendChild(wrap);
+    }
+  };
+  fill($('#walkFields'), WALK_FIELDS, 'walk');
+  fill($('#jigFields'), JIGGLE_FIELDS, 'jig');
+  for (const [key, label] of JIGGLE_GROUPS) {
+    const lab = document.createElement('label');
+    lab.className = 'check';
+    lab.innerHTML = '<input type="checkbox" data-jig="' + key + '"> ' + label;
+    $('#jigGroups').appendChild(lab);
+  }
+  const later = fn => {
+    clearTimeout(anim.timer);
+    anim.timer = setTimeout(fn, 180);
+  };
+  $('.pane[data-pane="anim"]').addEventListener('input', ev => {
+    const d = ev.target.dataset;
+    if (!state.anim || (!d.walk && !d.jig)) return;
+    const obj = d.walk ? state.anim.walk : state.anim.jig;
+    const key = d.walk || d.jig;
+    obj[key] = ev.target.type === 'checkbox' ? ev.target.checked : Number(ev.target.value);
+    if (ev.target.type === 'range') ev.target.previousElementSibling.textContent = ev.target.value;
+    later(() => {
+      if (!state.parts.length) return;
+      if (clip().gen) generate(clip().gen, true);
+      else if (d.jig && clip().base) addJiggle();
+    });
+  });
+  $('#makeWalk').addEventListener('click', () => generate('walk'));
+  $('#makeIdle').addEventListener('click', () => generate('idle'));
+  $('#jigAdd').addEventListener('click', addJiggle);
+  $('#jigRemove').addEventListener('click', removeJiggle);
+  $('#clipPick').addEventListener('change', ev => {
+    state.anim.cur = Number(ev.target.value);
+    state.time = 0;
+    state.playing = false;
+    anim.tracks = anim.sel = null;
+    setPose({});
+    showFrame();
+    refreshAnim();
+  });
+  $('#clipNew').addEventListener('click', () => {
+    state.anim.clips.push(newClip('Animation ' + (state.anim.clips.length + 1)));
+    state.anim.cur = state.anim.clips.length - 1;
+    state.time = 0;
+    state.playing = false;
+    anim.tracks = anim.sel = null;
+    setPose({});
+    refreshAnim();
+  });
+  $('#clipDelete').addEventListener('click', () => {
+    if (!confirm('Delete “' + clip().name + '”?')) return;
+    state.anim.clips.splice(state.anim.cur, 1);
+    if (!state.anim.clips.length) state.anim.clips.push(newClip('Walk'));
+    state.anim.cur = 0;
+    state.time = 0;
+    state.playing = false;
+    anim.tracks = anim.sel = null;
+    setPose({});
+    showFrame();
+    refreshAnim();
+  });
+  $('#clipName').addEventListener('change', ev => {
+    clip().name = ev.target.value.trim() || 'Animation';
+    refreshAnim();
+  });
+  $('#clipLength').addEventListener('change', ev => {
+    const c = clip();
+    const length = Math.max(0.2, Math.min(60, Number(ev.target.value) || c.length));
+    const scale = length / c.length;
+    for (const list of [c.keys, c.base || []]) for (const k of list) k.t *= scale;
+    c.length = length;
+    state.time = snapTime(state.time * scale);
+    anim.tracks = null;
+    showFrame();
+    refreshAnim();
+  });
+  $('#clipSpeed').addEventListener('change', ev => {
+    clip().speed = Math.max(0.1, Math.min(4, Number(ev.target.value) || 1));
+  });
+  $('#clipLoop').addEventListener('change', ev => {
+    clip().loop = ev.target.checked;
+    anim.tracks = null;
+    showFrame();
+  });
+  $('#autoKey').addEventListener('change', ev => {
+    state.anim.auto = ev.target.checked;
+  });
+  $('#keyAdd').addEventListener('click', () => recordKey(state.parts));
+  $('#keyPart').addEventListener('click', () => state.sel ? recordKey([state.sel]) : say('Select a part first.', 'bad'));
+  $('#keyDelete').addEventListener('click', removeKey);
+  $('#keyCopy').addEventListener('click', () => {
+    if (!anim.sel) return say('Select a keyframe first.', 'bad');
+    anim.copied = structuredClone(anim.sel);
+  });
+  $('#keyPaste').addEventListener('click', () => {
+    if (!anim.copied) return say('Copy a keyframe first.', 'bad');
+    const k = keyAt(snapTime(state.time));
+    k.parts = structuredClone(anim.copied.parts);
+    k.ease = anim.copied.ease;
+    anim.sel = k;
+    manualEdit();
+    showFrame();
+    refreshAnim();
+  });
+  $('#keyClear').addEventListener('click', () => {
+    if (!clip().keys.length || !confirm('Remove every keyframe in “' + clip().name + '”?')) return;
+    clip().keys = [];
+    anim.sel = null;
+    manualEdit();
+    state.playing = false;
+    setPose({});
+    refreshAnim();
+  });
+  $('#keyTime').addEventListener('change', ev => {
+    if (!anim.sel || ev.target.value === '') return;
+    placeKey(anim.sel, snapTime(Number(ev.target.value)));
+    state.time = anim.sel.t;
+    manualEdit();
+    showFrame();
+    refreshAnim();
+  });
+  $('#keyEase').addEventListener('change', ev => {
+    if (!anim.sel) return;
+    anim.sel.ease = ev.target.value;
+    manualEdit();
+    showFrame();
+  });
+  $('#tlPlay').addEventListener('click', togglePlay);
+  $('#tlKeyAdd').addEventListener('click', () => recordKey(state.parts));
+  const track = $('#tlTrack');
+  const timeAt = ev => {
+    const r = track.getBoundingClientRect();
+    return snapTime((ev.clientX - r.left) / r.width * clip().length);
+  };
+  track.addEventListener('pointerdown', ev => {
+    track.setPointerCapture(ev.pointerId);
+    state.playing = false;
+    const k = ev.target.keyRef;
+    anim.drag = {key: k || null, moved: false, x: ev.clientX};
+    anim.sel = k || null;
+    seek(k ? k.t : timeAt(ev));
+    refreshAnim();
+  });
+  track.addEventListener('pointermove', ev => {
+    const d = anim.drag;
+    if (!d) return;
+    if (!d.key) return seek(timeAt(ev));
+    if (!d.moved && Math.abs(ev.clientX - d.x) < 4) return;
+    d.moved = true;
+    d.key.t = timeAt(ev);
+    state.time = d.key.t;
+    drawTimeline();
+  });
+  const drop = () => {
+    const d = anim.drag;
+    anim.drag = null;
+    if (!d || !d.moved) return;
+    placeKey(d.key, d.key.t);
+    manualEdit();
+    showFrame();
+    refreshAnim();
+  };
+  track.addEventListener('pointerup', drop);
+  track.addEventListener('pointercancel', drop);
+  transform.addEventListener('mouseUp', () => {
+    if (state.animating && state.anim.auto && state.sel && (state.tool === 'move' || state.tool === 'rotate')) recordKey([state.sel]);
+  });
+  window.addEventListener('keydown', ev => {
+    if (!state.animating || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(ev.target.tagName)) return;
+    if (ev.key === ' ') {
+      ev.preventDefault();
+      togglePlay();
+    } else if (ev.key.toLowerCase() === 'k') recordKey(state.parts);
+    else if (ev.key === 'Delete') removeKey();
+  });
+  state.anim = newAnim();
+  refreshAnim();
+}
+
 const LAST_KEY = 'mdltrace.last';
 let database = null;
 
@@ -5552,7 +6346,7 @@ function capturePoses() {
   for (const p of state.parts) {
     if (!p.rest) continue;
     const e = state.poses[p.key] || {};
-    if (state.tool !== 'joint') {
+    if (state.tool !== 'joint' && !state.animating) {
       const off = p.group.position.clone().sub(p.rest.pos);
       const rot = p.rest.quat.clone().invert().multiply(p.group.quaternion);
       if (off.lengthSq() > 1e-10) e.p = off.toArray();
@@ -5576,6 +6370,10 @@ function applyOffsets() {
     if (e && e.q) p.group.quaternion.multiply(new THREE.Quaternion().fromArray(e.q));
   }
   state.world && state.world.updateMatrixWorld(true);
+  if (state.animating) {
+    anim.tracks = null;
+    showFrame();
+  }
 }
 
 function applyPoses() {
@@ -5596,7 +6394,8 @@ function readSettings() {
     up: el.up.value, fwd: el.fwd.value, perf: el.perf.value, tri: $('#triPct').value, head: $('#headTurn').value,
     params: {...state.params}, poses: state.poses,
     colors: el.colors.checked, joints: el.joints.checked, tpose: $('#tpose').checked, snap: el.snap.checked, space: el.space.textContent,
-    cam: {pos: camera.position.toArray(), target: orbit.target.toArray()}
+    cam: {pos: camera.position.toArray(), target: orbit.target.toArray()},
+    anim: state.anim
   };
 }
 
@@ -5619,6 +6418,12 @@ function restoreSettings(saved) {
   if (v.space) el.space.textContent = v.space;
   state.poses = v.poses ? structuredClone(v.poses) : {};
   state.cam = v.cam || null;
+  const made = newAnim();
+  state.anim = v.anim ? {...made, ...structuredClone(v.anim), walk: {...made.walk, ...v.anim.walk}, jig: {...made.jig, ...v.anim.jig}} : made;
+  state.time = 0;
+  state.playing = false;
+  anim.tracks = anim.sel = null;
+  refreshAnim();
   state.framed = false;
 }
 

@@ -59,3 +59,7 @@ Materials that would draw a part completely invisible (empty alpha or zero opaci
 ## Saved models
 
 Every model you open is kept in this browser (IndexedDB) with its file, settings, camera view, head turn, pivots and poses, and the last one reopens when you return. Changing tuning keeps your poses; only Reset pose and Reset this pose clear them. Remove a saved model with its ✕ button on the Models tab.
+
+## Animate
+
+The Animate tab holds any number of animations per model, saved with it. Keyframes sit on a timeline at 30 fps: drag them, retime them, copy and paste them, and pick Smooth, Linear or Hold easing. Pose parts by hand with Move and Rotate, or generate a walk or idle and tune it. Jiggle physics is a spring simulation baked into keyframes, so everything stays editable. Each keyframe stores every part's offset from its rest pose, ready for a later Roblox export.
