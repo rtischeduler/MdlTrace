@@ -314,12 +314,12 @@ const SLIDERS = [
 
 const TYPE_NAME = {
   head: 'Head', jaw_lower: 'Lower jaw', neck: 'Neck', torso: 'Torso', pelvis: 'Waist',
-  arm: 'Arm', leg: 'Leg', foot: 'Foot', tail: 'Tail', dorsal: 'Dorsal', wing: 'Wing', prop: 'Prop'
+  arm: 'Arm', leg: 'Leg', foot: 'Foot', tail: 'Tail', dorsal: 'Dorsal', wing: 'Wing', prop: 'Prop', finger: 'Finger'
 };
-const TYPE_ORDER = ['torso', 'pelvis', 'neck', 'head', 'jaw_lower', 'arm', 'wing', 'leg', 'foot', 'tail', 'dorsal', 'prop'];
+const TYPE_ORDER = ['torso', 'pelvis', 'neck', 'head', 'jaw_lower', 'arm', 'finger', 'wing', 'leg', 'foot', 'tail', 'dorsal', 'prop'];
 const TYPE_HUE = {
   head: 0.0, jaw_lower: 0.05, neck: 0.11, torso: 0.33, pelvis: 0.40, arm: 0.55,
-  wing: 0.62, leg: 0.70, foot: 0.78, tail: 0.88, dorsal: 0.14, prop: 0.97
+  wing: 0.62, leg: 0.70, foot: 0.78, tail: 0.88, dorsal: 0.14, prop: 0.97, finger: 0.5
 };
 const UPS = {
   '+y': new THREE.Vector3(0, 1, 0), '-y': new THREE.Vector3(0, -1, 0),
@@ -673,6 +673,12 @@ function extract(source, upKey) {
 // Splits a skinned model from its skeleton alone: every triangle belongs to the bone that moves it most, tiny bones
 // fold into their parent, and the bone tree's shape (what branches off the waist, which way each branch goes, where
 // the arms leave the spine) decides what each part is. Bone names only break ties.
+function fingerNumber(name) {
+  const toks = tokens(name);
+  const at = ['thumb', 'index', 'middle', 'ring', 'pink', 'finger'].findIndex(k => toks.some(t => t.includes(k) && !t.startsWith('spring') && !t.startsWith('earring')));
+  return at < 0 ? 0 : at + 1;
+}
+
 function rigClassify(R) {
   const {bones, tBone, tC, tS, M, H} = R;
   const nb = bones.length;
@@ -693,7 +699,7 @@ function rigClassify(R) {
   const keep = new Uint8Array(nb);
   const into = new Int32Array(nb).fill(-1);
   for (const b of order) {
-    if (acc[b] >= thr) keep[b] = 1;
+    if (acc[b] >= thr || (acc[b] >= 6 && fingerNumber(bones[b].name))) keep[b] = 1;
     else if (bones[b].parent >= 0) { acc[bones[b].parent] += acc[b]; into[b] = bones[b].parent; }
     else if (acc[b] > 0) keep[b] = 1;
   }
@@ -751,7 +757,7 @@ function rigClassify(R) {
   if (kids[pel].length < 2) return null;
   const py = bones[pel].pos[1];
 
-  const keyOf = f => f.type + '|' + (f.side || '') + '|' + (['tail', 'dorsal', 'arm', 'leg', 'prop'].includes(f.type) ? f.idx : -1);
+  const keyOf = f => f.type + '|' + (f.side || '') + '|' + (['tail', 'dorsal', 'arm', 'leg', 'prop', 'finger'].includes(f.type) ? f.idx : -1);
   let propN = 0;
   const propParent = new Map();
   const asg = new Array(nb).fill(null);
@@ -918,6 +924,17 @@ function rigClassify(R) {
   for (let i = order.length - 1; i >= 0; i--) {
     const b = order[i];
     if (keep[b] && !asg[b]) asg[b] = (kpar[b] >= 0 && asg[kpar[b]]) || pelInfo;
+  }
+
+  for (let b = 0; b < nb; b++) {
+    const f = keep[b] ? fingerNumber(bones[b].name) : 0;
+    if (!f) continue;
+    let seg = 1, side = null, onArm = false;
+    for (let p = bones[b].parent, g = 0; p >= 0 && g++ < 2000; p = bones[p].parent) {
+      if (keep[p] && fingerNumber(bones[p].name) === f) seg++;
+      else if (asg[p] && asg[p].type === 'arm') { onArm = true; side = asg[p].side; break; }
+    }
+    if (onArm) asg[b] = {type: 'finger', side, idx: f * 10 + Math.min(seg, 9)};
   }
 
   const pivots = new Map();
@@ -2910,7 +2927,7 @@ function analyze(D, P, fwdOpt) {
       for (let t = 0; t < M; t++) {
         if (!rigRes.tType[t]) continue;
         const ty = tType[t];
-        const key = ty + '|' + (tSide[t] || '') + '|' + (['tail', 'dorsal', 'arm', 'leg', 'prop'].includes(ty) ? tIdx[t] : -1);
+        const key = ty + '|' + (tSide[t] || '') + '|' + (['tail', 'dorsal', 'arm', 'leg', 'prop', 'finger'].includes(ty) ? tIdx[t] : -1);
         if (!byKey.has(key)) byKey.set(key, []);
         byKey.get(key).push(t);
       }
@@ -3377,7 +3394,7 @@ function analyze(D, P, fwdOpt) {
 
   const groups = new Map();
   for (let t = 0; t < M; t++) {
-    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' || tType[t] === 'arm' || tType[t] === 'leg' || tType[t] === 'prop' ? tIdx[t] : -1;
+    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' || tType[t] === 'arm' || tType[t] === 'leg' || tType[t] === 'prop' || tType[t] === 'finger' ? tIdx[t] : -1;
     const key = tType[t] + '|' + (tSide[t] || '') + '|' + idx;
     let g = groups.get(key);
     if (!g) {
@@ -3391,7 +3408,7 @@ function analyze(D, P, fwdOpt) {
   const torsoKey = [...groups.keys()].find(k => k.startsWith('torso|'));
   const out = [];
   for (const g of groups.values()) {
-    if (g.tris.length < minTris && g.type !== 'dorsal' && torsoKey && g.key !== torsoKey) {
+    if (g.tris.length < minTris && g.type !== 'dorsal' && g.type !== 'finger' && torsoKey && g.key !== torsoKey) {
       let tg = null;
       if (g.type === 'prop' && rigRes) tg = groups.get(rigRes.propParent.get(g.key)) || null;
       if (!tg && (g.type === 'arm' || g.type === 'leg' || g.type === 'tail')) {
@@ -3438,6 +3455,7 @@ function partLabel(g, tailSegs, hasWaist) {
   if (g.type === 'torso' && hasWaist) name = 'Upper torso';
   if (g.type === 'arm' && g.idx > 0) name = ['Upper arm', 'Forearm', 'Hand'][g.idx - 1] || name;
   if (g.type === 'leg' && g.idx > 0) name = ['Thigh', 'Shin', 'Ankle'][g.idx - 1] || name;
+  if (g.type === 'finger') name = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky', 'Finger'][Math.floor(g.idx / 10) - 1] + ' ' + g.idx % 10;
   if (g.type === 'tail' && tailSegs > 1) name += ' ' + g.idx;
   if (g.type === 'dorsal') name += ' ' + String(g.idx).padStart(2, '0');
   if (g.type === 'prop') name += ' ' + g.idx;
@@ -3454,7 +3472,8 @@ function partColor(g) {
   if (g.type === 'tail') l = 0.42 + 0.09 * ((g.idx - 1) % 4);
   if (g.type === 'dorsal') l = 0.5 + 0.08 * (g.idx % 2);
   if ((g.type === 'arm' || g.type === 'leg') && g.idx > 0) l = Math.min(0.75, l + 0.09 * (g.idx - 1));
-  c.setHSL(hue, 0.7, l);
+  if (g.type === 'finger') l = 0.34 + 0.07 * (Math.floor(g.idx / 10) % 5) + 0.08 * (g.idx % 10 - 1);
+  c.setHSL(hue, 0.7, Math.min(0.8, l));
   return c;
 }
 
@@ -3603,6 +3622,12 @@ function buildParts(an, D) {
       case 'arm':
         parent = p.idx > 1 ? first(prevSeg(p), find('torso')) : find('torso');
         break;
+      case 'finger': {
+        const hands = parts.filter(q => q.type === 'arm' && q.side === p.side).sort((a, b) => b.idx - a.idx);
+        const before = parts.filter(q => q.type === 'finger' && q.side === p.side && q.idx < p.idx && Math.floor(q.idx / 10) === Math.floor(p.idx / 10)).sort((a, b) => b.idx - a.idx);
+        parent = first(before[0], hands[0], find('torso'));
+        break;
+      }
       case 'head':
         parent = first(find('neck'), find('torso'));
         break;
@@ -4097,7 +4122,7 @@ function poseT(parts, fx, fz) {
   const up = new THREE.Vector3(0, 1, 0);
   const right = new THREE.Vector3(-fz, 0, fx).normalize();
   const back = new THREE.Vector3(-fx, 0, -fz).normalize();
-  const chain = ['arm', 'leg', 'tail', 'wing'];
+  const chain = ['arm', 'leg', 'tail', 'wing', 'finger'];
   const longTail = parts.filter(p => p.type === 'tail').length >= 6;
   const visit = p => {
     p.group.updateWorldMatrix(true, true);
@@ -4106,12 +4131,17 @@ function poseT(parts, fx, fz) {
     const next = chain.includes(p.type)
       ? p.children.filter(c => c.type === p.type && c.side === p.side && c.idx > p.idx).sort((a, b) => a.idx - b.idx)[0] || (p.type === 'leg' ? p.children.find(c => c.type === 'foot') : null)
       : null;
-    const to = next ? next.group.getWorldPosition(new THREE.Vector3()) : p.body.localToWorld(p.centroid.clone().sub(p.pivot));
+    const knuckle = p.type === 'arm' && !next ? p.children.filter(c => c.type === 'finger').sort((a, b) => Math.abs(a.idx - 31) - Math.abs(b.idx - 31))[0] : null;
+    const joint = p.type === 'finger' ? p.children.find(c => c.type === 'finger') : next || knuckle;
+    const to = joint ? joint.group.getWorldPosition(new THREE.Vector3()) : p.body.localToWorld(p.centroid.clone().sub(p.pivot));
     const from = to.sub(at);
     let aim = null;
     if (p.type === 'arm' || p.type === 'wing') {
       const side = p.side ? (p.side === 'R' ? 1 : -1) : Math.sign(from.dot(right)) || 1;
       aim = right.clone().multiplyScalar(side);
+    } else if (p.type === 'finger') {
+      aim = right.clone().multiplyScalar(p.side === 'L' ? -1 : 1);
+      if (p.idx < 20) aim.sub(back).normalize();
     } else if (p.type === 'leg') aim = up.clone().negate();
     else if (p.type === 'tail' && !(longTail && p.idx <= 2)) aim = back;
     // Feet keep facing the way they were modelled, so the soles stay level. Head, neck and body are not touched.
