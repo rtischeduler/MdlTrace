@@ -1,0 +1,1961 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MdlTrace</title>
+<style>
+:root{
+  --bg:#0b0e0d;
+  --panel:#121715;
+  --panel2:#18201d;
+  --line:#26312d;
+  --text:#e5eee8;
+  --muted:#8a9a92;
+  --accent:#c4ff4d;
+  --accent-ink:#111a05;
+  --warn:#ff8a4c;
+  --bad:#ff5d5d;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+#app{display:grid;grid-template-columns:320px minmax(0,1fr) 340px;height:100vh}
+aside{background:var(--panel);overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+#left{border-right:1px solid var(--line)}
+#right{border-left:1px solid var(--line)}
+.brand{display:flex;align-items:baseline;gap:8px}
+.brand h1{margin:0;font-size:20px;letter-spacing:.02em}
+.brand small{color:var(--muted)}
+.mark{width:12px;height:12px;background:var(--accent);border-radius:3px;align-self:center;transform:rotate(45deg)}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.card h2{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+label{font-size:12px;color:var(--muted)}
+.row{display:flex;gap:6px;align-items:center}
+.row>input[type=password],.row>input[type=search],.row>input[type=text]{flex:1;min-width:0}
+input[type=password],input[type=search],input[type=text],select{background:#0d1210;border:1px solid var(--line);border-radius:7px;padding:7px 9px;outline:none;width:100%}
+input:focus,select:focus{border-color:var(--accent)}
+button{background:#1f2a26;border:1px solid var(--line);border-radius:7px;padding:7px 11px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:#3a4a43}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.primary:hover{filter:brightness(1.07)}
+button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.check{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;cursor:pointer}
+.check input{accent-color:var(--accent)}
+.hint{margin:0;color:var(--muted);font-size:12px}
+.pill{font-size:12px;color:var(--muted);min-height:18px}
+.pill.ok{color:var(--accent)}
+.pill.bad{color:var(--bad)}
+#results{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.res{background:var(--panel2);border:1px solid var(--line);border-radius:9px;overflow:hidden;cursor:pointer;text-align:left;padding:0;display:flex;flex-direction:column}
+.res:hover{border-color:var(--accent)}
+.res img{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:#0d1210}
+.res .meta{padding:6px 8px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.res b{font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.res span{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#main{position:relative;min-width:0;display:flex;flex-direction:column}
+#view{flex:1;min-height:0;position:relative}
+#view canvas{display:block;width:100%;height:100%;outline:none}
+#toolbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;background:rgba(18,23,21,.85);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:6px;max-width:calc(100% - 20px)}
+#options{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;gap:7px;align-items:flex-start;background:rgba(18,23,21,.85);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:9px}
+#toolbar button kbd{font:11px var(--mono);color:var(--muted);margin-left:5px}
+#toolbar button.on kbd{color:var(--accent-ink)}
+#status{position:absolute;left:10px;bottom:10px;right:170px;display:flex;gap:10px;align-items:center;pointer-events:none}
+#status .msg{background:rgba(18,23,21,.88);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;max-width:100%}
+#status .msg.bad{border-color:var(--bad);color:var(--bad)}
+#status .msg.busy{border-color:var(--accent)}
+#bar{height:3px;background:transparent;position:absolute;left:0;right:0;top:0}
+#bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:24px;pointer-events:none}
+ul#parts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+ul#parts li{display:grid;grid-template-columns:12px 1fr auto auto;gap:8px;align-items:center;padding:5px 7px;border-radius:7px;cursor:pointer;border:1px solid transparent}
+ul#parts li:hover{background:#1c2622}
+ul#parts li.sel{background:#22301f;border-color:var(--accent)}
+ul#parts .dot{width:10px;height:10px;border-radius:3px}
+ul#parts .n{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ul#parts .t{font:11px var(--mono);color:var(--muted)}
+ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:0 4px}
+.slider{display:grid;grid-template-columns:1fr 46px;gap:2px 8px;align-items:center}
+.slider label{grid-column:1/2}
+.slider output{font:11px var(--mono);color:var(--muted);text-align:right}
+.slider input{grid-column:1/3;accent-color:var(--accent);width:100%}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+details>summary{cursor:pointer;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.09em;font-weight:600}
+details[open]>summary{margin-bottom:8px}
+@media (max-width:1100px){
+  #app{grid-template-columns:1fr;height:auto}
+  #main{order:-1;height:62vh}
+  aside{overflow:visible}
+  #left,#right{border:0;border-top:1px solid var(--line)}
+}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <aside id="left">
+    <div class="brand"><span class="mark"></span><h1>MdlTrace</h1><small>kaiju part tracer</small></div>
+
+    <section class="card">
+      <h2>Sketchfab API token</h2>
+      <div class="row">
+        <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API token">
+        <button id="keyShow" type="button">Show</button>
+      </div>
+      <div class="row">
+        <button id="keyCheck" type="button">Verify</button>
+        <label class="check"><input id="remember" type="checkbox"> Remember on this device</label>
+      </div>
+      <p class="hint">Token is on your Sketchfab settings page under Password &amp; API. It is only sent to api.sketchfab.com.</p>
+      <div id="keyState" class="pill"></div>
+    </section>
+
+    <section class="card">
+      <h2>Search models</h2>
+      <form id="searchForm" class="row">
+        <input id="q" type="search" placeholder="godzilla, kaiju, dinosaur…" autocomplete="off">
+        <button class="primary" type="submit">Search</button>
+      </form>
+      <select id="sort" aria-label="Sort">
+        <option value="">Best match</option>
+        <option value="-likeCount">Most liked</option>
+        <option value="-viewCount">Most viewed</option>
+        <option value="-publishedAt">Newest</option>
+      </select>
+      <p class="hint">Only downloadable models are listed, since the geometry has to be downloaded to find the parts.</p>
+    </section>
+
+    <div id="results"></div>
+    <button id="more" type="button" hidden>Load more</button>
+    <button id="demo" type="button">Load demo kaiju (no API needed)</button>
+  </aside>
+
+  <main id="main">
+    <div id="view">
+      <div id="bar"><i></i></div>
+      <div id="toolbar">
+        <button data-tool="select" class="on" title="Select parts">Select<kbd>Q</kbd></button>
+        <button data-tool="move" title="Move the selected part">Move<kbd>W</kbd></button>
+        <button data-tool="rotate" title="Rotate the selected part around its joint">Rotate<kbd>E</kbd></button>
+        <button data-tool="joint" title="Move the joint pivot without moving the mesh">Joint pivot<kbd>R</kbd></button>
+      </div>
+      <div id="options">
+        <button id="space" title="Gizmo space">Local</button>
+        <label class="check"><input id="snap" type="checkbox"> Snap 15°</label>
+        <label class="check"><input id="colors" type="checkbox" checked> Part colors</label>
+        <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
+        <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
+      </div>
+      <div id="empty"><div><b>No model loaded</b><br>Enter your API token, search, and click a model.<br>Or load the demo kaiju.</div></div>
+      <div id="status"><div class="msg" id="msg" hidden></div></div>
+    </div>
+  </main>
+
+  <aside id="right">
+    <section class="card">
+      <h2 id="modelName">Detected parts</h2>
+      <ul id="parts"></ul>
+      <div class="pill" id="partsNote">Nothing detected yet.</div>
+    </section>
+
+    <section class="card" id="inspector" hidden>
+      <h2>Selected part</h2>
+      <dl class="kv" id="kv"></dl>
+      <div class="grid2">
+        <button id="resetPart" type="button">Reset this pose</button>
+        <button id="deselect" type="button">Deselect</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <details open>
+        <summary>Orientation</summary>
+        <div class="grid2">
+          <div><label for="up">Model up axis</label>
+            <select id="up">
+              <option value="+y">+Y (default)</option><option value="+z">+Z</option><option value="-y">−Y</option>
+              <option value="-z">−Z</option><option value="+x">+X</option><option value="-x">−X</option>
+            </select></div>
+          <div><label for="fwd">Facing direction</label>
+            <select id="fwd">
+              <option value="auto">Auto</option><option value="+x">+X</option><option value="-x">−X</option>
+              <option value="+z">+Z</option><option value="-z">−Z</option>
+            </select></div>
+        </div>
+        <p class="hint">Assumes an upright kaiju with its tail trailing behind. If head and tail come out swapped, change the facing direction.</p>
+      </details>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary>Detection tuning</summary>
+        <div id="tuning" style="display:flex;flex-direction:column;gap:8px"></div>
+        <button id="defaults" type="button" style="margin-top:8px">Restore defaults</button>
+        <p class="hint">Heights are fractions of model height. Names and bone names are used first when the model has them; these sliders steer the shape-based fallback.</p>
+      </details>
+    </section>
+  </aside>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {TransformControls} from 'three/addons/controls/TransformControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+
+const API = 'https://api.sketchfab.com/v3';
+const STORE_KEY = 'mdltrace.token';
+const MAX_DORSALS = 24;
+const PELVIS_HALF = 0.06;
+const HIGHLIGHT = new THREE.Color(0xe4ff8a);
+
+const DEFAULTS = {
+  headStart: 0.80,
+  neckStart: 0.70,
+  tailBack: 0.14,
+  tailTop: 0.55,
+  armSide: 0.16,
+  armLow: 0.40,
+  legTop: 0.45,
+  footTop: 0.07,
+  jawFrac: 0.38,
+  dorsalSens: 0.012,
+  tailSegs: 3
+};
+
+const SLIDERS = [
+  ['headStart', 'Head begins at height', 0.5, 0.97, 0.01],
+  ['jawFrac', 'Lower jaw share of head height', 0.15, 0.7, 0.01],
+  ['neckStart', 'Neck begins at height', 0.45, 0.95, 0.01],
+  ['armSide', 'Arms: sideways offset', 0.04, 0.4, 0.005],
+  ['armLow', 'Arms: lowest height', 0.2, 0.7, 0.01],
+  ['legTop', 'Legs: top height', 0.2, 0.7, 0.01],
+  ['footTop', 'Feet: top height', 0.02, 0.2, 0.005],
+  ['tailBack', 'Tail starts this far behind body', 0, 0.5, 0.01],
+  ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
+  ['tailSegs', 'Tail segments', 1, 6, 1],
+  ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001]
+];
+
+const TYPE_NAME = {
+  head: 'Head', jaw_lower: 'Lower jaw', neck: 'Neck', torso: 'Torso', pelvis: 'Pelvis',
+  arm: 'Arm', leg: 'Leg', foot: 'Foot', tail: 'Tail', dorsal: 'Dorsal', wing: 'Wing'
+};
+const TYPE_ORDER = ['torso', 'pelvis', 'neck', 'head', 'jaw_lower', 'arm', 'wing', 'leg', 'foot', 'tail', 'dorsal'];
+const TYPE_HUE = {
+  head: 0.0, jaw_lower: 0.05, neck: 0.11, torso: 0.33, pelvis: 0.40, arm: 0.55,
+  wing: 0.62, leg: 0.70, foot: 0.78, tail: 0.88, dorsal: 0.14
+};
+const UPS = {
+  '+y': new THREE.Vector3(0, 1, 0), '-y': new THREE.Vector3(0, -1, 0),
+  '+z': new THREE.Vector3(0, 0, 1), '-z': new THREE.Vector3(0, 0, -1),
+  '+x': new THREE.Vector3(1, 0, 0), '-x': new THREE.Vector3(-1, 0, 0)
+};
+
+const KEYWORDS = [
+  ['dorsal', ['dorsal', 'dorsals', 'spike', 'spikes', 'plate', 'plates', 'ridge', 'ridges', 'crest', 'scute', 'scutes']],
+  ['jaw_lower', ['jaw', 'jaws', 'mandible', 'chin']],
+  ['tail', ['tail', 'tailtip']],
+  ['head', ['head', 'skull', 'face', 'horn', 'horns', 'eye', 'eyes', 'eyeball', 'nose', 'snout', 'mouth', 'brow', 'cranium']],
+  ['neck', ['neck', 'throat']],
+  ['foot', ['foot', 'feet', 'toe', 'toes', 'ankle', 'paw', 'heel']],
+  ['arm', ['arm', 'arms', 'shoulder', 'elbow', 'forearm', 'hand', 'hands', 'finger', 'fingers', 'claw', 'claws', 'wrist', 'clavicle', 'bicep']],
+  ['leg', ['leg', 'legs', 'thigh', 'knee', 'calf', 'shin']],
+  ['pelvis', ['pelvis', 'hip', 'hips', 'waist', 'crotch']],
+  ['torso', ['torso', 'chest', 'belly', 'abdomen', 'body', 'trunk', 'spine', 'back', 'stomach', 'rib', 'ribs']],
+  ['wing', ['wing', 'wings']],
+  ['dorsal', ['fin', 'fins']]
+];
+
+const $ = s => document.querySelector(s);
+const el = {
+  key: $('#key'), keyShow: $('#keyShow'), keyCheck: $('#keyCheck'), remember: $('#remember'), keyState: $('#keyState'),
+  searchForm: $('#searchForm'), q: $('#q'), sort: $('#sort'), results: $('#results'), more: $('#more'), demo: $('#demo'),
+  view: $('#view'), msg: $('#msg'), bar: $('#bar i'), empty: $('#empty'),
+  parts: $('#parts'), partsNote: $('#partsNote'), modelName: $('#modelName'),
+  inspector: $('#inspector'), kv: $('#kv'), resetPart: $('#resetPart'), deselect: $('#deselect'),
+  up: $('#up'), fwd: $('#fwd'), tuning: $('#tuning'), defaults: $('#defaults'),
+  space: $('#space'), snap: $('#snap'), colors: $('#colors'), joints: $('#joints'), resetPose: $('#resetPose')
+};
+
+const state = {
+  next: null,
+  source: null,
+  name: '',
+  data: null,
+  dataUp: null,
+  params: {...DEFAULTS},
+  parts: [],
+  world: null,
+  sel: null,
+  hover: null,
+  tool: 'select',
+  busy: false
+};
+
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+el.view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e0d);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 800);
+camera.position.set(14, 9, 17);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(6, 14, 9);
+scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x20281f, 0.5));
+scene.add(new THREE.GridHelper(40, 40, 0x2c3a33, 0x18211d));
+
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true;
+orbit.target.set(0, 4.5, 0);
+
+const transform = new TransformControls(camera, renderer.domElement);
+transform.size = 0.85;
+scene.add(typeof transform.getHelper === 'function' ? transform.getHelper() : transform);
+const pivotHelper = new THREE.Object3D();
+scene.add(pivotHelper);
+
+transform.addEventListener('dragging-changed', e => {
+  orbit.enabled = !e.value;
+});
+transform.addEventListener('objectChange', () => {
+  if (state.tool === 'joint') applyPivotMove();
+  refreshInspector();
+});
+
+function resize() {
+  const w = el.view.clientWidth || 1;
+  const h = el.view.clientHeight || 1;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(el.view);
+resize();
+
+(function loop() {
+  requestAnimationFrame(loop);
+  orbit.update();
+  renderer.render(scene, camera);
+})();
+
+function say(text, kind) {
+  if (!text) {
+    el.msg.hidden = true;
+    return;
+  }
+  el.msg.hidden = false;
+  el.msg.textContent = text;
+  el.msg.className = 'msg' + (kind ? ' ' + kind : '');
+}
+
+function progress(p) {
+  el.bar.style.width = p == null ? '0' : Math.round(Math.max(0, Math.min(1, p)) * 100) + '%';
+}
+
+function tokens(name) {
+  return String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).filter(Boolean);
+}
+
+function matchesKeyword(tok, kw) {
+  if (tok === kw) return true;
+  if (kw === 'jaw') return tok.includes('jaw');
+  return kw.length >= 4 && tok.includes(kw);
+}
+
+function nameLabel(name) {
+  const toks = tokens(name);
+  if (!toks.length) return null;
+  let type = null;
+  for (const [t, kws] of KEYWORDS) {
+    if (toks.some(tok => kws.some(kw => matchesKeyword(tok, kw)))) {
+      type = t;
+      break;
+    }
+  }
+  if (!type && toks.some(t => ['teeth', 'tooth', 'tongue'].includes(t))) {
+    type = toks.some(t => ['lower', 'bottom', 'under'].includes(t)) ? 'jaw_lower' : 'head';
+  }
+  if (!type) return null;
+  let side = null;
+  if (toks.some(t => t === 'l' || t === 'left' || t === 'lt')) side = 'L';
+  else if (toks.some(t => t === 'r' || t === 'right' || t === 'rt')) side = 'R';
+  return {type, side};
+}
+
+function labelKey(l) {
+  return l ? l.type + '|' + (l.side || '') : '';
+}
+
+function extract(source, upKey) {
+  const holder = new THREE.Group();
+  holder.add(source);
+  holder.quaternion.setFromUnitVectors(UPS[upKey], new THREE.Vector3(0, 1, 0));
+  holder.updateMatrixWorld(true);
+
+  const meshes = [];
+  source.traverse(o => {
+    if (o.isMesh && o.geometry && o.geometry.attributes.position) meshes.push(o);
+  });
+
+  let nV = 0;
+  let nT = 0;
+  const vOffset = [];
+  const tOffset = [];
+  for (const m of meshes) {
+    const g = m.geometry;
+    vOffset.push(nV);
+    tOffset.push(nT);
+    nV += g.attributes.position.count;
+    nT += Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3);
+  }
+
+  const V = new Float32Array(nV * 3);
+  const N = new Float32Array(nV * 3);
+  const T = new Uint32Array(nT * 3);
+  const tMesh = new Uint16Array(nT);
+  const tMat = new Uint16Array(nT);
+  const hasN = [];
+  const vLabel = new Array(nV).fill(null);
+  const meshLabel = [];
+  const boneCache = new Map();
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const nm = new THREE.Matrix3();
+
+  const boneLabel = bone => {
+    if (boneCache.has(bone)) return boneCache.get(bone);
+    let found = null;
+    for (let b = bone; b && b.isBone; b = b.parent) {
+      found = nameLabel(b.name);
+      if (found) break;
+    }
+    boneCache.set(bone, found);
+    return found;
+  };
+
+  meshes.forEach((m, mi) => {
+    const g = m.geometry;
+    const pos = g.attributes.position;
+    const nor = g.attributes.normal;
+    const skinned = m.isSkinnedMesh && g.attributes.skinIndex && g.attributes.skinWeight;
+    if (skinned) m.skeleton.update();
+    nm.getNormalMatrix(m.matrixWorld);
+    hasN.push(!!nor);
+
+    let ml = null;
+    for (let o = m; o && o !== holder; o = o.parent) {
+      ml = nameLabel(o.name);
+      if (ml) break;
+    }
+    meshLabel.push(ml);
+
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      if (skinned) {
+        try {
+          m.applyBoneTransform(i, v);
+        } catch (e) {
+          v.fromBufferAttribute(pos, i);
+        }
+      }
+      v.applyMatrix4(m.matrixWorld);
+      const gi = (vOffset[mi] + i) * 3;
+      V[gi] = v.x;
+      V[gi + 1] = v.y;
+      V[gi + 2] = v.z;
+      if (nor) {
+        n.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+        N[gi] = n.x;
+        N[gi + 1] = n.y;
+        N[gi + 2] = n.z;
+      }
+      if (skinned) {
+        const si = g.attributes.skinIndex;
+        const sw = g.attributes.skinWeight;
+        let best = 0;
+        let bw = -1;
+        for (let k = 0; k < 4; k++) {
+          const w = sw.getComponent(i, k);
+          if (w > bw) {
+            bw = w;
+            best = k;
+          }
+        }
+        const bone = m.skeleton.bones[si.getComponent(i, best)];
+        if (bone) vLabel[vOffset[mi] + i] = boneLabel(bone);
+      }
+    }
+
+    const triCount = Math.floor((g.index ? g.index.count : pos.count) / 3);
+    for (let t = 0; t < triCount; t++) {
+      const gt = tOffset[mi] + t;
+      for (let k = 0; k < 3; k++) {
+        const li = g.index ? g.index.getX(t * 3 + k) : t * 3 + k;
+        T[gt * 3 + k] = vOffset[mi] + li;
+      }
+      tMesh[gt] = mi;
+    }
+    if (g.groups && g.groups.length) {
+      for (const grp of g.groups) {
+        const s = Math.floor(grp.start / 3);
+        const e = Math.min(triCount, Math.floor((grp.start + grp.count) / 3));
+        for (let t = s; t < e; t++) tMat[tOffset[mi] + t] = grp.materialIndex || 0;
+      }
+    }
+  });
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < nV; i++) {
+    const x = V[i * 3], y = V[i * 3 + 1], z = V[i * 3 + 2];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const height = maxY - minY || Math.max(maxX - minX, maxZ - minZ) || 1;
+  const k = 10 / height;
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  for (let i = 0; i < nV; i++) {
+    V[i * 3] = (V[i * 3] - cx) * k;
+    V[i * 3 + 1] = (V[i * 3 + 1] - minY) * k;
+    V[i * 3 + 2] = (V[i * 3 + 2] - cz) * k;
+  }
+
+  return {V, N, T, tMesh, tMat, hasN, vLabel, meshLabel, meshes, vOffset, nV, nT};
+}
+
+function weld(V) {
+  const n = V.length / 3;
+  const ids = new Int32Array(n);
+  const map = new Map();
+  const q = 400;
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    const key = Math.round(V[i * 3] * q) + ',' + Math.round(V[i * 3 + 1] * q) + ',' + Math.round(V[i * 3 + 2] * q);
+    let id = map.get(key);
+    if (id === undefined) {
+      id = count++;
+      map.set(key, id);
+    }
+    ids[i] = id;
+  }
+  return {ids, count};
+}
+
+function components(T, ids, count, M) {
+  const parent = new Int32Array(count);
+  for (let i = 0; i < count; i++) parent[i] = i;
+  const find = a => {
+    while (parent[a] !== a) {
+      parent[a] = parent[parent[a]];
+      a = parent[a];
+    }
+    return a;
+  };
+  for (let t = 0; t < M; t++) {
+    const a = find(ids[T[t * 3]]);
+    const b = find(ids[T[t * 3 + 1]]);
+    const c = find(ids[T[t * 3 + 2]]);
+    if (a !== b) parent[b] = a;
+    const r = find(a);
+    if (r !== c) parent[c] = r;
+  }
+  const comp = new Int32Array(M);
+  for (let t = 0; t < M; t++) comp[t] = find(ids[T[t * 3]]);
+  return comp;
+}
+
+function median(arr) {
+  if (!arr.length) return 0;
+  const a = Float32Array.from(arr).sort();
+  return a[Math.floor(a.length / 2)];
+}
+
+function percentile(arr, p) {
+  if (!arr.length) return 0;
+  const a = Float32Array.from(arr).sort();
+  return a[Math.min(a.length - 1, Math.max(0, Math.floor(p * (a.length - 1))))];
+}
+
+function analyze(D, P, fwdOpt) {
+  const {V, T, vLabel, meshLabel, tMesh, nT: M, nV} = D;
+  let H = 0;
+  for (let i = 0; i < nV; i++) if (V[i * 3 + 1] > H) H = V[i * 3 + 1];
+  H = H || 1;
+
+  let mx = 0, mz = 0;
+  for (let i = 0; i < nV; i++) {
+    mx += V[i * 3];
+    mz += V[i * 3 + 2];
+  }
+  mx /= nV;
+  mz /= nV;
+  let cxx = 0, czz = 0, cxz = 0;
+  for (let i = 0; i < nV; i++) {
+    const dx = V[i * 3] - mx;
+    const dz = V[i * 3 + 2] - mz;
+    cxx += dx * dx;
+    czz += dz * dz;
+    cxz += dx * dz;
+  }
+  const ang = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+  const px = Math.cos(ang);
+  const pz = Math.sin(ang);
+  let topS = 0, topC = 0, lowS = 0, lowC = 0;
+  for (let i = 0; i < nV; i++) {
+    const hn = V[i * 3 + 1] / H;
+    const p = V[i * 3] * px + V[i * 3 + 2] * pz;
+    if (hn > 0.85) {
+      topS += p;
+      topC++;
+    } else if (hn < 0.3) {
+      lowS += p;
+      lowC++;
+    }
+  }
+  const sign = topC && lowC ? (topS / topC >= lowS / lowC ? 1 : -1) : 1;
+  let fx = px * sign;
+  let fz = pz * sign;
+  if (fwdOpt === '+x') { fx = 1; fz = 0; }
+  else if (fwdOpt === '-x') { fx = -1; fz = 0; }
+  else if (fwdOpt === '+z') { fx = 0; fz = 1; }
+  else if (fwdOpt === '-z') { fx = 0; fz = -1; }
+  const rx = -fz;
+  const rz = fx;
+
+  const midF = [];
+  const midS = [];
+  for (let i = 0; i < nV; i++) {
+    const hn = V[i * 3 + 1] / H;
+    if (hn >= 0.4 && hn <= 0.7) {
+      midF.push(V[i * 3] * fx + V[i * 3 + 2] * fz);
+      midS.push(V[i * 3] * rx + V[i * 3 + 2] * rz);
+    }
+  }
+  const f0 = median(midF);
+  const s0 = median(midS);
+
+  const tC = new Float32Array(M * 3);
+  const tF = new Float32Array(M);
+  const tS = new Float32Array(M);
+  const tH = new Float32Array(M);
+  for (let t = 0; t < M; t++) {
+    let x = 0, y = 0, z = 0;
+    for (let k = 0; k < 3; k++) {
+      const gv = T[t * 3 + k] * 3;
+      x += V[gv];
+      y += V[gv + 1];
+      z += V[gv + 2];
+    }
+    x /= 3;
+    y /= 3;
+    z /= 3;
+    tC[t * 3] = x;
+    tC[t * 3 + 1] = y;
+    tC[t * 3 + 2] = z;
+    tF[t] = (x * fx + z * fz - f0) / H;
+    tS[t] = (x * rx + z * rz - s0) / H;
+    tH[t] = y / H;
+  }
+
+  const tType = new Array(M).fill(null);
+  const tSide = new Array(M).fill(null);
+  const tIdx = new Int16Array(M).fill(-1);
+  const tSrc = new Uint8Array(M);
+  const fixed = new Uint8Array(M);
+
+  let labeled = 0;
+  const typeCount = new Map();
+  for (let t = 0; t < M; t++) {
+    let lab = meshLabel[tMesh[t]];
+    let src = 2;
+    if (!lab) {
+      const a = vLabel[T[t * 3]], b = vLabel[T[t * 3 + 1]], c = vLabel[T[t * 3 + 2]];
+      if (a && (labelKey(a) === labelKey(b) || labelKey(a) === labelKey(c))) lab = a;
+      else if (b && labelKey(b) === labelKey(c)) lab = b;
+      else lab = a || b || c;
+      src = 1;
+    }
+    if (lab) {
+      tType[t] = lab.type;
+      tSide[t] = lab.side;
+      tSrc[t] = src;
+      fixed[t] = 1;
+      labeled++;
+      typeCount.set(lab.type, (typeCount.get(lab.type) || 0) + 1);
+    }
+  }
+  if (labeled) {
+    const top = Math.max(...typeCount.values());
+    if (typeCount.size <= 2 && top > 0.85 * M) {
+      for (let t = 0; t < M; t++) {
+        tType[t] = null;
+        tSide[t] = null;
+        tSrc[t] = 0;
+        fixed[t] = 0;
+      }
+    }
+  }
+
+  let headSum = 0, headN = 0;
+  for (let t = 0; t < M; t++) {
+    if (tH[t] >= P.headStart) {
+      headSum += tF[t];
+      headN++;
+    }
+  }
+  const headFn = headN ? headSum / headN : 1;
+
+  const wd = weld(V);
+  const comp = components(T, wd.ids, wd.count, M);
+
+  const dorsalGroups = [];
+  let hasNamedDorsal = false;
+  for (let t = 0; t < M; t++) if (fixed[t] && tType[t] === 'dorsal') hasNamedDorsal = true;
+
+  if (hasNamedDorsal) {
+    const byComp = new Map();
+    for (let t = 0; t < M; t++) {
+      if (!(fixed[t] && tType[t] === 'dorsal')) continue;
+      let g = byComp.get(comp[t]);
+      if (!g) {
+        g = {tris: [], cf: 0};
+        byComp.set(comp[t], g);
+      }
+      g.tris.push(t);
+      g.cf += tF[t];
+    }
+    for (const g of byComp.values()) {
+      g.cf /= g.tris.length;
+      dorsalGroups.push(g);
+    }
+  } else {
+    const info = new Map();
+    for (let t = 0; t < M; t++) {
+      if (fixed[t]) continue;
+      let c = info.get(comp[t]);
+      if (!c) {
+        c = {tris: [], sf: 0, ss: 0, sh: 0, min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9]};
+        info.set(comp[t], c);
+      }
+      c.tris.push(t);
+      c.sf += tF[t];
+      c.ss += tS[t];
+      c.sh += tH[t];
+      for (let k = 0; k < 3; k++) {
+        const gv = T[t * 3 + k] * 3;
+        for (let a = 0; a < 3; a++) {
+          const val = V[gv + a];
+          if (val < c.min[a]) c.min[a] = val;
+          if (val > c.max[a]) c.max[a] = val;
+        }
+      }
+    }
+    const cand = [];
+    for (const c of info.values()) {
+      const n = c.tris.length;
+      if (n >= 0.04 * M) continue;
+      const fn = c.sf / n, sn = c.ss / n, hn = c.sh / n;
+      const diag = Math.hypot(c.max[0] - c.min[0], c.max[1] - c.min[1], c.max[2] - c.min[2]);
+      if (diag > 0.22 * H) continue;
+      if (Math.abs(sn) > 0.07 || hn < 0.25 || hn > 0.92) continue;
+      if (fn > -0.03 || fn > headFn - 0.02) continue;
+      cand.push({tris: c.tris, cf: fn});
+    }
+    if (cand.length >= 3) dorsalGroups.push(...cand);
+  }
+
+  if (!dorsalGroups.length) {
+    const bandW = 0.07;
+    const bin = 0.01;
+    let fMin = Infinity, fMax = -Infinity;
+    const band = [];
+    for (let t = 0; t < M; t++) {
+      if (fixed[t] || Math.abs(tS[t]) > bandW || tH[t] < 0.2 || tF[t] > headFn - 0.02) continue;
+      band.push(t);
+      if (tF[t] < fMin) fMin = tF[t];
+      if (tF[t] > fMax) fMax = tF[t];
+    }
+    if (band.length > 20) {
+      const nb = Math.max(8, Math.ceil((fMax - fMin) / bin) + 1);
+      const top = new Float32Array(nb).fill(-1);
+      for (const t of band) {
+        const b = Math.min(nb - 1, Math.floor((tF[t] - fMin) / bin));
+        if (tH[t] > top[b]) top[b] = tH[t];
+      }
+      let last = -1;
+      for (let i = 0; i < nb; i++) {
+        if (top[i] >= 0) last = top[i];
+        else if (last >= 0) top[i] = last;
+      }
+      last = -1;
+      for (let i = nb - 1; i >= 0; i--) {
+        if (top[i] >= 0) last = top[i];
+        else if (last >= 0) top[i] = last;
+      }
+      const w = Math.max(2, Math.round(0.06 / bin));
+      const er = new Float32Array(nb);
+      const op = new Float32Array(nb);
+      for (let i = 0; i < nb; i++) {
+        let m = 9;
+        for (let j = Math.max(0, i - w); j <= Math.min(nb - 1, i + w); j++) if (top[j] < m) m = top[j];
+        er[i] = m;
+      }
+      for (let i = 0; i < nb; i++) {
+        let m = -9;
+        for (let j = Math.max(0, i - w); j <= Math.min(nb - 1, i + w); j++) if (er[j] > m) m = er[j];
+        op[i] = m;
+      }
+      const runs = [];
+      let cur = null;
+      for (let i = 0; i < nb; i++) {
+        if (top[i] - op[i] > P.dorsalSens) {
+          if (cur && i - cur.e <= 2) cur.e = i;
+          else {
+            cur = {s: i, e: i};
+            runs.push(cur);
+          }
+        }
+      }
+      if (runs.length >= 2) {
+        const binRun = new Int16Array(nb).fill(-1);
+        runs.forEach((r, ri) => {
+          for (let i = Math.max(0, r.s - 1); i <= Math.min(nb - 1, r.e + 1); i++) binRun[i] = ri;
+        });
+        const groups = runs.map(() => ({tris: [], cf: 0}));
+        for (const t of band) {
+          const b = Math.min(nb - 1, Math.floor((tF[t] - fMin) / bin));
+          const ri = binRun[b];
+          if (ri >= 0 && tH[t] > op[b] - 0.004) {
+            groups[ri].tris.push(t);
+            groups[ri].cf += tF[t];
+          }
+        }
+        for (const g of groups) {
+          if (g.tris.length >= 3) {
+            g.cf /= g.tris.length;
+            dorsalGroups.push(g);
+          }
+        }
+      }
+    }
+  }
+
+  if (dorsalGroups.length) {
+    dorsalGroups.sort((a, b) => b.cf - a.cf);
+    let groups = dorsalGroups;
+    if (groups.length > MAX_DORSALS) {
+      const size = Math.ceil(groups.length / MAX_DORSALS);
+      const merged = [];
+      for (let i = 0; i < groups.length; i += size) {
+        const slice = groups.slice(i, i + size);
+        merged.push({tris: slice.flatMap(g => g.tris), cf: slice[0].cf});
+      }
+      groups = merged;
+    }
+    groups.forEach((g, gi) => {
+      for (const t of g.tris) {
+        tType[t] = 'dorsal';
+        tSide[t] = null;
+        tIdx[t] = gi + 1;
+        fixed[t] = 1;
+      }
+    });
+  }
+
+  for (let t = 0; t < M; t++) {
+    if (fixed[t]) continue;
+    const h = tH[t], f = tF[t], s = tS[t], as = Math.abs(s);
+    let type;
+    if (h >= P.headStart) type = 'head';
+    else if (f < -P.tailBack && h < P.tailTop) type = 'tail';
+    else if (as > P.armSide && h >= P.armLow) type = 'arm';
+    else if (h < P.footTop) type = 'foot';
+    else if (h < P.legTop) type = as < PELVIS_HALF && h > 0.25 ? 'pelvis' : 'leg';
+    else if (h >= P.neckStart && as < P.armSide) type = 'neck';
+    else type = 'torso';
+    tType[t] = type;
+    if (type === 'arm' || type === 'leg' || type === 'foot') tSide[t] = s > 0 ? 'R' : 'L';
+  }
+  for (let t = 0; t < M; t++) {
+    if (!tSide[t] && (tType[t] === 'arm' || tType[t] === 'leg' || tType[t] === 'foot' || tType[t] === 'wing')) {
+      tSide[t] = tS[t] > 0 ? 'R' : 'L';
+    }
+  }
+
+  const keyIds = new Map();
+  const keyList = [];
+  const keyOf = new Int32Array(M);
+  for (let t = 0; t < M; t++) {
+    const k = tType[t] + '|' + (tSide[t] || '');
+    let id = keyIds.get(k);
+    if (id === undefined) {
+      id = keyList.length;
+      keyIds.set(k, id);
+      keyList.push({type: tType[t], side: tSide[t] || null});
+    }
+    keyOf[t] = id;
+  }
+  const nKeys = keyList.length;
+  const start = new Int32Array(wd.count + 1);
+  for (let t = 0; t < M; t++) for (let k = 0; k < 3; k++) start[wd.ids[T[t * 3 + k]] + 1]++;
+  for (let i = 0; i < wd.count; i++) start[i + 1] += start[i];
+  const fill = start.slice(0, wd.count);
+  const list = new Int32Array(start[wd.count]);
+  for (let t = 0; t < M; t++) for (let k = 0; k < 3; k++) list[fill[wd.ids[T[t * 3 + k]]]++] = t;
+
+  const tally = new Int32Array(nKeys);
+  for (let pass = 0; pass < 2; pass++) {
+    const next = keyOf.slice();
+    for (let t = 0; t < M; t++) {
+      if (fixed[t]) continue;
+      const used = [];
+      for (let k = 0; k < 3; k++) {
+        const w = wd.ids[T[t * 3 + k]];
+        for (let j = start[w]; j < start[w + 1]; j++) {
+          const o = list[j];
+          if (fixed[o]) continue;
+          const id = keyOf[o];
+          if (tally[id] === 0) used.push(id);
+          tally[id]++;
+        }
+      }
+      let best = keyOf[t];
+      let bc = tally[best];
+      for (const id of used) {
+        if (tally[id] > bc) {
+          bc = tally[id];
+          best = id;
+        }
+      }
+      for (const id of used) tally[id] = 0;
+      next[t] = best;
+    }
+    keyOf.set(next);
+  }
+  for (let t = 0; t < M; t++) {
+    if (fixed[t]) continue;
+    tType[t] = keyList[keyOf[t]].type;
+    tSide[t] = keyList[keyOf[t]].side;
+  }
+
+  let hasJaw = false;
+  for (let t = 0; t < M; t++) if (tType[t] === 'jaw_lower') hasJaw = true;
+  if (!hasJaw) {
+    const headTris = [];
+    for (let t = 0; t < M; t++) if (tType[t] === 'head') headTris.push(t);
+    if (headTris.length > 30) {
+      const hs = headTris.map(t => tH[t]);
+      const fs = headTris.map(t => tF[t]);
+      const lo = percentile(hs, 0.03), hi = percentile(hs, 0.97);
+      const fl = percentile(fs, 0.03), fh = percentile(fs, 0.97);
+      for (const t of headTris) {
+        if (tH[t] < lo + P.jawFrac * (hi - lo) && tF[t] > fl + 0.25 * (fh - fl)) tType[t] = 'jaw_lower';
+      }
+      for (let t = 0; t < M; t++) {
+        if (!fixed[t] && tType[t] === 'neck' && tF[t] > fl + 0.35 * (fh - fl) && tH[t] > P.neckStart) tType[t] = 'jaw_lower';
+      }
+    }
+  }
+
+  const bodyPts = [];
+  for (let t = 0; t < M; t++) if (tType[t] === 'torso' || tType[t] === 'pelvis') bodyPts.push(t);
+  const body = [0, 0.5 * H, 0];
+  if (bodyPts.length) {
+    body[0] = body[1] = body[2] = 0;
+    for (const t of bodyPts) {
+      body[0] += tC[t * 3];
+      body[1] += tC[t * 3 + 1];
+      body[2] += tC[t * 3 + 2];
+    }
+    body[0] /= bodyPts.length;
+    body[1] /= bodyPts.length;
+    body[2] /= bodyPts.length;
+  }
+
+  let tail = null;
+  const tailTris = [];
+  for (let t = 0; t < M; t++) if (tType[t] === 'tail') tailTris.push(t);
+  if (tailTris.length) {
+    const dist = tailTris.map(t => Math.hypot(tC[t * 3] - body[0], tC[t * 3 + 1] - body[1], tC[t * 3 + 2] - body[2]));
+    const thr = percentile(dist, 0.08);
+    const B = [0, 0, 0];
+    let bn = 0;
+    tailTris.forEach((t, i) => {
+      if (dist[i] <= thr) {
+        B[0] += tC[t * 3];
+        B[1] += tC[t * 3 + 1];
+        B[2] += tC[t * 3 + 2];
+        bn++;
+      }
+    });
+    B[0] /= bn;
+    B[1] /= bn;
+    B[2] /= bn;
+    let far = 0, fi = 0;
+    tailTris.forEach((t, i) => {
+      const d = Math.hypot(tC[t * 3] - B[0], tC[t * 3 + 1] - B[1], tC[t * 3 + 2] - B[2]);
+      if (d > far) {
+        far = d;
+        fi = t;
+      }
+    });
+    const dir = new THREE.Vector3(tC[fi * 3] - B[0], tC[fi * 3 + 1] - B[1], tC[fi * 3 + 2] - B[2]);
+    const len = dir.length();
+    dir.normalize();
+    const segs = len < 0.05 * H ? 1 : Math.max(1, Math.round(P.tailSegs));
+    for (const t of tailTris) {
+      const p = ((tC[t * 3] - B[0]) * dir.x + (tC[t * 3 + 1] - B[1]) * dir.y + (tC[t * 3 + 2] - B[2]) * dir.z) / (len || 1);
+      tIdx[t] = Math.min(segs - 1, Math.max(0, Math.floor(p * segs))) + 1;
+    }
+    tail = {base: new THREE.Vector3(B[0], B[1], B[2]), dir, len, segs};
+  }
+
+  const groups = new Map();
+  for (let t = 0; t < M; t++) {
+    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' ? tIdx[t] : -1;
+    const key = tType[t] + '|' + (tSide[t] || '') + '|' + idx;
+    let g = groups.get(key);
+    if (!g) {
+      g = {key, type: tType[t], side: tSide[t] || null, idx, tris: [], src: [0, 0, 0]};
+      groups.set(key, g);
+    }
+    g.tris.push(t);
+    g.src[tSrc[t]]++;
+  }
+  const minTris = Math.max(6, Math.floor(0.0005 * M));
+  const torsoKey = [...groups.keys()].find(k => k.startsWith('torso|'));
+  const out = [];
+  for (const g of groups.values()) {
+    if (g.tris.length < minTris && g.type !== 'dorsal' && torsoKey && g.key !== torsoKey) {
+      const tg = groups.get(torsoKey);
+      for (const t of g.tris) tg.tris.push(t);
+      continue;
+    }
+    out.push(g);
+  }
+  out.sort((a, b) => {
+    const d = TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type);
+    if (d) return d;
+    if (a.side !== b.side) return (a.side || '') < (b.side || '') ? -1 : 1;
+    return a.idx - b.idx;
+  });
+
+  return {
+    groups: out,
+    tail,
+    ctx: {fx, fz, rx, rz, H, f0, s0, body, tF, tS, tH},
+    nameBased: labeled > 0
+  };
+}
+
+function partLabel(g, tailSegs) {
+  let name = TYPE_NAME[g.type] || g.type;
+  if (g.type === 'tail' && tailSegs > 1) name += ' ' + g.idx;
+  if (g.type === 'dorsal') name += ' ' + String(g.idx).padStart(2, '0');
+  if (g.side) name += ' ' + g.side;
+  return name;
+}
+
+function partColor(g) {
+  const c = new THREE.Color();
+  const hue = TYPE_HUE[g.type] ?? 0.5;
+  let l = 0.55;
+  if (g.side === 'L') l = 0.48;
+  if (g.side === 'R') l = 0.62;
+  if (g.type === 'tail') l = 0.42 + 0.09 * ((g.idx - 1) % 4);
+  if (g.type === 'dorsal') l = 0.5 + 0.08 * (g.idx % 2);
+  c.setHSL(hue, 0.7, l);
+  return c;
+}
+
+function lowestAverage(pts, score, frac) {
+  const n = pts.length / 3;
+  const sc = new Float32Array(n);
+  for (let i = 0; i < n; i++) sc[i] = score(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]);
+  const sorted = sc.slice().sort();
+  const thr = sorted[Math.min(n - 1, Math.max(2, Math.ceil(frac * n)) - 1)];
+  const out = new THREE.Vector3();
+  let c = 0;
+  for (let i = 0; i < n; i++) {
+    if (sc[i] <= thr) {
+      out.x += pts[i * 3];
+      out.y += pts[i * 3 + 1];
+      out.z += pts[i * 3 + 2];
+      c++;
+    }
+  }
+  return out.divideScalar(c || 1);
+}
+
+function disposePartsGroup() {
+  if (!state.world) return;
+  state.world.traverse(o => {
+    if (o.isMesh && o.userData.part) o.geometry.dispose();
+  });
+  for (const p of state.parts) {
+    p.overlayMat.dispose();
+    p.colorMat.dispose();
+  }
+  scene.remove(state.world);
+  state.world = null;
+  state.parts = [];
+  state.sel = null;
+  state.hover = null;
+}
+
+function buildParts(an, D) {
+  disposePartsGroup();
+  transform.detach();
+  const {V, N, T, tMesh, tMat, hasN, meshes, vOffset} = D;
+  const {fx, fz, H, body} = an.ctx;
+  const tailSegs = an.tail ? an.tail.segs : 1;
+  const world = new THREE.Group();
+  const parts = [];
+
+  for (const g of an.groups) {
+    const part = {
+      key: g.key,
+      type: g.type,
+      side: g.side,
+      idx: g.idx,
+      label: partLabel(g, tailSegs),
+      color: partColor(g),
+      tris: g.tris,
+      src: g.src[2] >= g.src[1] && g.src[2] >= g.src[0] ? 'name' : g.src[1] >= g.src[0] ? 'bone' : 'shape',
+      children: [],
+      parent: null,
+      meshes: []
+    };
+    const pts = new Float32Array(g.tris.length * 9);
+    let c = 0;
+    const cen = new THREE.Vector3();
+    for (const t of g.tris) {
+      for (let k = 0; k < 3; k++) {
+        const gv = T[t * 3 + k] * 3;
+        pts[c++] = V[gv];
+        pts[c++] = V[gv + 1];
+        pts[c++] = V[gv + 2];
+        cen.x += V[gv];
+        cen.y += V[gv + 1];
+        cen.z += V[gv + 2];
+      }
+    }
+    cen.divideScalar(g.tris.length * 3);
+    part.pts = pts;
+    part.centroid = cen;
+    parts.push(part);
+  }
+
+  const find = (type, side, idx) => parts.find(p => p.type === type && (side === undefined || p.side === side) && (idx === undefined || p.idx === idx));
+  const first = (...c) => c.find(Boolean) || null;
+
+  for (const p of parts) {
+    let parent = null;
+    switch (p.type) {
+      case 'torso': break;
+      case 'pelvis':
+      case 'neck':
+      case 'arm':
+      case 'wing':
+        parent = find('torso');
+        break;
+      case 'head':
+        parent = first(find('neck'), find('torso'));
+        break;
+      case 'jaw_lower':
+        parent = first(find('head'), find('neck'), find('torso'));
+        break;
+      case 'leg':
+        parent = first(find('pelvis'), find('torso'));
+        break;
+      case 'foot':
+        parent = first(find('leg', p.side), find('pelvis'), find('torso'));
+        break;
+      case 'tail':
+        parent = p.idx > 1 ? first(find('tail', undefined, p.idx - 1), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
+        break;
+      case 'dorsal': {
+        const tails = parts.filter(q => q.type === 'tail');
+        const tn = (p.centroid.x * fx + p.centroid.z * fz - an.ctx.f0) / H;
+        if (tails.length && tn < -state.params.tailBack) {
+          let best = null, bd = Infinity;
+          for (const q of tails) {
+            const d = q.centroid.distanceTo(p.centroid);
+            if (d < bd) {
+              bd = d;
+              best = q;
+            }
+          }
+          parent = best;
+        } else parent = find('torso');
+        break;
+      }
+    }
+    if (parent === p) parent = null;
+    p.parent = parent;
+  }
+
+  for (const p of parts) {
+    const pc = p.parent ? p.parent.centroid : p.centroid;
+    const pts = p.pts;
+    const F = (x, z) => x * fx + z * fz;
+    switch (p.type) {
+      case 'neck':
+        p.pivot = lowestAverage(pts, (x, y) => y, 0.15);
+        break;
+      case 'head':
+        p.pivot = lowestAverage(pts, (x, y, z) => y + 0.7 * F(x, z), 0.2);
+        break;
+      case 'jaw_lower':
+        p.pivot = lowestAverage(pts, (x, y, z) => -y + F(x, z), 0.12);
+        break;
+      case 'arm':
+      case 'wing':
+      case 'leg':
+        p.pivot = lowestAverage(pts, (x, y, z) => Math.hypot(x - pc.x, y - pc.y, z - pc.z), 0.1);
+        break;
+      case 'foot':
+        p.pivot = lowestAverage(pts, (x, y) => -y, 0.15);
+        break;
+      case 'tail':
+        if (an.tail) {
+          const B = an.tail.base, d = an.tail.dir;
+          p.pivot = lowestAverage(pts, (x, y, z) => (x - B.x) * d.x + (y - B.y) * d.y + (z - B.z) * d.z, 0.08);
+        } else p.pivot = p.centroid.clone();
+        break;
+      case 'dorsal':
+        p.pivot = lowestAverage(pts, (x, y) => y, 0.2);
+        break;
+      default:
+        p.pivot = p.centroid.clone();
+    }
+  }
+
+  const markerSize = 0.11;
+  const sphereGeo = new THREE.SphereGeometry(markerSize, 12, 8);
+
+  for (const p of parts) {
+    p.group = new THREE.Group();
+    p.group.name = p.label;
+    p.group.position.copy(p.pivot);
+    p.body = new THREE.Group();
+    p.body.position.set(0, 0, 0);
+    p.group.add(p.body);
+    p.overlayMat = new THREE.MeshBasicMaterial({color: HIGHLIGHT, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1});
+    p.colorMat = new THREE.MeshStandardMaterial({color: p.color, roughness: 0.62, metalness: 0.05});
+
+    const buckets = new Map();
+    for (const t of p.tris) {
+      const k = tMesh[t] * 4096 + tMat[t];
+      let b = buckets.get(k);
+      if (!b) {
+        b = [];
+        buckets.set(k, b);
+      }
+      b.push(t);
+    }
+    for (const [k, list] of buckets) {
+      const mi = Math.floor(k / 4096);
+      const mat = k % 4096;
+      const src = meshes[mi];
+      const sg = src.geometry;
+      const uv = sg.attributes.uv;
+      const col = sg.attributes.color;
+      const n = list.length * 3;
+      const pos = new Float32Array(n * 3);
+      const nor = new Float32Array(n * 3);
+      const uvs = uv ? new Float32Array(n * 2) : null;
+      const cols = col ? new Float32Array(n * col.itemSize) : null;
+      let i = 0;
+      for (const t of list) {
+        for (let v = 0; v < 3; v++) {
+          const gv = T[t * 3 + v];
+          pos[i * 3] = V[gv * 3] - p.pivot.x;
+          pos[i * 3 + 1] = V[gv * 3 + 1] - p.pivot.y;
+          pos[i * 3 + 2] = V[gv * 3 + 2] - p.pivot.z;
+          nor[i * 3] = N[gv * 3];
+          nor[i * 3 + 1] = N[gv * 3 + 1];
+          nor[i * 3 + 2] = N[gv * 3 + 2];
+          const lv = gv - vOffset[mi];
+          if (uvs) {
+            uvs[i * 2] = uv.getX(lv);
+            uvs[i * 2 + 1] = uv.getY(lv);
+          }
+          if (cols) for (let a = 0; a < col.itemSize; a++) cols[i * col.itemSize + a] = col.getComponent(lv, a);
+          i++;
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      if (uvs) geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      if (cols) geo.setAttribute('color', new THREE.BufferAttribute(cols, col.itemSize));
+      if (!hasN[mi]) geo.computeVertexNormals();
+      geo.computeBoundingSphere();
+      const orig = Array.isArray(src.material) ? src.material[mat] || src.material[0] : src.material;
+      const mesh = new THREE.Mesh(geo, orig);
+      mesh.userData.part = p;
+      mesh.userData.orig = orig;
+      const overlay = new THREE.Mesh(geo, p.overlayMat);
+      overlay.raycast = () => {};
+      overlay.renderOrder = 2;
+      overlay.visible = false;
+      mesh.add(overlay);
+      mesh.userData.overlay = overlay;
+      p.body.add(mesh);
+      p.meshes.push(mesh);
+    }
+
+    const marker = new THREE.Group();
+    const dot = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({color: 0xffffff, depthTest: false, transparent: true}));
+    dot.renderOrder = 998;
+    const axes = new THREE.AxesHelper(0.7);
+    axes.material.depthTest = false;
+    axes.material.transparent = true;
+    axes.renderOrder = 999;
+    marker.add(dot, axes);
+    p.marker = marker;
+    p.group.add(marker);
+    world.add(p.group);
+  }
+
+  world.updateMatrixWorld(true);
+  for (const p of parts) {
+    if (p.parent) {
+      p.parent.group.attach(p.group);
+      p.parent.children.push(p);
+    }
+  }
+  world.updateMatrixWorld(true);
+  for (const p of parts) p.rest = {pos: p.group.position.clone()};
+
+  scene.add(world);
+  state.world = world;
+  state.parts = parts;
+  applyColorMode();
+  applyJointVisibility();
+  frame();
+  renderPartList();
+  return parts;
+}
+
+function frame() {
+  if (!state.world) return;
+  const box = new THREE.Box3().setFromObject(state.world);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const r = Math.max(size.x, size.y, size.z) || 10;
+  orbit.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(0.9, 0.3, 1.1).normalize().multiplyScalar(r * 2.3));
+  camera.near = r / 200;
+  camera.far = r * 40;
+  camera.updateProjectionMatrix();
+}
+
+function applyColorMode() {
+  const on = el.colors.checked;
+  for (const p of state.parts) for (const m of p.meshes) m.material = on ? p.colorMat : m.userData.orig;
+}
+
+function applyJointVisibility() {
+  for (const p of state.parts) p.marker.visible = el.joints.checked || p === state.sel;
+}
+
+function setHighlight(p, level) {
+  if (!p) return;
+  const o = level === 2 ? 0.34 : level === 1 ? 0.14 : 0;
+  p.overlayMat.opacity = o;
+  for (const m of p.meshes) m.userData.overlay.visible = o > 0;
+  p.marker.scale.setScalar(level === 2 ? 1.6 : 1);
+}
+
+function refreshHighlights() {
+  for (const p of state.parts) setHighlight(p, p === state.sel ? 2 : p === state.hover ? 1 : 0);
+}
+
+function select(p) {
+  state.sel = p;
+  refreshHighlights();
+  applyJointVisibility();
+  syncGizmo();
+  refreshInspector();
+  for (const li of el.parts.children) li.classList.toggle('sel', li.dataset.key === (p && p.key));
+}
+
+function resetPoses() {
+  for (const p of state.parts) {
+    p.group.position.copy(p.rest.pos);
+    p.group.quaternion.identity();
+    p.group.scale.set(1, 1, 1);
+  }
+  state.world && state.world.updateMatrixWorld(true);
+}
+
+function syncGizmo() {
+  const p = state.sel;
+  if (!p || state.tool === 'select') {
+    transform.detach();
+    return;
+  }
+  if (state.tool === 'joint') {
+    resetPoses();
+    transform.setMode('translate');
+    transform.setSpace('world');
+    pivotHelper.position.copy(p.group.getWorldPosition(new THREE.Vector3()));
+    transform.attach(pivotHelper);
+    return;
+  }
+  transform.setMode(state.tool === 'move' ? 'translate' : 'rotate');
+  transform.setSpace(el.space.textContent.toLowerCase());
+  transform.setRotationSnap(el.snap.checked ? THREE.MathUtils.degToRad(15) : null);
+  transform.attach(p.group);
+}
+
+function applyPivotMove() {
+  const p = state.sel;
+  if (!p) return;
+  const cur = p.group.getWorldPosition(new THREE.Vector3());
+  const d = pivotHelper.position.clone().sub(cur);
+  if (d.lengthSq() === 0) return;
+  p.group.position.add(d);
+  p.body.position.sub(d);
+  for (const c of p.children) c.group.position.sub(d);
+  p.rest.pos.copy(p.group.position);
+  for (const c of p.children) c.rest.pos.copy(c.group.position);
+  p.group.updateMatrixWorld(true);
+}
+
+function setTool(tool) {
+  state.tool = tool;
+  document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+  if (tool === 'joint' && state.parts.length) say('Pose reset so the joint pivot can be moved at rest. The mesh stays put.');
+  else if (!state.busy) say('');
+  syncGizmo();
+}
+
+function fmt(n) {
+  return (Math.abs(n) < 0.0005 ? 0 : n).toFixed(2);
+}
+
+function refreshInspector() {
+  const p = state.sel;
+  el.inspector.hidden = !p;
+  if (!p) return;
+  const eul = new THREE.Euler().setFromQuaternion(p.group.quaternion, 'XYZ');
+  const deg = a => (THREE.MathUtils.radToDeg(a)).toFixed(1) + '°';
+  const off = p.group.position.clone().sub(p.rest.pos);
+  const wp = p.group.getWorldPosition(new THREE.Vector3());
+  const rows = [
+    ['Part', p.label],
+    ['Found by', p.src === 'name' ? 'mesh name' : p.src === 'bone' ? 'bone name' : 'shape analysis'],
+    ['Triangles', p.tris.length.toLocaleString()],
+    ['Parent', p.parent ? p.parent.label : 'none (root)'],
+    ['Joint position', `${fmt(wp.x)}, ${fmt(wp.y)}, ${fmt(wp.z)}`],
+    ['Moved by', `${fmt(off.x)}, ${fmt(off.y)}, ${fmt(off.z)}`],
+    ['Rotation', `${deg(eul.x)}, ${deg(eul.y)}, ${deg(eul.z)}`]
+  ];
+  el.kv.textContent = '';
+  for (const [k, v] of rows) {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    el.kv.append(dt, dd);
+  }
+}
+
+function renderPartList() {
+  el.parts.textContent = '';
+  for (const p of state.parts) {
+    const li = document.createElement('li');
+    li.dataset.key = p.key;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.background = '#' + p.color.getHexString();
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = p.label;
+    const s = document.createElement('span');
+    s.className = 's';
+    s.textContent = p.src;
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = p.tris.length.toLocaleString();
+    li.append(dot, n, s, t);
+    li.addEventListener('click', () => select(p));
+    li.addEventListener('pointerenter', () => {
+      state.hover = p;
+      refreshHighlights();
+    });
+    li.addEventListener('pointerleave', () => {
+      state.hover = null;
+      refreshHighlights();
+    });
+    el.parts.appendChild(li);
+  }
+  el.empty.hidden = state.parts.length > 0;
+  el.partsNote.textContent = state.parts.length
+    ? `${state.parts.length} parts found. Click one in the list or on the model.`
+    : 'Nothing detected yet.';
+  el.modelName.textContent = state.name ? state.name : 'Detected parts';
+}
+
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let down = null;
+let moveQueued = false;
+let lastMove = null;
+
+function pick(ev) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const meshes = [];
+  for (const p of state.parts) for (const m of p.meshes) meshes.push(m);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  return hit ? hit.object.userData.part : null;
+}
+
+renderer.domElement.addEventListener('pointerdown', ev => {
+  down = {x: ev.clientX, y: ev.clientY, t: performance.now(), axis: transform.axis};
+});
+renderer.domElement.addEventListener('pointerup', ev => {
+  if (!down) return;
+  const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+  const quick = performance.now() - down.t < 600;
+  const onGizmo = down.axis !== null && down.axis !== undefined;
+  down = null;
+  if (moved > 5 || !quick || onGizmo || transform.dragging) return;
+  const p = pick(ev);
+  if (p) select(p);
+  else if (state.tool === 'select') select(null);
+});
+renderer.domElement.addEventListener('pointermove', ev => {
+  if (down || transform.dragging) return;
+  lastMove = ev;
+  if (moveQueued) return;
+  moveQueued = true;
+  requestAnimationFrame(() => {
+    moveQueued = false;
+    if (!lastMove || !state.parts.length) return;
+    const p = transform.axis ? null : pick(lastMove);
+    if (p !== state.hover) {
+      state.hover = p;
+      refreshHighlights();
+    }
+    renderer.domElement.style.cursor = p ? 'pointer' : 'default';
+  });
+});
+renderer.domElement.addEventListener('pointerleave', () => {
+  if (state.hover) {
+    state.hover = null;
+    refreshHighlights();
+  }
+});
+
+window.addEventListener('keydown', ev => {
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return;
+  const k = ev.key.toLowerCase();
+  if (k === 'q') setTool('select');
+  else if (k === 'w') setTool('move');
+  else if (k === 'e') setTool('rotate');
+  else if (k === 'r') setTool('joint');
+  else if (k === 'escape') select(null);
+});
+
+document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+el.space.addEventListener('click', () => {
+  el.space.textContent = el.space.textContent === 'Local' ? 'World' : 'Local';
+  syncGizmo();
+});
+el.snap.addEventListener('change', syncGizmo);
+el.colors.addEventListener('change', applyColorMode);
+el.joints.addEventListener('change', applyJointVisibility);
+el.resetPose.addEventListener('click', () => {
+  resetPoses();
+  refreshInspector();
+  syncGizmo();
+});
+el.resetPart.addEventListener('click', () => {
+  const p = state.sel;
+  if (!p) return;
+  p.group.position.copy(p.rest.pos);
+  p.group.quaternion.identity();
+  p.group.updateMatrixWorld(true);
+  refreshInspector();
+  syncGizmo();
+});
+el.deselect.addEventListener('click', () => select(null));
+
+function getKey() {
+  return el.key.value.trim();
+}
+
+function setKeyState(text, kind) {
+  el.keyState.textContent = text;
+  el.keyState.className = 'pill' + (kind ? ' ' + kind : '');
+}
+
+try {
+  const saved = localStorage.getItem(STORE_KEY);
+  if (saved) {
+    el.key.value = saved;
+    el.remember.checked = true;
+  }
+} catch (e) {}
+
+function persistKey() {
+  try {
+    if (el.remember.checked && getKey()) localStorage.setItem(STORE_KEY, getKey());
+    else localStorage.removeItem(STORE_KEY);
+  } catch (e) {}
+}
+el.key.addEventListener('input', () => {
+  setKeyState('');
+  persistKey();
+});
+el.remember.addEventListener('change', persistKey);
+el.keyShow.addEventListener('click', () => {
+  const show = el.key.type === 'password';
+  el.key.type = show ? 'text' : 'password';
+  el.keyShow.textContent = show ? 'Hide' : 'Show';
+});
+
+async function api(url, auth = true) {
+  const headers = {};
+  if (auth && getKey()) headers.Authorization = 'Token ' + getKey();
+  let res;
+  try {
+    res = await fetch(url, {headers});
+  } catch (e) {
+    throw new Error('Could not reach Sketchfab. Check your connection or any content blocker.');
+  }
+  if (res.status === 401) {
+    setKeyState('Token rejected by Sketchfab.', 'bad');
+    throw new Error('Sketchfab rejected the API token.');
+  }
+  if (res.status === 403) throw new Error('Sketchfab refused this request. The model may not be downloadable with this account.');
+  if (res.status === 404) throw new Error('Not found on Sketchfab.');
+  if (res.status === 429) throw new Error('Rate limited by Sketchfab. Wait a moment and try again.');
+  if (!res.ok) throw new Error('Sketchfab error ' + res.status);
+  return res.json();
+}
+
+el.keyCheck.addEventListener('click', async () => {
+  if (!getKey()) {
+    setKeyState('Enter a token first.', 'bad');
+    return;
+  }
+  setKeyState('Checking…');
+  try {
+    const me = await api(API + '/me');
+    setKeyState('Signed in as ' + (me.displayName || me.username || 'unknown') + '.', 'ok');
+  } catch (e) {
+    setKeyState(e.message, 'bad');
+  }
+});
+
+function pickThumb(item) {
+  const imgs = (item.thumbnails && item.thumbnails.images) || [];
+  if (!imgs.length) return '';
+  const sorted = imgs.slice().sort((a, b) => a.width - b.width);
+  return (sorted.find(i => i.width >= 200) || sorted[sorted.length - 1]).url;
+}
+
+function renderResults(items, reset) {
+  if (reset) el.results.textContent = '';
+  for (const it of items) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'res';
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.alt = '';
+    img.src = pickThumb(it);
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const nm = document.createElement('b');
+    nm.textContent = it.name;
+    nm.title = it.name;
+    const sub = document.createElement('span');
+    const faces = it.faceCount ? Math.round(it.faceCount / 1000) + 'k faces' : '';
+    sub.textContent = [it.user && (it.user.displayName || it.user.username), faces].filter(Boolean).join(' · ');
+    meta.append(nm, sub);
+    b.append(img, meta);
+    b.addEventListener('click', () => loadModel(it));
+    el.results.appendChild(b);
+  }
+}
+
+async function search(reset) {
+  const q = el.q.value.trim();
+  if (reset && !q) return;
+  if (state.busy) return;
+  state.busy = true;
+  say('Searching Sketchfab…', 'busy');
+  try {
+    let url = state.next;
+    if (reset) {
+      const params = new URLSearchParams({type: 'models', q, downloadable: 'true', count: '24'});
+      if (el.sort.value) params.set('sort_by', el.sort.value);
+      url = API + '/search?' + params;
+    }
+    const data = await api(url);
+    state.next = data.next || null;
+    renderResults(data.results || [], reset);
+    el.more.hidden = !state.next;
+    say(data.results && data.results.length ? '' : 'No downloadable models found for that search.');
+  } catch (e) {
+    say(e.message, 'bad');
+  } finally {
+    state.busy = false;
+  }
+}
+
+el.searchForm.addEventListener('submit', ev => {
+  ev.preventDefault();
+  search(true);
+});
+el.more.addEventListener('click', () => search(false));
+
+async function fetchBuffer(url, size) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Download failed (' + res.status + ').');
+  const total = Number(res.headers.get('content-length')) || size || 0;
+  if (!res.body || !total) return res.arrayBuffer();
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    progress(0.1 + 0.6 * Math.min(1, got / total));
+  }
+  const out = new Uint8Array(got);
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out.buffer;
+}
+
+const MIME = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif'};
+
+async function parseZip(buffer) {
+  const zip = await JSZip.loadAsync(buffer);
+  const entries = [];
+  zip.forEach((path, file) => {
+    if (!file.dir) entries.push([path, file]);
+  });
+  let main = null;
+  for (const [path, file] of entries) {
+    const low = path.toLowerCase();
+    if (low.endsWith('.glb') || (low.endsWith('.gltf') && !main)) main = {path, file, glb: low.endsWith('.glb')};
+  }
+  if (!main) throw new Error('No glTF file found in the download.');
+  const urls = new Map();
+  const made = [];
+  for (const [path, file] of entries) {
+    if (path === main.path) continue;
+    const ext = path.split('.').pop().toLowerCase();
+    const blob = await file.async('blob');
+    const typed = new Blob([blob], {type: MIME[ext] || 'application/octet-stream'});
+    const url = URL.createObjectURL(typed);
+    made.push(url);
+    urls.set(path.toLowerCase(), url);
+    urls.set(path.split('/').pop().toLowerCase(), url);
+  }
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier(u => {
+    let k = u;
+    try {
+      k = decodeURIComponent(u);
+    } catch (e) {}
+    k = k.replace(/^\.?\//, '').toLowerCase();
+    return urls.get(k) || urls.get(k.split('/').pop()) || u;
+  });
+  const loader = new GLTFLoader(manager);
+  const data = main.glb ? await main.file.async('arraybuffer') : await main.file.async('string');
+  try {
+    return await new Promise((res, rej) => loader.parse(data, '', res, rej));
+  } finally {
+    made.forEach(u => URL.revokeObjectURL(u));
+  }
+}
+
+async function loadModel(item) {
+  if (state.busy) return;
+  if (!getKey()) {
+    setKeyState('Enter your API token to download models.', 'bad');
+    say('An API token is needed to download a model.', 'bad');
+    return;
+  }
+  state.busy = true;
+  progress(0.03);
+  try {
+    say('Requesting download for “' + item.name + '”…', 'busy');
+    const info = await api(API + '/models/' + item.uid + '/download');
+    const g = info.gltf;
+    if (!g || !g.url) throw new Error('This model has no glTF download.');
+    say('Downloading “' + item.name + '”…', 'busy');
+    const buffer = await fetchBuffer(g.url, g.size);
+    say('Unpacking…', 'busy');
+    progress(0.75);
+    const gltf = await parseZip(buffer);
+    progress(0.85);
+    await useSource(gltf.scene, item.name);
+    say('');
+  } catch (e) {
+    say(e.message || String(e), 'bad');
+  } finally {
+    progress(null);
+    state.busy = false;
+  }
+}
+
+function demoKaiju() {
+  const geos = [];
+  const add = (geo, pos, rot, scale) => {
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(...pos),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
+      new THREE.Vector3(...scale)
+    );
+    geo.applyMatrix4(m);
+    const ng = geo.index ? geo.toNonIndexed() : geo;
+    for (const k of Object.keys(ng.attributes)) if (!['position', 'normal', 'uv'].includes(k)) ng.deleteAttribute(k);
+    geos.push(ng);
+  };
+  const sphere = () => new THREE.SphereGeometry(1, 28, 20);
+  add(sphere(), [0, 5.4, 0], [0, 0, 0], [1.3, 2.0, 1.2]);
+  add(sphere(), [0, 3.9, -0.1], [0, 0, 0], [1.1, 0.9, 1.0]);
+  for (const sx of [-0.85, 0.85]) {
+    add(new THREE.CylinderGeometry(0.55, 0.65, 3.6, 20), [sx, 2.0, 0], [0, 0, 0], [1, 1, 1]);
+    add(sphere(), [sx, 0.3, 0.5], [0, 0, 0], [0.65, 0.3, 1.0]);
+  }
+  for (const sx of [-1.9, 1.9]) add(new THREE.CylinderGeometry(0.3, 0.24, 2.2, 16), [sx, 5.9, 0.5], [0.5, 0, 0], [1, 1, 1]);
+  add(new THREE.CylinderGeometry(0.6, 0.8, 1.5, 20), [0, 7.6, 0.3], [0.2, 0, 0], [1, 1, 1]);
+  add(sphere(), [0, 8.9, 0.9], [0, 0, 0], [0.8, 0.75, 1.5]);
+  add(sphere(), [0, 8.2, 1.3], [0, 0, 0], [0.55, 0.25, 1.1]);
+  add(new THREE.ConeGeometry(1.0, 6.5, 32), [0, 2.2, -3.65], [-Math.PI / 2 - 0.2, 0, 0], [1, 1, 1]);
+  const dors = [[6.9, -0.75], [6.2, -1.15], [5.4, -1.4], [4.6, -1.45], [3.6, -2.4], [3.2, -3.6]];
+  for (const [y, z] of dors) add(new THREE.ConeGeometry(0.32, 1.0, 14), [0, y, z], [-0.6, 0, 0], [1, 1, 1]);
+  const merged = mergeGeometries(geos, false);
+  const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({color: 0x6f8c76, roughness: 0.8}));
+  mesh.name = 'DemoKaiju';
+  const g = new THREE.Group();
+  g.add(mesh);
+  return g;
+}
+
+async function useSource(source, name) {
+  state.source = source;
+  state.name = name;
+  state.data = null;
+  state.dataUp = null;
+  await new Promise(r => setTimeout(r, 20));
+  detect(true);
+}
+
+let detectTimer = null;
+function scheduleDetect() {
+  clearTimeout(detectTimer);
+  detectTimer = setTimeout(() => detect(false), 250);
+}
+
+function detect(first) {
+  if (!state.source) return;
+  const keepKey = state.sel && state.sel.key;
+  try {
+    const up = el.up.value;
+    if (!state.data || state.dataUp !== up) {
+      say('Reading geometry…', 'busy');
+      state.data = extract(state.source, up);
+      state.dataUp = up;
+    }
+    if (!state.data.nT) throw new Error('This model has no triangles to analyse.');
+    say('Finding body parts…', 'busy');
+    const an = analyze(state.data, state.params, el.fwd.value);
+    const parts = buildParts(an, state.data);
+    const kinds = new Set(parts.map(p => p.type));
+    const missing = ['head', 'jaw_lower', 'tail', 'dorsal'].filter(t => !kinds.has(t));
+    say(missing.length ? 'Not found: ' + missing.map(t => TYPE_NAME[t].toLowerCase()).join(', ') + '. Try the tuning sliders or orientation.' : '');
+    if (keepKey) select(parts.find(p => p.key === keepKey) || null);
+    else select(null);
+    if (state.tool === 'joint') syncGizmo();
+  } catch (e) {
+    console.error(e);
+    say(e.message || String(e), 'bad');
+  }
+}
+
+el.demo.addEventListener('click', async () => {
+  if (state.busy) return;
+  await useSource(demoKaiju(), 'Demo kaiju');
+});
+
+el.up.addEventListener('change', scheduleDetect);
+el.fwd.addEventListener('change', scheduleDetect);
+
+const sliderEls = {};
+for (const [key, label, min, max, step] of SLIDERS) {
+  const wrap = document.createElement('div');
+  wrap.className = 'slider';
+  const lab = document.createElement('label');
+  lab.textContent = label;
+  const out = document.createElement('output');
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = min;
+  input.max = max;
+  input.step = step;
+  input.value = state.params[key];
+  out.textContent = Number(input.value).toString();
+  input.addEventListener('input', () => {
+    state.params[key] = Number(input.value);
+    out.textContent = Number(input.value).toString();
+    scheduleDetect();
+  });
+  sliderEls[key] = {input, out};
+  wrap.append(lab, out, input);
+  el.tuning.appendChild(wrap);
+}
+el.defaults.addEventListener('click', () => {
+  state.params = {...DEFAULTS};
+  for (const [key, {input, out}] of Object.entries(sliderEls)) {
+    input.value = DEFAULTS[key];
+    out.textContent = String(DEFAULTS[key]);
+  }
+  scheduleDetect();
+});
+
+window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
+</script>
+</body>
+</html>
