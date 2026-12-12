@@ -214,6 +214,7 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
           <label class="check"><input type="checkbox" data-walk="tailFloor"> Keep tail off the floor</label>
           <p class="hint">Sliders update a generated cycle live until you edit its keyframes by hand.</p>
+          <button id="genReset" type="button">Reset generator settings</button>
           <div id="walkFields" style="display:flex;flex-direction:column;gap:8px"></div>
         </section>
         <section class="card">
@@ -5959,6 +5960,7 @@ const WALK_FIELDS = [
   ['sForward', 'Stomp reach forward °', 0, 40, 1, 22, ['stomp']],
   ['sLean', 'Lean toward stomp °', 0, 25, 1, 12, ['stomp']],
   ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
+  ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip']],
   ['sImpact', 'Body dip on impact', 0, 0.03, 0.001, 0.01, ['stomp']],
   ['sOut', 'Stomp lunge outward °', 0, 45, 1, 20, ['stomp']],
   ['sLunge', 'Stomp body lunge', 0, 0.08, 0.002, 0.025, ['stomp']],
@@ -6085,6 +6087,7 @@ function offsetOf(p) {
 
 function manualEdit() {
   clip().base = null;
+  clip().was = clip().gen || clip().was;
   clip().gen = null;
   anim.tracks = null;
 }
@@ -6209,6 +6212,71 @@ function plantLegs(parts, y, f) {
   setPose(parts);
 }
 
+// Returns a function giving the local turn that curls one finger segment towards the palm.
+function fingerCurler(f) {
+  const {up, ahead} = f;
+  const handOf = p => { let q = p; while (q.parent && q.parent.type === 'finger') q = q.parent; return q.parent || q; };
+  const knuckle = new Map();
+  const roots = new Map();
+  for (const p of state.parts) if (p.type === 'finger' && (!p.parent || p.parent.type !== 'finger')) {
+    const h = handOf(p);
+    (roots.get(h) || roots.set(h, []).get(h)).push(p.group.getWorldPosition(new THREE.Vector3()));
+  }
+  for (const [h, pts] of roots) {
+    let best = null, bd = 0;
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const d = pts[i].distanceTo(pts[j]);
+      if (d > bd) { bd = d; best = pts[j].clone().sub(pts[i]).normalize(); }
+    }
+    if (best) knuckle.set(h, best);
+  }
+  return (p, deg) => {
+    const {dir, world} = f.info.get(p);
+    const toward = Math.abs(dir.dot(ahead)) > 0.8 ? up.clone().negate() : ahead;
+    let axis = new THREE.Vector3().crossVectors(dir, toward);
+    const kn = knuckle.get(handOf(p));
+    if (kn) {
+      axis = kn.clone().addScaledVector(dir, -kn.dot(dir));
+      if (axis.lengthSq() > 1e-6) {
+        axis.normalize();
+        if (new THREE.Vector3().crossVectors(axis, dir).dot(toward) < 0) axis.negate();
+      } else axis = new THREE.Vector3().crossVectors(dir, toward);
+    }
+    if (!(axis.lengthSq() > 1e-6)) return null;
+    const turn = new THREE.Quaternion().setFromAxisAngle(axis.normalize(), (p.side === 'L' ? -1 : 1) * deg * Math.PI / 180);
+    return world.clone().invert().multiply(turn).multiply(world);
+  };
+}
+
+// Lifts the tail just enough to clear the floor, by bisection so neighbouring keyframes never jump.
+function liftTail(parts, y, f, tailAng, tailS, up, right, tails) {
+  const turn = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+  const low = () => Math.min(0, f.floor) - (lowest(tailS) + y) > 0.001 * f.H;
+  if (!low()) return;
+  const bend = boost => {
+    for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(turn(up, a.au).multiply(turn(right, a.ar - boost / tails))).multiply(a.world).toArray()};
+    setPose(parts);
+  };
+  let lo = 0, hi = 70;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    bend(mid);
+    if (low()) lo = mid; else hi = mid;
+  }
+  bend(hi);
+}
+
+// Softens sudden height changes of the body as the planted foot swaps.
+function smoothHeight(keys, roots, loop) {
+  for (let pass = 0; pass < 2; pass++) for (const p of roots) {
+    const y = keys.map(k => k.parts[p.key].p[1]), n = y.length;
+    keys.forEach((k, i) => {
+      if (!loop && (i === 0 || i === n - 1)) return;
+      k.parts[p.key].p[1] = (y[(i + n - 1) % n] + 2 * y[i] + y[(i + 1) % n]) / 4;
+    });
+  }
+}
+
 function buildCycle(kind, w) {
   const f = motionFrame();
   const {up, ahead, right} = f;
@@ -6228,21 +6296,7 @@ function buildCycle(kind, w) {
     const at = m.geometry.attributes.position;
     for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 500))) tailS.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
   }
-  const handOf = p => { let q = p; while (q.parent && q.parent.type === 'finger') q = q.parent; return q.parent || q; };
-  const knuckle = new Map();
-  const roots = new Map();
-  for (const p of state.parts) if (p.type === 'finger' && (!p.parent || p.parent.type !== 'finger')) {
-    const h = handOf(p);
-    (roots.get(h) || roots.set(h, []).get(h)).push(p.group.getWorldPosition(new THREE.Vector3()));
-  }
-  for (const [h, pts] of roots) {
-    let best = null, bd = 0;
-    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
-      const d = pts[i].distanceTo(pts[j]);
-      if (d > bd) { bd = d; best = pts[j].clone().sub(pts[i]).normalize(); }
-    }
-    if (best) knuckle.set(h, best);
-  }
+  const curl = fingerCurler(f);
   const legRatio = new Map();
   for (const p of state.parts) if (p.type === 'leg' && legOrder(p) === 0) {
     const k = p.children.find(c => c.type === 'leg' && c.side === p.side);
@@ -6335,19 +6389,8 @@ function buildCycle(kind, w) {
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
       if (!r && p.type === 'finger' && w.fingers) {
-        const {dir, world} = f.info.get(p);
-        const toward = Math.abs(dir.dot(ahead)) > 0.8 ? up.clone().negate() : ahead;
-        let axis = new THREE.Vector3().crossVectors(dir, toward);
-        const kn = knuckle.get(handOf(p));
-        if (kn) {
-          axis = kn.clone().addScaledVector(dir, -kn.dot(dir));
-          if (axis.lengthSq() > 1e-6) {
-            axis.normalize();
-            if (new THREE.Vector3().crossVectors(axis, dir).dot(toward) < 0) axis.negate();
-          } else axis = new THREE.Vector3().crossVectors(dir, toward);
-        }
         const ph = 2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0) - 0.4 * (p.idx % 10);
-        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), (p.side === 'L' ? -1 : 1) * w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)))).multiply(world);
+        r = curl(p, w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)));
       }
       if (p.type === 'tail') tailAng.push({p, au: axisUp, ar: axisRight, world: f.info.get(p).world});
       if (!r && (axisUp || axisRight || axisRoll)) {
@@ -6377,15 +6420,7 @@ function buildCycle(kind, w) {
       x = w.sway * f.H * -s1;
     } else y += -0.004 * f.H * (0.5 - 0.5 * c1);
     if (w.tailFloor && tailAng.length && tailS.length) {
-      let boost = 0;
-      const line = Math.min(0, f.floor);
-      for (let it = 0; it < 14; it++) {
-        const d = line - (lowest(tailS) + y);
-        if (d < 0.001 * f.H) break;
-        boost = Math.min(70, boost + Math.max(1, d / f.H * 150));
-        for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(about(up, a.au).multiply(about(right, a.ar - boost / tails))).multiply(a.world).toArray()};
-        setPose(parts);
-      }
+      liftTail(parts, y, f, tailAng, tailS, up, right, tails);
     }
     for (const p of state.parts.filter(q => !q.parent)) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
@@ -6473,21 +6508,23 @@ function buildAction(kind, w) {
   const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
   const stomps = w.sSide === 0 ? 2 : 1;
   const length = kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sCycle * stomps : w.wCycle;
-  const count = kind === 'bite' ? 40 : kind === 'stomp' ? 40 * stomps : 48;
+  const count = kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
   const T0 = 0.14, T1 = 0.84;
   const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
   let vmax = 1e-6;
   for (let i = 0; i <= 200; i++) { const u = i / 200; vmax = Math.max(vmax, Math.abs(yawAt(Math.min(1, u + 0.0025)) - yawAt(Math.max(0, u - 0.0025)))); }
+  const curl = fingerCurler(f);
   const keys = [];
   for (let n = 0; n < count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
     const u = t / length;
     const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
-    let torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0;
+    let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0;
     if (kind === 'bite') {
       // Rear back, drive through, settle. Neck and head trail the chest slightly so the motion flows upward.
       const strike = Math.max(0.1, w.bSnap), t1 = 0.36, t2 = t1 + strike + 0.06;
+      grip = sm5((u - 0.06) / 0.32) * (1 - sm5((u - 0.68) / 0.3));
       const leanAt = x => x < t1 ? -w.bBack * sm5(x / t1) : x < t2 ? -w.bBack + (w.bBack + w.bFwd) * sm((x - t1) / (t2 - t1)) : w.bFwd * (1 - sm((x - t2 - 0.04) / (0.96 - t2)));
       const lean = leanAt(u), neck = leanAt(u - 0.025), head = leanAt(u - 0.05);
       torsoP = -lean / nTorso;
@@ -6513,6 +6550,7 @@ function buildAction(kind, w) {
       const G = step(0.42, 0.60) * (1 - step(0.70, 1));
       land = step(0.48, 0.57) * (1 - step(0.72, 0.82));
       stomp = side;
+      grip = sm5(us / 0.3) * (1 - sm5((us - 0.72) / 0.28));
       const sg = legs[side];
       sg.thigh += w.sLift * L + w.sForward * E;
       sg.shin += w.sKnee * L + 10 * E;
@@ -6547,6 +6585,7 @@ function buildAction(kind, w) {
       const ease = x => sm5(x / 0.3) * sm5((1 - x) / 0.3);
       const swayAt = x => w.wSway * ease(x) * Math.sin(2 * Math.PI * (1.5 * x - 0.2));
       const lean = w.wLean * ease(u);
+      grip = ease(u);
       torsoP = -lean / nTorso;
       torsoR = swayAt(u) / nTorso;
       neckP = -0.3 * lean / nNeck;
@@ -6594,6 +6633,10 @@ function buildAction(kind, w) {
         }
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
+      if (p.type === 'finger') {
+        const open = Math.abs(w.fingers) * 0.55;
+        r = curl(p, (w.fingers < 0 ? -1 : 1) * (open + (Math.max(open, w.fist) - open) * grip));
+      }
       if (p === mainRoot) au += yaw;
       if (!r && (au || ar || roll)) r = world.clone().invert().multiply(about(ahead, roll).multiply(about(up, au)).multiply(about(right, ar))).multiply(world);
       if (r) parts[p.key] = {q: r.toArray()};
@@ -6618,15 +6661,7 @@ function buildAction(kind, w) {
     if (grounded && stomp) plantLegs(parts, y, f);
     y += w.height * f.H;
     if (w.tailFloor && tailAng.length && tailS.length) {
-      let boost = 0;
-      const line = Math.min(0, f.floor);
-      for (let it = 0; it < 14; it++) {
-        const d = line - (lowest(tailS) + y);
-        if (d < 0.001 * f.H) break;
-        boost = Math.min(70, boost + Math.max(1, d / f.H * 150));
-        for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(about(up, a.au).multiply(about(right, a.ar - boost / tails))).multiply(a.world).toArray()};
-        setPose(parts);
-      }
+      liftTail(parts, y, f, tailAng, tailS, up, right, tails);
     }
     for (const p of roots) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
@@ -6634,7 +6669,23 @@ function buildAction(kind, w) {
     }
     keys.push({t, ease: 'smooth', parts});
   }
+  if (kind !== 'stomp') smoothHeight(keys, roots, kind !== 'whip');
   return {keys, length, loop: kind !== 'whip'};
+}
+
+// A second press within a few seconds confirms. Browser pop-ups can be switched off, which left buttons doing nothing.
+let armed = {key: '', at: 0};
+function sure(key, text) {
+  if (armed.key === key && performance.now() - armed.at < 4000) { armed = {key: '', at: 0}; say(''); return true; }
+  armed = {key, at: performance.now()};
+  say(text, 'bad');
+  return false;
+}
+
+// Old or hand-edited settings are pulled back inside their slider ranges so they cannot stall a generator.
+function fixSettings(w) {
+  for (const [key, , min, max, , value] of WALK_FIELDS) w[key] = Number.isFinite(w[key]) ? Math.max(min, Math.min(max, w[key])) : value;
+  return w;
 }
 
 function generate(kind, live) {
@@ -6644,8 +6695,16 @@ function generate(kind, live) {
     return;
   }
   const c = clip();
-  if (!live && c.keys.length && !c.gen && !confirm('Replace the keyframes in “' + c.name + '”?')) return;
-  const made = ['bite', 'stomp', 'whip'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
+  if (!live && c.keys.length && !c.gen && !sure('gen' + kind + state.anim.cur, 'This clip was edited by hand. Press the button again to replace it.')) return;
+  fixSettings(state.anim.walk);
+  let made;
+  try {
+    made = ['bite', 'stomp', 'whip'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
+  } catch (e) {
+    console.error(e);
+    say('Could not generate: ' + e.message + '. Try “Reset generator settings”.', 'bad');
+    return;
+  }
   c.length = made.length;
   c.loop = made.loop !== false;
   c.gen = kind;
@@ -6718,7 +6777,7 @@ function drawHead() {
 }
 
 function refreshAnim() {
-  if ($('#walkFields')) $('#walkFields').dataset.kind = clip().gen || 'walk';
+  if ($('#walkFields')) $('#walkFields').dataset.kind = clip().gen || clip().was || 'walk';
   if (!state.anim) return;
   const c = clip(), pick = $('#clipPick');
   pick.textContent = '';
@@ -6797,7 +6856,7 @@ function animTick() {
 function removeKey() {
   const c = clip();
   const k = anim.sel || c.keys.find(x => Math.abs(x.t - state.time) < 0.5 / FPS);
-  if (!k) return;
+  if (!k) return say('Click a keyframe on the timeline first.', 'bad');
   c.keys.splice(c.keys.indexOf(k), 1);
   anim.sel = null;
   manualEdit();
@@ -6854,6 +6913,7 @@ function placeKey(k, t) {
       if (!state.parts.length) return;
       if (clip().gen) generate(clip().gen, true);
       else if (d.jig && clip().base) addJiggle();
+      else if (clip().was) say('This clip was edited by hand, so sliders leave it alone. Press its generator button twice to rebuild it.', 'bad');
     });
   });
   $('#makeWalk').addEventListener('click', () => generate('walk'));
@@ -6861,6 +6921,11 @@ function placeKey(k, t) {
   $('#makeBite').addEventListener('click', () => generate('bite'));
   $('#makeStomp').addEventListener('click', () => generate('stomp'));
   $('#makeWhip').addEventListener('click', () => generate('whip'));
+  $('#genReset').addEventListener('click', () => {
+    for (const [key, , , , , value] of WALK_FIELDS) state.anim.walk[key] = value;
+    if (clip().gen) generate(clip().gen, true);
+    else refreshAnim();
+  });
   $('#jigAdd').addEventListener('click', addJiggle);
   $('#jigRemove').addEventListener('click', removeJiggle);
   $('#clipPick').addEventListener('change', ev => {
@@ -6882,10 +6947,10 @@ function placeKey(k, t) {
     refreshAnim();
   });
   $('#clipDelete').addEventListener('click', () => {
-    if (!confirm('Delete “' + clip().name + '”?')) return;
+    if (!sure('clip' + state.anim.cur, 'Press Delete again to remove “' + clip().name + '”.')) return;
     state.anim.clips.splice(state.anim.cur, 1);
-    if (!state.anim.clips.length) state.anim.clips.push(newClip('Walk'));
-    state.anim.cur = 0;
+    if (!state.anim.clips.length) state.anim.clips.push(newClip('Animation 1'));
+    state.anim.cur = Math.min(state.anim.cur, state.anim.clips.length - 1);
     state.time = 0;
     state.playing = false;
     anim.tracks = anim.sel = null;
@@ -6937,7 +7002,7 @@ function placeKey(k, t) {
     refreshAnim();
   });
   $('#keyClear').addEventListener('click', () => {
-    if (!clip().keys.length || !confirm('Remove every keyframe in “' + clip().name + '”?')) return;
+    if (!clip().keys.length || !sure('clear' + state.anim.cur, 'Press Clear again to remove every keyframe.')) return;
     clip().keys = [];
     anim.sel = null;
     manualEdit();
