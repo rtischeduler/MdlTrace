@@ -5598,6 +5598,8 @@ const WALK_FIELDS = [
   ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0],
   ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0],
   ['tail', 'Tail sway °', 0, 40, 1, 12, true],
+  ['idleWaist', 'Idle waist sway °', 0, 15, 0.5, 4, 'idle'],
+  ['idleLeg', 'Idle thigh and knee sway °', 0, 20, 0.5, 5, 'idle'],
   ['idleTail', 'Idle tail sway °', 0, 40, 1, 7, 'idle'],
   ['idleTailSpeed', 'Idle tail waves per loop', 1, 4, 1, 1, 'idle'],
   ['delay', 'Tail wave delay', 0, 0.3, 0.01, 0.1],
@@ -5819,7 +5821,7 @@ function buildCycle(kind, w) {
   for (const p of state.parts.filter(q => q.type === 'tail')) for (const m of p.meshes) {
     if (m.userData.ball) continue;
     const at = m.geometry.attributes.position;
-    for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 150))) tailS.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
+    for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 500))) tailS.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
   }
   const keys = [];
   for (let n = 0; n < count; n++) {
@@ -5837,7 +5839,9 @@ function buildCycle(kind, w) {
       let r = null;
       let axisUp = 0, axisRight = 0, axisRoll = 0;
       const wk = walking ? 1 : 0;
-      const thighA = wk * hip + w.bend, shinA = wk * flex + w.kneeHold;
+      const ph = 2 * Math.PI * u + (p.side === 'R' ? 0.6 : -0.6);
+      const thighA = wk * hip + w.bend + (walking ? 0 : w.idleLeg * Math.sin(ph));
+      const shinA = wk * flex + w.kneeHold + (walking ? 0 : w.idleLeg * 1.3 * (0.5 + 0.5 * Math.sin(ph - 0.9)));
       if (p.type === 'leg') {
         axisRight = legOrder(p) === 0 ? thighA : legOrder(p) === 1 ? -shinA : 0;
         if (legOrder(p) === 0) axisRoll = -side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2));
@@ -5847,6 +5851,11 @@ function buildCycle(kind, w) {
         axisRight = -thighA + (knees ? shinA : 0) + wk * w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08));
       } else if (p.type === 'pelvis') {
         if (walking) axisUp = -w.twist * c1;
+        else {
+          axisUp = 0.6 * w.idleWaist * s1;
+          axisRight = 0.4 * w.idleWaist * c1;
+          axisRoll = w.idleWaist * Math.sin(2 * Math.PI * u + 1.1);
+        }
       } else if (p.type === 'torso') {
         if (walking) {
           axisUp = 2 * w.twist * c1;
@@ -5872,7 +5881,7 @@ function buildCycle(kind, w) {
         const phase = 2 * Math.PI * ((walking ? 1 : w.idleTailSpeed) * u - i * w.delay);
         const amp = (walking ? w.tail : w.idleTail) * (0.5 + i / tails) / Math.sqrt(tails);
         axisUp = amp * Math.sin(phase) + w.tailSide / tails;
-        axisRight = amp * 0.25 * Math.sin(2 * phase) - w.tailUp / tails;
+        axisRight = (walking ? amp * 0.25 * Math.sin(2 * phase) : 0) - w.tailUp / tails;
       } else if (p.type === 'arm' || p.type === 'wing') {
         const {dir, world} = f.info.get(p);
         const first = !p.parent || p.parent.type !== p.type;
@@ -5915,9 +5924,10 @@ function buildCycle(kind, w) {
     } else y += -0.004 * f.H * (0.5 - 0.5 * c1);
     if (w.tailFloor && tailAng.length && tailS.length) {
       let boost = 0;
-      for (let it = 0; it < 10; it++) {
-        const d = f.floor - (lowest(tailS) + y);
-        if (d < 0.003 * f.H) break;
+      const line = Math.min(0, f.floor);
+      for (let it = 0; it < 14; it++) {
+        const d = line - (lowest(tailS) + y);
+        if (d < 0.001 * f.H) break;
         boost = Math.min(70, boost + Math.max(1, d / f.H * 150));
         for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(about(up, a.au).multiply(about(right, a.ar - boost / tails))).multiply(a.world).toArray()};
         setPose(parts);
