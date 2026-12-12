@@ -42,3 +42,6 @@ After the parts are cut, every part is checked for thin links that tie it to a f
 
 Slivers and stretched triangles tying one kind of part to another (tail, leg, waist, torso, neck, head, arm) are cut in the same step, and a piece held on only by them is re-hung on the part it sits against.
 
+## Legs and tail
+
+As a last step, each thigh and shin is measured against its own leg line (hip, knee, ankle) and the thickness of the cleaner leg. Surface behind the leg that is far too thick to be leg is handed to the nearest tail segment, even when the rig weights it to a leg bone.

@@ -1697,6 +1697,121 @@ function reclaimTail(groups, T, V, wd, minGap) {
   return out.filter(g => g.tris.length);
 }
 
+function legsFromTail(groups, T, V, pivots, ctx) {
+  const {H, rx, rz} = ctx;
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
+  const tails = out.filter(g => g.type === 'tail').sort((a, b) => a.idx - b.idx);
+  if (!tails.length) return groups;
+  const corner = (t, k) => { const v = T[t * 3 + k] * 3; return [V[v], V[v + 1], V[v + 2]]; };
+  const centre = t => { const a = corner(t, 0), b = corner(t, 1), c = corner(t, 2); return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3]; };
+  const mean = pts => pts.reduce((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length, s[2] + p[2] / pts.length], [0, 0, 0]);
+  const pivot = g => pivots && pivots.get(g.key);
+  const nearest = (p, line) => {
+    let best = Infinity, seg = 0;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], b = line[i + 1];
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      const u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / l)) : 0;
+      const q = Math.hypot(p[0] - a[0] - u * d[0], p[1] - a[1] - u * d[1], p[2] - a[2] - u * d[2]);
+      if (q < best) { best = q; seg = i; }
+    }
+    return {d: best, seg};
+  };
+  const quantile = (list, f) => list.length ? list.sort((a, b) => a - b)[Math.floor((list.length - 1) * f)] : 0;
+
+  const legs = {};
+  for (const side of ['L', 'R']) {
+    const segs = out.filter(g => g.type === 'leg' && g.side === side).sort((a, b) => a.idx - b.idx);
+    if (!segs.length) continue;
+    const feet = out.filter(g => g.type === 'foot' && g.side === side);
+    let line = null;
+    if (segs.every(pivot)) {
+      line = segs.map(g => pivot(g).slice());
+      const ankle = feet.map(pivot).find(Boolean);
+      const last = line[line.length - 1];
+      line.push(ankle ? ankle.slice() : [last[0], 0, last[2]]);
+    }
+    legs[side] = {segs, feet, line};
+  }
+  const sides = Object.keys(legs);
+  if (!sides.length) return groups;
+
+  for (const side of sides) {
+    const leg = legs[side];
+    if (leg.line) continue;
+    const pts = leg.segs.flatMap(g => g.tris.map(centre));
+    const top = quantile(pts.map(p => p[1]), 0.9);
+    const line = [mean(pts.filter(p => p[1] >= top))];
+    for (const g of leg.segs) line.push(mean(g.tris.map(centre)));
+    const low = leg.feet.flatMap(g => g.tris.map(centre));
+    const last = line[line.length - 1];
+    line.push(low.length ? mean(low) : [last[0], 0, last[2]]);
+    leg.line = line;
+    leg.guessed = true;
+  }
+  const radii = leg => {
+    const per = leg.line.slice(1).map(() => []);
+    for (const g of leg.segs) for (const t of g.tris) { const n = nearest(centre(t), leg.line); per[n.seg].push(n.d); }
+    return per.map(l => quantile(l, 0.75));
+  };
+  for (const side of sides) legs[side].r = radii(legs[side]);
+  const size = leg => leg.r.reduce((a, b) => a + b, 0) / leg.r.length;
+  const ref = legs[sides.reduce((a, b) => size(legs[a]) <= size(legs[b]) ? a : b)];
+  const s0 = ctx.s0;
+  const mirror = p => { const s = p[0] * rx + p[2] * rz - s0; return [p[0] - 2 * s * rx, p[1], p[2] - 2 * s * rz]; };
+  for (const side of sides) {
+    const leg = legs[side];
+    if (leg !== ref && leg.guessed && ref.guessed && size(leg) > 1.25 * size(ref) && leg.line.length === ref.line.length) {
+      leg.line = ref.line.map(mirror);
+      leg.r = ref.r.slice();
+    } else if (leg !== ref && leg.r.length === ref.r.length) {
+      leg.r = leg.r.map((r, i) => Math.min(r, ref.r[i] * 1.1) || r);
+    }
+  }
+
+  let tailLine = tails.map(g => pivot(g) ? pivot(g).slice() : mean(g.tris.map(centre)));
+  const end = mean(tails[tails.length - 1].tris.map(centre));
+  const rootLeg = legs[sides[0]].line[0];
+  const pel = out.find(g => g.type === 'pelvis');
+  if (!pivots) tailLine.unshift(pel ? mean(pel.tris.map(centre)) : [rootLeg[0], rootLeg[1], rootLeg[2]]);
+  tailLine.push(end);
+  const tailD = [];
+  for (const g of tails) for (const t of g.tris) tailD.push(nearest(centre(t), tailLine).d);
+  const tailR = Math.max(quantile(tailD, 0.75), 0.02 * H);
+  const segOfTail = i => tails[Math.max(0, Math.min(tails.length - 1, pivots ? i : i - 1))];
+
+  for (const side of sides) {
+    const leg = legs[side];
+    for (const g of leg.segs) {
+      const keep = [];
+      for (const t of g.tris) {
+        const p = centre(t);
+        const l = nearest(p, leg.line), q = nearest(p, tailLine);
+        const rl = Math.max(leg.r[l.seg], 0.015 * H);
+        const nl = l.d / rl, nt = q.d / tailR;
+        const behind = (p[0] - leg.line[0][0]) * rz - (p[2] - leg.line[0][2]) * rx < 0.02 * H;
+        if (behind && nl > 1.45 && (nt < nl || nl > 1.8)) segOfTail(q.seg).tris.push(t);
+        else keep.push(t);
+      }
+      const par = new Map();
+      const find = x => { if (!par.has(x)) par.set(x, x); while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+      const key = (t, k) => corner(t, k).map(v => Math.round(v / (0.001 * H))).join();
+      for (const t of keep) for (let k = 1; k < 3; k++) par.set(find(key(t, k)), find(key(t, 0)));
+      const comps = new Map();
+      for (const t of keep) { const c = find(key(t, 0)); if (!comps.has(c)) comps.set(c, []); comps.get(c).push(t); }
+      const list = [...comps.values()].sort((a, b) => b.length - a.length);
+      g.tris = list.length ? list[0] : [];
+      for (const comp of list.slice(1)) {
+        const c = mean(comp.map(centre)), l = nearest(c, leg.line), q = nearest(c, tailLine);
+        if (q.d / tailR < l.d / Math.max(leg.r[l.seg], 0.015 * H)) for (const t of comp) segOfTail(q.seg).tris.push(t);
+        else for (const t of comp) g.tris.push(t);
+      }
+    }
+  }
+  return out.filter(g => g.tris.length);
+}
+
 // Cuts slivers and thin strips that tie one kind of part to another (tail, leg, waist, torso, neck, head, arm), then
 // re-hangs the piece that was held on by them on the part it really sits against. Only stretched or sliver triangles and 1-2 triangle
 // wide strips count as thin; everything else keeps its part. A triangle left bridging the two kinds is dropped.
@@ -3214,6 +3329,7 @@ function buildParts(an, D) {
       if (cutLog.length) console.info('Thin links cut:\n' + cutLog.join('\n'));
     }
     groups = splitFar(groups, T, V, H);
+    groups = legsFromTail(groups, T, V, an.rigPivot, an.ctx);
   } catch (e) { console.warn('Tail check skipped', e); }
 
   for (const g of groups) {
