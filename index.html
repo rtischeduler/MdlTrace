@@ -219,6 +219,7 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input id="snap" type="checkbox"> Snap 15°</label>
           <label class="check"><input id="colors" type="checkbox" checked> Part colors</label>
           <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
+          <label class="check"><input id="tpose" type="checkbox" checked> T-pose rigs</label>
           <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
         </div>
       </div>
@@ -3314,10 +3315,18 @@ function buildParts(an, D) {
   }
   world.updateMatrixWorld(true);
   for (const p of parts) {
-    p.rest = {pos: p.group.position.clone()};
+    p.rest = {pos: p.group.position.clone(), quat: p.group.quaternion.clone()};
   }
 
   scene.add(world);
+  if (an.rigUsed && $('#tpose').checked) {
+    poseT(parts, fx, fz);
+    for (const p of parts) p.rest.quat.copy(p.group.quaternion);
+    // Stand the straightened model back on the floor.
+    world.updateMatrixWorld(true);
+    world.position.y -= new THREE.Box3().setFromObject(world).min.y;
+    world.updateMatrixWorld(true);
+  }
   state.world = world;
   state.parts = parts;
   applyColorMode();
@@ -3373,6 +3382,43 @@ $('#triPct').addEventListener('input', () => {
   triTimer = setTimeout(applyTriangles, 150);
 });
 
+// Straightens a rigged model into a T-pose: arms (and wings) out to the sides, legs straight down, tail straight
+// back, torso and neck upright. Parents are turned first, so each part is aimed from where it now sits.
+function poseT(parts, fx, fz) {
+  const up = new THREE.Vector3(0, 1, 0);
+  const right = new THREE.Vector3(-fz, 0, fx).normalize();
+  const back = new THREE.Vector3(-fx, 0, -fz).normalize();
+  const chain = ['arm', 'leg', 'tail', 'wing'];
+  const visit = p => {
+    p.group.updateWorldMatrix(true, true);
+    const at = p.group.getWorldPosition(new THREE.Vector3());
+    // Aim along the line to the next joint; the last segment uses its own middle.
+    const next = chain.includes(p.type)
+      ? p.children.filter(c => c.type === p.type && c.side === p.side && c.idx > p.idx).sort((a, b) => a.idx - b.idx)[0] || (p.type === 'leg' ? p.children.find(c => c.type === 'foot') : null)
+      : p.type === 'torso' ? p.children.find(c => c.type === 'neck') || p.children.find(c => c.type === 'head')
+      : p.type === 'neck' ? p.children.find(c => c.type === 'head') : null;
+    const to = next ? next.group.getWorldPosition(new THREE.Vector3()) : p.body.localToWorld(p.centroid.clone().sub(p.pivot));
+    const from = to.sub(at);
+    let aim = null;
+    if (p.type === 'arm' || p.type === 'wing') {
+      const side = p.side ? (p.side === 'R' ? 1 : -1) : Math.sign(from.dot(right)) || 1;
+      aim = right.clone().multiplyScalar(side);
+    } else if (p.type === 'leg') aim = up.clone().negate();
+    else if (p.type === 'tail') aim = back;
+    // A body that lies near flat (four legs) is left as it is.
+    else if ((p.type === 'torso' || p.type === 'neck') && from.lengthSq() > 1e-8 && from.angleTo(up) < 1.2) aim = up;
+    // Head and feet keep facing the way they were modelled, so the soles stay level.
+    const level = p.type === 'head' || p.type === 'foot';
+    if (level || (aim && from.lengthSq() > 1e-8)) {
+      const world = level ? new THREE.Quaternion() : new THREE.Quaternion().setFromUnitVectors(from.normalize(), aim).multiply(p.group.getWorldQuaternion(new THREE.Quaternion()));
+      p.group.quaternion.copy(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+    }
+    p.group.updateWorldMatrix(false, true);
+    p.children.forEach(visit);
+  };
+  parts.filter(p => !p.parent).forEach(visit);
+}
+
 function frame() {
   if (!state.world) return;
   const box = new THREE.Box3().setFromObject(state.world);
@@ -3420,7 +3466,7 @@ function select(p) {
 function resetPoses() {
   for (const p of state.parts) {
     p.group.position.copy(p.rest.pos);
-    p.group.quaternion.identity();
+    p.group.quaternion.copy(p.rest.quat);
     p.group.scale.set(1, 1, 1);
   }
   state.world && state.world.updateMatrixWorld(true);
@@ -3452,9 +3498,11 @@ function applyPivotMove() {
   const cur = p.group.getWorldPosition(new THREE.Vector3());
   const d = pivotHelper.position.clone().sub(cur);
   if (d.lengthSq() === 0) return;
-  p.group.position.add(d);
-  p.body.position.sub(d);
-  for (const c of p.children) c.group.position.sub(d);
+  const inParent = d.clone().applyQuaternion(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+  const inPart = d.clone().applyQuaternion(p.group.getWorldQuaternion(new THREE.Quaternion()).invert());
+  p.group.position.add(inParent);
+  p.body.position.sub(inPart);
+  for (const c of p.children) c.group.position.sub(inPart);
   p.rest.pos.copy(p.group.position);
   for (const c of p.children) c.rest.pos.copy(c.group.position);
   p.group.updateMatrixWorld(true);
@@ -3606,6 +3654,7 @@ el.space.addEventListener('click', () => {
 el.snap.addEventListener('change', syncGizmo);
 el.colors.addEventListener('change', applyColorMode);
 el.joints.addEventListener('change', applyJointVisibility);
+$('#tpose').addEventListener('change', scheduleDetect);
 el.resetPose.addEventListener('click', () => {
   resetPoses();
   refreshInspector();
@@ -3615,7 +3664,7 @@ el.resetPart.addEventListener('click', () => {
   const p = state.sel;
   if (!p) return;
   p.group.position.copy(p.rest.pos);
-  p.group.quaternion.identity();
+  p.group.quaternion.copy(p.rest.quat);
   p.group.updateMatrixWorld(true);
   refreshInspector();
   syncGizmo();

@@ -27,3 +27,7 @@ Leg or foot pieces that are separated from their leg by a gap and sit closer to 
 ## Triangles
 
 Tune -> Triangles kept lowers the displayed triangle count (100% restores the original). Part borders are locked so cuts don't open, which limits how far some models can go. Joint balls are not reduced.
+
+## T-pose
+
+Rigged models are straightened on load: arms out, legs down, tail back, torso and neck upright. Turn it off with Options -> T-pose rigs.
