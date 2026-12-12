@@ -691,6 +691,7 @@ function rigClassify(R) {
   // Anything that hangs off a part without being part of it (a gun, a holster, a skirt) is a prop of its own:
   // it rides along with the part it hangs from, but it is not folded into that part's shape.
   const propSub = (k, parentInfo) => {
+    if (propN >= 24) { setSub(k, parentInfo); return; }
     const info = {type: 'prop', side: parentInfo.side, idx: ++propN};
     propParent.set(keyOf(info), keyOf(parentInfo));
     setSub(k, info);
@@ -1686,8 +1687,11 @@ function analyze(D, P, fwdOpt) {
     }
   }
 
+  const wd = weld(V);
+  const comp = components(T, wd.ids, wd.count, M);
+
   let rigRes = null;
-  if (P.rigMode && D.bones && D.bones.length) {
+  if (P.rigMode && D.bones && D.bones.length) try {
     const tBone = new Int32Array(M).fill(-1);
     const vb = D.vBone;
     for (let t = 0; t < M; t++) {
@@ -1707,8 +1711,7 @@ function analyze(D, P, fwdOpt) {
       }
       // Pieces that are not connected to the main body of their part and sit well away from it (a gun, a sword,
       // a floating accessory) become props too, pivoting on the bone that moves them.
-      const wdr = weld(V);
-      const cr = components(T, wdr.ids, wdr.count, M);
+      const cr = comp;
       const byKey = new Map();
       for (let t = 0; t < M; t++) {
         if (!rigRes.tType[t]) continue;
@@ -1718,6 +1721,7 @@ function analyze(D, P, fwdOpt) {
         byKey.get(key).push(t);
       }
       let pn = rigRes.propN;
+      let islands = 0;
       const minIsland = Math.max(6, Math.round(0.0003 * M));
       for (const [key, list] of byKey) {
         const cm = new Map();
@@ -1740,7 +1744,7 @@ function analyze(D, P, fwdOpt) {
           }
         }
         for (const ts of isl.values()) {
-          if (ts.length < minIsland) continue;
+          if (ts.length < minIsland || islands >= 12) continue;
           const c3 = [0, 0, 0];
           for (const t of ts) for (let a = 0; a < 3; a++) c3[a] += tC[t * 3 + a] / ts.length;
           let d2 = 0;
@@ -1749,6 +1753,7 @@ function analyze(D, P, fwdOpt) {
             d2 += e * e;
           }
           if (Math.sqrt(d2) <= 0.04 * H) continue;
+          islands++;
           const idx = ++pn;
           const side = tSide[ts[0]];
           const pk = 'prop|' + (side || '') + '|' + idx;
@@ -1764,6 +1769,16 @@ function analyze(D, P, fwdOpt) {
           }
         }
       }
+    }
+  } catch (e) {
+    console.error('Rig split failed, using names and shape instead', e);
+    rigRes = null;
+    for (let t = 0; t < M; t++) {
+      tType[t] = null;
+      tSide[t] = null;
+      tIdx[t] = -1;
+      tSrc[t] = 0;
+      fixed[t] = 0;
     }
   }
 
@@ -1788,8 +1803,6 @@ function analyze(D, P, fwdOpt) {
   }
   const headFn = headN ? headSum / headN : 1;
 
-  const wd = weld(V);
-  const comp = components(T, wd.ids, wd.count, M);
 
   const dorsalGroups = [];
   let hasNamedDorsal = false;
