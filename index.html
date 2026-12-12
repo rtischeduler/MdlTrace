@@ -693,6 +693,7 @@ function rigClassify(R) {
     if (y < ylo[p]) ylo[p] = y;
     if (y > yhi[p]) yhi[p] = y;
   }
+  const ownLat = Array.from(ss, (v, i) => sn[i] ? v / sn[i] : 0);
   for (const b of order) {
     const q = kpar[b];
     if (!keep[b] || q < 0) continue;
@@ -745,7 +746,9 @@ function rigClassify(R) {
   for (const c of kids[pel]) {
     if (c === spine) continue;
     const down = ylo[c] < py - 0.12 * H || cy(c) < py - 0.05 * H;
-    if (down && Math.abs(lat(c)) > 0.015) legs.push(c);
+    // A centre-line bone that carries on down the centre is a tail root, even if a leg hangs off it too.
+    const tailRoot = Math.abs(ownLat[c]) < 0.015 && kids[c].length >= 2 && kids[c].some(k => Math.abs(lat(k)) < 0.015);
+    if (lab(c) === 'leg' || lab(c) === 'foot' || (down && !tailRoot && Math.abs(lat(c)) > 0.015)) legs.push(c);
     else cands.push(c);
   }
   let tail = -1;
@@ -838,9 +841,14 @@ function rigClassify(R) {
     const tp = [tail];
     for (let cur = tail; ;) {
       const ks = kids[cur];
-      if (!ks.length) break;
-      let bi = ks[0];
-      for (const k of ks) if (sn[k] > sn[bi]) bi = k;
+      const rest = ks.filter(k => {
+        const leg = lab(k) === 'leg' || lab(k) === 'foot' || (ks.length > 1 && Math.abs(lat(k)) > 0.025 && ylo[k] < 0.08 * H && cy(k) < py);
+        if (leg) limb(k, 'leg');
+        return !leg;
+      });
+      if (!rest.length) break;
+      let bi = rest[0];
+      for (const k of rest) if (sn[k] > sn[bi]) bi = k;
       tp.push(bi);
       cur = bi;
     }
@@ -1609,12 +1617,22 @@ function reclaimTail(groups, T, V, wd) {
     }
     if (comps.size < 2) continue;
     const sorted = [...comps.values()].sort((a, b) => b.length - a.length);
-    const mainPts = sample(sorted[0], 1000), moved = new Set();
-    for (const comp of sorted.slice(1, 40)) {
-      const pts = sample(comp, 60);
-      const ds = tailPts.map(tp => dist(pts, tp)), best = ds.indexOf(Math.min(...ds));
-      if (ds[best] < 0.5 * dist(pts, mainPts)) for (const t of comp) { moved.add(t); tails[best].tris.push(t); }
+    // Grow the leg outward from its biggest piece, so a foot held on by a separate shin still counts as leg.
+    const moved = new Set();
+    let joined = sample(sorted[0], 1000), loose = sorted.slice(1, 40).map(comp => {
+      const pts = sample(comp, 60), ds = tailPts.map(tp => dist(pts, tp)), best = ds.indexOf(Math.min(...ds));
+      return {comp, pts, best, tail: ds[best]};
+    });
+    for (let grew = true; grew;) {
+      grew = false;
+      loose = loose.filter(c => {
+        if (c.tail < 0.5 * dist(c.pts, joined)) return true;
+        joined = joined.concat(c.pts);
+        grew = true;
+        return false;
+      });
     }
+    for (const c of loose) for (const t of c.comp) { moved.add(t); tails[c.best].tris.push(t); }
     if (moved.size) for (const g of limb) g.tris = g.tris.filter(t => !moved.has(t));
   }
   return out.filter(g => g.tris.length);
@@ -2738,7 +2756,7 @@ function buildParts(an, D) {
   const parts = [];
 
   let groups = an.groups;
-  try { groups = reclaimTail(groups, T, V, an.wd || weld(V)); } catch (e) { console.warn('Tail check skipped', e); }
+  try { if (!an.rigUsed) groups = reclaimTail(groups, T, V, an.wd || weld(V)); } catch (e) { console.warn('Tail check skipped', e); }
 
   for (const g of groups) {
     const part = {
