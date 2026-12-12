@@ -91,7 +91,11 @@ ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line
 .slider{display:grid;grid-template-columns:1fr 46px;gap:2px 8px;align-items:center}
 .slider label{grid-column:1/2}.slider output{font:11px var(--mono);color:var(--muted);text-align:right}
 .slider input{grid-column:1/3;accent-color:var(--accent);width:100%;touch-action:pan-y}
-#walkFields[data-kind=idle] .walkonly,#walkFields:not([data-kind=idle]) .idleonly{display:none}
+#walkFields[data-kind="walk"] .slider:not([data-kinds~="walk"]){display:none}
+#walkFields[data-kind="idle"] .slider:not([data-kinds~="idle"]){display:none}
+#walkFields[data-kind="bite"] .slider:not([data-kinds~="bite"]){display:none}
+#walkFields[data-kind="stomp"] .slider:not([data-kinds~="stomp"]){display:none}
+#walkFields[data-kind="whip"] .slider:not([data-kinds~="whip"]){display:none}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
@@ -205,6 +209,7 @@ details[open]>summary{margin-bottom:8px}
         <section class="card">
           <h2>Generators</h2>
           <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeIdle" type="button">Generate idle</button></div>
+          <div class="row"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button></div>
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
           <label class="check"><input type="checkbox" data-walk="tailFloor"> Keep tail off the floor</label>
@@ -5570,34 +5575,35 @@ logCopy.addEventListener('click', async () => {
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
 
 const FPS = 30;
+const ALLK = ['walk', 'idle', 'bite', 'stomp', 'whip'];
 const WALK_FIELDS = [
   ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, true],
   ['stride', 'Stride (hip swing °)', 0, 60, 1, 28, true],
   ['thigh', 'Thigh lift °', 0, 60, 1, 18, true],
   ['knee', 'Knee bend °', 0, 90, 1, 45, true],
-  ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, true],
+  ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, ['walk', 'stomp', 'whip']],
   ['ankle', 'Ankle roll °', 0, 40, 1, 14, true],
   ['bob', 'Extra bounce', 0, 0.05, 0.002, 0, true],
   ['sway', 'Side sway', 0, 0.06, 0.002, 0.015, true],
   ['twist', 'Hip and chest twist °', 0, 20, 0.5, 6, true],
   ['lean', 'Forward lean °', -10, 30, 1, 6, true],
-  ['armDrop', 'Arms lowered', 0, 1, 0.05, 0.6],
+  ['armDrop', 'Arms lowered', 0, 1, 0.05, 0.6, ALLK],
   ['armSwing', 'Arm swing °', 0, 60, 1, 18, true],
-  ['elbow', 'Elbow bend °', 0, 90, 1, 20],
+  ['elbow', 'Elbow bend °', 0, 90, 1, 20, ALLK],
   ['forearm', 'Forearm swing °', 0, 60, 1, 25, true],
   ['wrist', 'Hand flap °', 0, 40, 1, 10, true],
   ['fingers', 'Finger curl ° (negative flips direction)', -80, 80, 1, 25],
-  ['bend', 'Leg bend: thigh forward °', 0, 60, 1, 0],
-  ['kneeHold', 'Leg bend: knee bend °', 0, 90, 1, 0],
-  ['height', 'Body height offset', -0.15, 0.15, 0.005, 0],
-  ['armRaise', 'Arms raised forward °', -30, 60, 1, 0],
-  ['armIn', 'Arms rotated inward °', -30, 60, 1, 0],
-  ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0],
-  ['spread', 'Legs outward °', -10, 40, 1, 0],
-  ['stepOut', 'Step outward swing °', 0, 40, 1, 8, true],
+  ['bend', 'Leg bend: thigh forward °', 0, 60, 1, 0, ALLK],
+  ['kneeHold', 'Leg bend: knee bend °', 0, 90, 1, 0, ALLK],
+  ['height', 'Body height offset', -0.15, 0.15, 0.005, 0, ALLK],
+  ['armRaise', 'Arms raised forward °', -30, 60, 1, 0, ALLK],
+  ['armIn', 'Arms rotated inward °', -30, 60, 1, 0, ALLK],
+  ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0, ALLK],
+  ['spread', 'Legs outward °', -10, 40, 1, 0, ALLK],
+  ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'stomp', 'whip']],
   ['look', 'Head and neck look up °', -40, 40, 1, 0],
-  ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0],
-  ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0],
+  ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, ALLK],
+  ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0, ALLK],
   ['tail', 'Tail sway °', 0, 40, 1, 12, true],
   ['idleWaist', 'Idle waist sway °', 0, 15, 0.5, 4, 'idle'],
   ['idleLeg', 'Idle thigh and knee sway °', 0, 20, 0.5, 5, 'idle'],
@@ -5606,7 +5612,30 @@ const WALK_FIELDS = [
   ['delay', 'Tail wave delay', 0, 0.3, 0.01, 0.1],
   ['nod', 'Head nod °', 0, 15, 0.5, 3, true],
   ['jaw', 'Jaw movement °', 0, 30, 1, 4],
-  ['keys', 'Keyframes per cycle', 8, 32, 1, 16, true]
+  ['keys', 'Keyframes per cycle', 8, 32, 1, 16, true],
+  ['bCycle', 'Bite seconds', 1, 4, 0.05, 2, ['bite']],
+  ['bBack', 'Lean back °', 0, 30, 1, 8, ['bite']],
+  ['bFwd', 'Lean forward °', 0, 40, 1, 14, ['bite']],
+  ['bNeck', 'Neck lean share', 0, 1.5, 0.05, 0.8, ['bite']],
+  ['bSnap', 'Bite snap speed (smaller = faster)', 0.04, 0.3, 0.01, 0.1, ['bite']],
+  ['bJaw', 'Jaw opening °', 5, 60, 1, 35, ['bite']],
+  ['bLunge', 'Body lunge forward', 0, 0.08, 0.002, 0.02, ['bite']],
+  ['sCycle', 'Seconds per stomp', 1, 4, 0.05, 1.8, ['stomp']],
+  ['sSide', 'Stomp leg (-1 left, 0 both, 1 right)', -1, 1, 1, 0, ['stomp']],
+  ['sLift', 'Thigh lift °', 10, 80, 1, 45, ['stomp']],
+  ['sKnee', 'Knee bend °', 10, 120, 1, 70, ['stomp']],
+  ['sForward', 'Stomp reach forward °', 0, 40, 1, 14, ['stomp']],
+  ['sLean', 'Lean toward stomp °', 0, 25, 1, 8, ['stomp']],
+  ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
+  ['sImpact', 'Body dip on impact', 0, 0.03, 0.001, 0.01, ['stomp']],
+  ['wCycle', 'Tail whip seconds', 1, 5, 0.05, 2.4, ['whip']],
+  ['wWind', 'Wind-up turn back °', 0, 90, 1, 40, ['whip']],
+  ['wCurl', 'Tail curve while whipping °', 0, 160, 1, 80, ['whip']],
+  ['wTwist', 'Chest twist lag °', 0, 40, 1, 15, ['whip']],
+  ['wSteps', 'Foot steps per turn', 2, 12, 1, 6, ['whip']],
+  ['wLift', 'Step thigh lift °', 5, 60, 1, 28, ['whip']],
+  ['wKnee', 'Step knee bend °', 0, 90, 1, 50, ['whip']],
+  ['wOut', 'Step outward °', 0, 40, 1, 12, ['whip']]
 ];
 const JIGGLE_FIELDS = [
   ['freq', 'Stiffness', 0.8, 6, 0.1, 2.4],
@@ -6036,6 +6065,165 @@ function jiggleKeys(c, base, cfg) {
   return result;
 }
 
+function buildAction(kind, w) {
+  const f = motionFrame();
+  const {up, ahead, right} = f;
+  const rad = Math.PI / 180;
+  const about = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * rad);
+  const clamp01 = x => Math.max(0, Math.min(1, x));
+  const sm = x => { x = clamp01(x); return x * x * (3 - 2 * x); };
+  const sm5 = x => { x = clamp01(x); return x * x * x * (x * (6 * x - 15) + 10); };
+  const bump = (u, c, width) => {
+    const d = ((u - c) % 1 + 1.5) % 1 - 0.5;
+    return Math.exp(-((d / width) ** 2));
+  };
+  const count_ = type => state.parts.filter(p => p.type === type).length || 1;
+  const tails = count_('tail'), nTorso = count_('torso'), nNeck = count_('neck');
+  const tailS = [];
+  for (const p of state.parts.filter(q => q.type === 'tail')) for (const m of p.meshes) {
+    if (m.userData.ball) continue;
+    const at = m.geometry.attributes.position;
+    for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 500))) tailS.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
+  }
+  const size = p => 1 + p.children.reduce((a, c) => a + size(c), 0);
+  const roots = state.parts.filter(p => !p.parent);
+  const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
+  const stomps = w.sSide === 0 ? 2 : 1;
+  const length = kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sCycle * stomps : w.wCycle;
+  const count = kind === 'bite' ? 40 : kind === 'stomp' ? 32 * stomps : 48;
+  const T0 = 0.14, T1 = 0.84;
+  const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
+  let vmax = 1e-6;
+  for (let i = 0; i <= 200; i++) { const u = i / 200; vmax = Math.max(vmax, Math.abs(yawAt(Math.min(1, u + 0.0025)) - yawAt(Math.max(0, u - 0.0025)))); }
+  const keys = [];
+  for (let n = 0; n < count; n++) {
+    const t = Math.round(n / count * length * FPS) / FPS;
+    const u = t / length;
+    const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
+    let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
+    if (kind === 'bite') {
+      const t1 = 0.35, t2 = 0.42, t3 = t2 + w.bSnap, t4 = t3 + 0.08;
+      const lean = u < t1 ? -w.bBack * sm(u / t1) : u < t2 ? -w.bBack : u < t3 ? -w.bBack + (w.bBack + w.bFwd) * sm((u - t2) / w.bSnap) : u < t4 ? w.bFwd : w.bFwd * (1 - sm((u - t4) / (1 - t4)));
+      torsoP = -lean / nTorso;
+      neckP = -lean * w.bNeck / nNeck;
+      headP = 0.25 * lean;
+      const k = 0.6 * w.bSnap;
+      const open = u < t2 ? 0.7 * sm(u / t1) : u < t2 + k ? 0.7 + 0.3 * sm((u - t2) / k) : u < t3 + 0.03 ? 1 - sm((u - t2 - k) / (t3 + 0.03 - t2 - k)) : 0;
+      jaw = w.bJaw * open;
+      const g = w.bFwd > 0 ? Math.max(0, lean) / w.bFwd : 0;
+      shiftZ = w.bLunge * f.H * g;
+      const back = Math.atan2(shiftZ, 0.45 * f.H) / rad;
+      legs.L.thigh -= back; legs.R.thigh -= back;
+    } else if (kind === 'stomp') {
+      const k = Math.min(stomps - 1, Math.floor(u * stomps)), us = u * stomps - k;
+      const side = stomps === 2 ? (k === 0 ? 'L' : 'R') : (w.sSide < 0 ? 'L' : 'R');
+      const ramp = (x, a, b, v0, v1) => v0 + (v1 - v0) * sm((x - a) / (b - a));
+      let L, R;
+      if (us < 0.30) { L = ramp(us, 0, 0.30, 0, 1); R = 0; }
+      else if (us < 0.42) { L = 1; R = 0; }
+      else if (us < 0.50) { L = ramp(us, 0.42, 0.50, 1, 0); R = ramp(us, 0.42, 0.50, 0, 1); }
+      else if (us < 0.58) { L = 0; R = 1; }
+      else if (us < 0.78) { L = ramp(us, 0.58, 0.78, 0, 0.5); R = ramp(us, 0.58, 0.78, 1, 0.5); }
+      else { L = ramp(us, 0.78, 1, 0.5, 0); R = ramp(us, 0.78, 1, 0.5, 0); }
+      const sg = legs[side];
+      sg.thigh += w.sLift * L + w.sForward * R;
+      sg.shin += w.sKnee * L;
+      sg.out += w.stepOut * L;
+      sg.dang = w.dangle * L;
+      sg.env = L;
+      const Lm = Math.max(L, 0.9 * R);
+      torsoP = -w.sLean * Lm / nTorso;
+      neckP = -0.3 * w.sLean * Lm / nNeck;
+      headP = 0.4 * w.sLean * Lm;
+      shiftX = -(side === 'R' ? 1 : -1) * w.sSway * f.H * L;
+      dip = -w.sImpact * f.H * bump(us, 0.53, 0.05);
+    } else {
+      yaw = yawAt(u);
+      const prog = clamp01((yaw + w.wWind) / (360 + w.wWind));
+      vn = (yawAt(Math.min(1, u + 0.0025)) - yawAt(Math.max(0, u - 0.0025))) / vmax;
+      const act = sm(prog * 8) * sm((1 - prog) * 8);
+      for (const side of ['L', 'R']) {
+        const own = (side === 'R' ? 0.5 : 0) + w.wSteps / 2 * prog;
+        const env = bump(own, 0.75, 0.16) * act;
+        const sg = legs[side];
+        sg.thigh += w.wLift * env;
+        sg.shin += w.wKnee * env;
+        sg.out += w.wOut * env;
+        sg.dang = w.dangle * env;
+        sg.env = env;
+      }
+      twist = w.wTwist * vn;
+    }
+    const parts = {};
+    const tailAng = [];
+    for (const p of state.parts) {
+      const s = p.side === 'R' ? 1 : -1;
+      const lg = legs[p.side === 'R' ? 'R' : 'L'];
+      const {world, dir} = f.info.get(p);
+      let au = 0, ar = 0, roll = 0, r = null;
+      if (p.type === 'leg') {
+        const o = legOrder(p);
+        ar = o === 0 ? lg.thigh : o === 1 ? -lg.shin : 0;
+        if (o === 0) roll = -s * lg.out;
+      } else if (p.type === 'foot') {
+        const knees = p.parent && p.parent.type === 'leg' && legOrder(p.parent) > 0;
+        ar = -lg.thigh + (knees ? lg.shin : 0) - lg.dang;
+        roll = s * lg.out;
+      } else if (p.type === 'torso') {
+        ar = torsoP; au = -twist / nTorso;
+      } else if (p.type === 'neck') ar = neckP;
+      else if (p.type === 'head') ar = headP;
+      else if (p.type === 'jaw_lower') ar = -jaw;
+      else if (p.type === 'tail') {
+        const i = Math.max(1, p.idx);
+        au = w.tailSide / tails - w.wCurl * (kind === 'whip' ? vn : 0) / tails * (0.6 + 0.8 * (i - 1) / tails);
+        ar = -w.tailUp / tails;
+        tailAng.push({p, au, ar, world});
+      } else if (p.type === 'arm') {
+        const first = !p.parent || p.parent.type !== 'arm';
+        if (first) {
+          const axis = new THREE.Vector3().crossVectors(dir, up.clone().negate());
+          const drop = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), dir.angleTo(up.clone().negate()) * w.armDrop) : new THREE.Quaternion();
+          r = about(up, s * w.armIn).multiply(about(right, w.armRaise)).multiply(drop);
+        } else if (p.parent.parent && p.parent.parent.type !== 'arm') {
+          const axis = new THREE.Vector3().crossVectors(dir, ahead);
+          r = about(up, s * w.foreIn);
+          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow));
+        }
+        if (r) r = world.clone().invert().multiply(r).multiply(world);
+      }
+      if (p === mainRoot) au += yaw;
+      if (!r && (au || ar || roll)) r = world.clone().invert().multiply(about(ahead, roll).multiply(about(up, au)).multiply(about(right, ar))).multiply(world);
+      if (r) parts[p.key] = {q: r.toArray()};
+      else if (['leg', 'foot', 'torso', 'neck', 'head', 'pelvis'].includes(p.type)) parts[p.key] = {q: [0, 0, 0, 1]};
+    }
+    setPose(parts);
+    let y = 0;
+    if (w.ground && f.samples.length) {
+      const planted = f.samples.filter(q => (legs[q.side === 'R' ? 'R' : 'L'].env) < 0.3);
+      y = f.floor - lowest(planted.length ? planted : f.samples);
+    }
+    y += w.height * f.H + dip;
+    if (w.tailFloor && tailAng.length && tailS.length) {
+      let boost = 0;
+      const line = Math.min(0, f.floor);
+      for (let it = 0; it < 14; it++) {
+        const d = line - (lowest(tailS) + y);
+        if (d < 0.001 * f.H) break;
+        boost = Math.min(70, boost + Math.max(1, d / f.H * 150));
+        for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(about(up, a.au).multiply(about(right, a.ar - boost / tails))).multiply(a.world).toArray()};
+        setPose(parts);
+      }
+    }
+    for (const p of roots) {
+      const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
+      o.p = [right.x * shiftX + ahead.x * shiftZ, y, right.z * shiftX + ahead.z * shiftZ];
+    }
+    keys.push({t, ease: 'smooth', parts});
+  }
+  return {keys, length, loop: kind !== 'whip'};
+}
+
 function generate(kind, live) {
   $('#walkFields').dataset.kind = kind;
   if (!state.parts.length) {
@@ -6044,9 +6232,9 @@ function generate(kind, live) {
   }
   const c = clip();
   if (!live && c.keys.length && !c.gen && !confirm('Replace the keyframes in “' + c.name + '”?')) return;
-  const made = buildCycle(kind, state.anim.walk);
+  const made = ['bite', 'stomp', 'whip'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
   c.length = made.length;
-  c.loop = true;
+  c.loop = made.loop !== false;
   c.gen = kind;
   if (state.anim.walk.jiggle) {
     c.base = made.keys;
@@ -6117,7 +6305,7 @@ function drawHead() {
 }
 
 function refreshAnim() {
-  if ($('#walkFields')) $('#walkFields').dataset.kind = clip().gen === 'idle' ? 'idle' : 'walk';
+  if ($('#walkFields')) $('#walkFields').dataset.kind = clip().gen || 'walk';
   if (!state.anim) return;
   const c = clip(), pick = $('#clipPick');
   pick.textContent = '';
@@ -6220,7 +6408,8 @@ function placeKey(k, t) {
   const fill = (box, fields, group) => {
     for (const [key, label, min, max, step, , walkOnly] of fields) {
       const wrap = document.createElement('div');
-      wrap.className = 'slider' + (walkOnly === 'idle' ? ' idleonly' : walkOnly ? ' walkonly' : '');
+      wrap.className = 'slider';
+      wrap.dataset.kinds = (Array.isArray(walkOnly) ? walkOnly : walkOnly === true ? ['walk'] : walkOnly === 'idle' ? ['idle'] : ['walk', 'idle']).join(' ');
       wrap.innerHTML = '<label>' + label + '</label><output></output>';
       const input = document.createElement('input');
       Object.assign(input, {type: 'range', min, max, step});
@@ -6256,6 +6445,9 @@ function placeKey(k, t) {
   });
   $('#makeWalk').addEventListener('click', () => generate('walk'));
   $('#makeIdle').addEventListener('click', () => generate('idle'));
+  $('#makeBite').addEventListener('click', () => generate('bite'));
+  $('#makeStomp').addEventListener('click', () => generate('stomp'));
+  $('#makeWhip').addEventListener('click', () => generate('whip'));
   $('#jigAdd').addEventListener('click', addJiggle);
   $('#jigRemove').addEventListener('click', removeJiggle);
   $('#clipPick').addEventListener('change', ev => {
