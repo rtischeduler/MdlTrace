@@ -5823,6 +5823,32 @@ function buildCycle(kind, w) {
     const at = m.geometry.attributes.position;
     for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 500))) tailS.push({m, v: new THREE.Vector3().fromBufferAttribute(at, i)});
   }
+  const handOf = p => { let q = p; while (q.parent && q.parent.type === 'finger') q = q.parent; return q.parent || q; };
+  const knuckle = new Map();
+  const roots = new Map();
+  for (const p of state.parts) if (p.type === 'finger' && (!p.parent || p.parent.type !== 'finger')) {
+    const h = handOf(p);
+    (roots.get(h) || roots.set(h, []).get(h)).push(p.group.getWorldPosition(new THREE.Vector3()));
+  }
+  for (const [h, pts] of roots) {
+    let best = null, bd = 0;
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const d = pts[i].distanceTo(pts[j]);
+      if (d > bd) { bd = d; best = pts[j].clone().sub(pts[i]).normalize(); }
+    }
+    if (best) knuckle.set(h, best);
+  }
+  const legRatio = new Map();
+  for (const p of state.parts) if (p.type === 'leg' && legOrder(p) === 0) {
+    const k = p.children.find(c => c.type === 'leg' && c.side === p.side);
+    const ft = k && k.children.find(c => c.type === 'foot' && c.side === p.side);
+    let r = 1.1;
+    if (k && ft) {
+      const a = p.group.getWorldPosition(new THREE.Vector3()), b = k.group.getWorldPosition(new THREE.Vector3()), c = ft.group.getWorldPosition(new THREE.Vector3());
+      r = Math.max(0.5, Math.min(2, a.distanceTo(b) / Math.max(1e-6, b.distanceTo(c))));
+    }
+    legRatio.set(p.side, r);
+  }
   const keys = [];
   for (let n = 0; n < count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
@@ -5830,6 +5856,8 @@ function buildCycle(kind, w) {
     const c1 = Math.cos(2 * Math.PI * u), s1 = Math.sin(2 * Math.PI * u), c2 = Math.cos(4 * Math.PI * u);
     const parts = {};
     const tailAng = [];
+    const iw = w.idleWaist;
+    const pelInv = walking ? null : about(ahead, iw * Math.sin(2 * Math.PI * u + 1.1)).multiply(about(up, 0.6 * iw * s1)).multiply(about(right, 0.4 * iw * c1)).invert();
     for (const p of state.parts) {
       const side = p.side === 'R' ? 1 : -1;
       const own = p.side === 'R' ? u + 0.5 : u;
@@ -5839,9 +5867,9 @@ function buildCycle(kind, w) {
       let r = null;
       let axisUp = 0, axisRight = 0, axisRoll = 0;
       const wk = walking ? 1 : 0;
-      const ph = 2 * Math.PI * u + (p.side === 'R' ? 0.6 : -0.6);
-      const thighA = wk * hip + w.bend + (walking ? 0 : w.idleLeg * Math.sin(ph));
-      const shinA = wk * flex + w.kneeHold + (walking ? 0 : w.idleLeg * 1.3 * (0.5 + 0.5 * Math.sin(ph - 0.9)));
+      const sag = walking ? 0 : w.idleLeg * (0.5 + 0.5 * Math.sin(2 * Math.PI * u));
+      const thighA = wk * hip + w.bend + sag;
+      const shinA = wk * flex + w.kneeHold + sag * (1 + (legRatio.get(p.side) || 1.1));
       if (p.type === 'leg') {
         axisRight = legOrder(p) === 0 ? thighA : legOrder(p) === 1 ? -shinA : 0;
         if (legOrder(p) === 0) axisRoll = -side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2));
@@ -5901,15 +5929,25 @@ function buildCycle(kind, w) {
       }
       if (!r && p.type === 'finger' && w.fingers) {
         const {dir, world} = f.info.get(p);
-        const toward = dir.dot(ahead) > 0.9 ? up.clone().negate() : ahead;
-        const axis = new THREE.Vector3().crossVectors(dir, toward);
+        const toward = Math.abs(dir.dot(ahead)) > 0.8 ? up.clone().negate() : ahead;
+        let axis = new THREE.Vector3().crossVectors(dir, toward);
+        const kn = knuckle.get(handOf(p));
+        if (kn) {
+          axis = kn.clone().addScaledVector(dir, -kn.dot(dir));
+          if (axis.lengthSq() > 1e-6) {
+            axis.normalize();
+            if (new THREE.Vector3().crossVectors(axis, dir).dot(toward) < 0) axis.negate();
+          } else axis = new THREE.Vector3().crossVectors(dir, toward);
+        }
         const ph = 2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0) - 0.4 * (p.idx % 10);
-        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), -w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)))).multiply(world);
+        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)))).multiply(world);
       }
       if (p.type === 'tail') tailAng.push({p, au: axisUp, ar: axisRight, world: f.info.get(p).world});
       if (!r && (axisUp || axisRight || axisRoll)) {
         const {world} = f.info.get(p);
-        r = world.clone().invert().multiply(about(ahead, axisRoll).multiply(about(up, axisUp)).multiply(about(right, axisRight))).multiply(world);
+        const body = about(ahead, axisRoll).multiply(about(up, axisUp)).multiply(about(right, axisRight));
+        const counter = pelInv && p.type === 'leg' && legOrder(p) === 0 ? pelInv.clone().multiply(body) : body;
+        r = world.clone().invert().multiply(counter).multiply(world);
       }
       if (r) parts[p.key] = {q: r.toArray()};
       else if (['leg', 'foot', 'torso', 'neck', 'head', 'pelvis'].includes(p.type)) parts[p.key] = {q: [0, 0, 0, 1]};
