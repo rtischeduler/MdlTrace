@@ -234,7 +234,8 @@ const DEFAULTS = {
   footTop: 0.07,
   jawFrac: 0.38,
   dorsalSens: 0.012,
-  tailSegs: 3
+  tailSegs: 3,
+  snap: 0.05
 };
 
 const SLIDERS = [
@@ -248,7 +249,8 @@ const SLIDERS = [
   ['tailBack', 'Tail starts this far behind body', 0, 0.5, 0.01],
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
   ['tailSegs', 'Tail segments', 1, 6, 1],
-  ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001]
+  ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
+  ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005]
 ];
 
 const TYPE_NAME = {
@@ -597,6 +599,484 @@ function percentile(arr, p) {
   if (!arr.length) return 0;
   const a = Float32Array.from(arr).sort();
   return a[Math.min(a.length - 1, Math.max(0, Math.floor(p * (a.length - 1))))];
+}
+
+function heapPush(h, item) {
+  h.push(item);
+  let i = h.length - 1;
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (h[p][0] <= h[i][0]) break;
+    [h[p], h[i]] = [h[i], h[p]];
+    i = p;
+  }
+}
+
+function heapPop(h) {
+  const top = h[0];
+  const last = h.pop();
+  if (h.length) {
+    h[0] = last;
+    let i = 0;
+    for (;;) {
+      const l = i * 2 + 1;
+      const r = l + 1;
+      let m = i;
+      if (l < h.length && h[l][0] < h[m][0]) m = l;
+      if (r < h.length && h[r][0] < h[m][0]) m = r;
+      if (m === i) break;
+      [h[m], h[i]] = [h[i], h[m]];
+      i = m;
+    }
+  }
+  return top;
+}
+
+function keyArrays(tType, tSide, M) {
+  const ids = new Map();
+  const list = [];
+  const key = new Int32Array(M);
+  for (let t = 0; t < M; t++) {
+    const k = tType[t] + '|' + (tSide[t] || '');
+    let id = ids.get(k);
+    if (id === undefined) {
+      id = list.length;
+      ids.set(k, id);
+      list.push({type: tType[t], side: tSide[t] || null});
+    }
+    key[t] = id;
+  }
+  return {key, list};
+}
+
+function applyKeys(key, list, M, fixed, tType, tSide) {
+  for (let t = 0; t < M; t++) {
+    if (fixed[t]) continue;
+    tType[t] = list[key[t]].type;
+    tSide[t] = list[key[t]].side;
+  }
+}
+
+function triAdjacency(T, wd, M) {
+  const ids = wd.ids;
+  const cnt = wd.count;
+  const nb = new Int32Array(M * 3).fill(-1);
+  const map = new Map();
+  for (let t = 0; t < M; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = ids[T[t * 3 + k]];
+      const b = ids[T[t * 3 + (k + 1) % 3]];
+      if (a === b) continue;
+      const key = a < b ? a * cnt + b : b * cnt + a;
+      const o = map.get(key);
+      if (o === undefined) map.set(key, t * 3 + k);
+      else if (o >= 0) {
+        nb[o] = t;
+        nb[t * 3 + k] = Math.floor(o / 3);
+        map.set(key, -1);
+      }
+    }
+  }
+  return nb;
+}
+
+function cleanIslands(T, wd, start, list, M, fixed, tType, tSide, tC) {
+  const ids = wd.ids;
+  const {key, list: keyList} = keyArrays(tType, tSide, M);
+  const comp = new Int32Array(M).fill(-1);
+  const comps = [];
+  const stack = [];
+  for (let s = 0; s < M; s++) {
+    if (fixed[s] || comp[s] >= 0) continue;
+    const ci = comps.length;
+    const c = {key: key[s], tris: [], island: false};
+    comp[s] = ci;
+    stack.push(s);
+    while (stack.length) {
+      const t = stack.pop();
+      c.tris.push(t);
+      for (let k = 0; k < 3; k++) {
+        const w = ids[T[t * 3 + k]];
+        for (let j = start[w]; j < start[w + 1]; j++) {
+          const o = list[j];
+          if (fixed[o] || comp[o] >= 0 || key[o] !== c.key) continue;
+          comp[o] = ci;
+          stack.push(o);
+        }
+      }
+    }
+    comps.push(c);
+  }
+  const biggest = new Map();
+  for (const c of comps) biggest.set(c.key, Math.max(biggest.get(c.key) || 0, c.tris.length));
+  const islands = [];
+  for (const c of comps) {
+    if (c.tris.length < 0.25 * biggest.get(c.key)) {
+      c.island = true;
+      islands.push(c);
+    }
+  }
+  if (!islands.length) return;
+  islands.sort((a, b) => a.tris.length - b.tris.length);
+  const stride = Math.max(1, Math.ceil(M / 6000));
+  const samples = [];
+  for (let t = 0; t < M; t += stride) if (comp[t] < 0 || !comps[comp[t]].island) samples.push(t);
+  for (const c of islands) {
+    const ci = comps.indexOf(c);
+    const tally = new Map();
+    for (const t of c.tris) {
+      for (let k = 0; k < 3; k++) {
+        const w = ids[T[t * 3 + k]];
+        for (let j = start[w]; j < start[w + 1]; j++) {
+          const o = list[j];
+          if (comp[o] === ci) continue;
+          const ko = key[o];
+          if (ko === c.key) continue;
+          tally.set(ko, (tally.get(ko) || 0) + 1);
+        }
+      }
+    }
+    let best = -1;
+    let bc = 0;
+    for (const [ko, n] of tally) {
+      if (n > bc) {
+        bc = n;
+        best = ko;
+      }
+    }
+    if (best < 0 && samples.length) {
+      let cx = 0, cy = 0, cz = 0;
+      for (const t of c.tris) {
+        cx += tC[t * 3];
+        cy += tC[t * 3 + 1];
+        cz += tC[t * 3 + 2];
+      }
+      cx /= c.tris.length;
+      cy /= c.tris.length;
+      cz /= c.tris.length;
+      let bd = Infinity;
+      for (const s of samples) {
+        const d = (tC[s * 3] - cx) ** 2 + (tC[s * 3 + 1] - cy) ** 2 + (tC[s * 3 + 2] - cz) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = key[s];
+        }
+      }
+    }
+    if (best >= 0 && best !== c.key) for (const t of c.tris) key[t] = best;
+  }
+  applyKeys(key, keyList, M, fixed, tType, tSide);
+}
+
+function snapCreases(T, V, wd, M, fixed, tType, tSide, tC, H, width) {
+  const nb = triAdjacency(T, wd, M);
+  const tn = new Float32Array(M * 3);
+  for (let t = 0; t < M; t++) {
+    const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+    const e1x = V[b] - V[a], e1y = V[b + 1] - V[a + 1], e1z = V[b + 2] - V[a + 2];
+    const e2x = V[c] - V[a], e2y = V[c + 1] - V[a + 1], e2z = V[c + 2] - V[a + 2];
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    tn[t * 3] = nx / l;
+    tn[t * 3 + 1] = ny / l;
+    tn[t * 3 + 2] = nz / l;
+  }
+  const {key, list: keyList} = keyArrays(tType, tSide, M);
+  const dist3 = (a, b) => Math.hypot(tC[a * 3] - tC[b * 3], tC[a * 3 + 1] - tC[b * 3 + 1], tC[a * 3 + 2] - tC[b * 3 + 2]);
+  const edgeCost = (a, b) => {
+    const dx = tC[b * 3] - tC[a * 3];
+    const dy = tC[b * 3 + 1] - tC[a * 3 + 1];
+    const dz = tC[b * 3 + 2] - tC[a * 3 + 2];
+    const d = Math.hypot(dx, dy, dz) || 1e-6;
+    const sa = dx * tn[a * 3] + dy * tn[a * 3 + 1] + dz * tn[a * 3 + 2];
+    const sb = -(dx * tn[b * 3] + dy * tn[b * 3 + 1] + dz * tn[b * 3 + 2]);
+    const nn = tn[a * 3] * tn[b * 3] + tn[a * 3 + 1] * tn[b * 3 + 1] + tn[a * 3 + 2] * tn[b * 3 + 2];
+    const s = Math.min(1, Math.max(0, 1 - nn));
+    return sa > 0 && sb > 0 ? d * (1 + 30 * s) : d;
+  };
+
+  const lim = width * H;
+  const dist = new Float32Array(M).fill(Infinity);
+  const heap = [];
+  for (let t = 0; t < M; t++) {
+    if (fixed[t]) continue;
+    for (let k = 0; k < 3; k++) {
+      const o = nb[t * 3 + k];
+      if (o >= 0 && key[o] !== key[t]) {
+        dist[t] = 0;
+        heapPush(heap, [0, t]);
+        break;
+      }
+    }
+  }
+  while (heap.length) {
+    const [d, t] = heapPop(heap);
+    if (d > dist[t]) continue;
+    for (let k = 0; k < 3; k++) {
+      const o = nb[t * 3 + k];
+      if (o < 0 || fixed[o]) continue;
+      const nd = d + dist3(t, o);
+      if (nd <= lim && nd < dist[o]) {
+        dist[o] = nd;
+        heapPush(heap, [nd, o]);
+      }
+    }
+  }
+
+  const band = new Uint8Array(M);
+  for (let t = 0; t < M; t++) if (dist[t] < Infinity) band[t] = 1;
+  const cost = new Float32Array(M).fill(Infinity);
+  const lab = new Int32Array(M).fill(-1);
+  const heap2 = [];
+  for (let t = 0; t < M; t++) {
+    if (!band[t]) continue;
+    for (let k = 0; k < 3; k++) {
+      const o = nb[t * 3 + k];
+      if (o < 0 || band[o]) continue;
+      const c = edgeCost(o, t);
+      if (c < cost[t]) {
+        cost[t] = c;
+        lab[t] = key[o];
+        heapPush(heap2, [c, t, key[o]]);
+      }
+    }
+  }
+  while (heap2.length) {
+    const [c, t, l] = heapPop(heap2);
+    if (c > cost[t] || lab[t] !== l) continue;
+    for (let k = 0; k < 3; k++) {
+      const o = nb[t * 3 + k];
+      if (o < 0 || !band[o]) continue;
+      const nc = c + edgeCost(t, o);
+      if (nc < cost[o]) {
+        cost[o] = nc;
+        lab[o] = l;
+        heapPush(heap2, [nc, o, l]);
+      }
+    }
+  }
+  for (let t = 0; t < M; t++) if (band[t] && lab[t] >= 0) key[t] = lab[t];
+  applyKeys(key, keyList, M, fixed, tType, tSide);
+}
+
+function absorbSlices(comp, M, fixed, tType, tSide) {
+  const byComp = new Map();
+  for (let t = 0; t < M; t++) {
+    if (fixed[t]) continue;
+    const k = tType[t] + '|' + (tSide[t] || '');
+    let c = byComp.get(comp[t]);
+    if (!c) {
+      c = {n: 0, keys: new Map()};
+      byComp.set(comp[t], c);
+    }
+    c.n++;
+    c.keys.set(k, (c.keys.get(k) || 0) + 1);
+  }
+  const target = new Map();
+  for (const [ci, c] of byComp) {
+    let bk = null;
+    let bn = 0;
+    for (const [k, n] of c.keys) {
+      if (n > bn) {
+        bn = n;
+        bk = k;
+      }
+    }
+    const type = bk.split('|')[0];
+    if ((type === 'arm' || type === 'wing' || type === 'tail') && bn >= 0.6 * c.n) target.set(ci, bk);
+  }
+  for (let t = 0; t < M; t++) {
+    if (fixed[t]) continue;
+    const bk = target.get(comp[t]);
+    if (!bk) continue;
+    const ty = tType[t];
+    if (ty === 'torso' || ty === 'pelvis' || ty === 'neck') {
+      const [type, side] = bk.split('|');
+      tType[t] = type;
+      tSide[t] = side || null;
+    }
+  }
+}
+
+function refine(T, V, wd, comp, start, list, M, fixed, tType, tSide, tC, H, snap) {
+  absorbSlices(comp, M, fixed, tType, tSide);
+  cleanIslands(T, wd, start, list, M, fixed, tType, tSide, tC);
+  if (snap > 0) {
+    snapCreases(T, V, wd, M, fixed, tType, tSide, tC, H, snap);
+    cleanIslands(T, wd, start, list, M, fixed, tType, tSide, tC);
+  }
+}
+
+function cutLoops(T, wd, owner, M, partCount) {
+  const ids = wd.ids;
+  const cnt = wd.count;
+  const edges = new Map();
+  const eo = [];
+  const ec = [];
+  const em = [];
+  const slot = new Int32Array(M * 3).fill(-1);
+  for (let t = 0; t < M; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = ids[T[t * 3 + k]];
+      const b = ids[T[t * 3 + (k + 1) % 3]];
+      if (a === b) continue;
+      const key = a < b ? a * cnt + b : b * cnt + a;
+      let e = edges.get(key);
+      if (e === undefined) {
+        e = eo.length;
+        edges.set(key, e);
+        eo.push(owner[t]);
+        ec.push(1);
+        em.push(0);
+      } else {
+        ec[e]++;
+        if (eo[e] !== owner[t]) em[e] = 1;
+      }
+      slot[t * 3 + k] = e;
+    }
+  }
+  const from = Array.from({length: partCount}, () => []);
+  const to = Array.from({length: partCount}, () => []);
+  for (let t = 0; t < M; t++) {
+    for (let k = 0; k < 3; k++) {
+      const e = slot[t * 3 + k];
+      if (e < 0 || ec[e] !== 2 || !em[e]) continue;
+      from[owner[t]].push(ids[T[t * 3 + (k + 1) % 3]]);
+      to[owner[t]].push(ids[T[t * 3 + k]]);
+    }
+  }
+  const result = [];
+  for (let p = 0; p < partCount; p++) {
+    const loops = [];
+    const f = from[p];
+    const tt = to[p];
+    const byFrom = new Map();
+    f.forEach((v, i) => {
+      let l = byFrom.get(v);
+      if (!l) {
+        l = [];
+        byFrom.set(v, l);
+      }
+      l.push(i);
+    });
+    const used = new Uint8Array(f.length);
+    for (let i = 0; i < f.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const loop = [f[i]];
+      let cur = tt[i];
+      while (cur !== f[i]) {
+        loop.push(cur);
+        const l = byFrom.get(cur);
+        let nxt = -1;
+        if (l) for (const j of l) if (!used[j]) { nxt = j; break; }
+        if (nxt < 0) break;
+        used[nxt] = 1;
+        cur = tt[nxt];
+      }
+      if (loop.length >= 3) loops.push(loop);
+    }
+    result.push(loops);
+  }
+  return result;
+}
+
+function triangulate(P) {
+  const n = P.length;
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < n; i++) {
+    const a = P[i], b = P[(i + 1) % n];
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl;
+  ny /= nl;
+  nz /= nl;
+  const hx = Math.abs(nx) < 0.9 ? 1 : 0;
+  const hy = hx ? 0 : 1;
+  let ux = hy * nz, uy = -hx * nz, uz = hx * ny - hy * nx;
+  const ul = Math.hypot(ux, uy, uz) || 1;
+  ux /= ul;
+  uy /= ul;
+  uz /= ul;
+  const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+  const X = new Float64Array(n);
+  const Y = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    X[i] = P[i][0] * ux + P[i][1] * uy + P[i][2] * uz;
+    Y[i] = P[i][0] * vx + P[i][1] * vy + P[i][2] * vz;
+  }
+  const out = [];
+  const idx = [];
+  for (let i = 0; i < n; i++) idx.push(i);
+  let budget = 6e6;
+  while (idx.length > 3) {
+    const L = idx.length;
+    let found = false;
+    for (let i = 0; i < L && budget > 0; i++) {
+      const a = idx[(i + L - 1) % L], b = idx[i], c = idx[(i + 1) % L];
+      const cr = (X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]);
+      if (cr <= 1e-12) continue;
+      let inside = false;
+      for (let j = 0; j < L; j++) {
+        const q = idx[j];
+        if (q === a || q === b || q === c) continue;
+        budget--;
+        const d1 = (X[b] - X[a]) * (Y[q] - Y[a]) - (Y[b] - Y[a]) * (X[q] - X[a]);
+        const d2 = (X[c] - X[b]) * (Y[q] - Y[b]) - (Y[c] - Y[b]) * (X[q] - X[b]);
+        const d3 = (X[a] - X[c]) * (Y[q] - Y[c]) - (Y[a] - Y[c]) * (X[q] - X[c]);
+        if (d1 >= 0 && d2 >= 0 && d3 >= 0) {
+          inside = true;
+          break;
+        }
+      }
+      if (!inside) {
+        out.push(a, b, c);
+        idx.splice(i, 1);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      for (let i = 1; i + 1 < idx.length; i++) out.push(idx[0], idx[i], idx[i + 1]);
+      return out;
+    }
+  }
+  if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
+  return out;
+}
+
+const matColors = new Map();
+function materialColor(mat) {
+  if (matColors.has(mat)) return matColors.get(mat);
+  const c = new THREE.Color(0x8a8a8a);
+  if (mat && mat.color) c.copy(mat.color);
+  const img = mat && mat.map && mat.map.image;
+  if (img && img.width) {
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 8;
+      const cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0, 8, 8);
+      const d = cx.getImageData(0, 0, 8, 8).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 8) continue;
+        r += d[i];
+        g += d[i + 1];
+        b += d[i + 2];
+        n++;
+      }
+      if (n) c.multiply(new THREE.Color().setRGB(r / n / 255, g / n / 255, b / n / 255, THREE.SRGBColorSpace));
+    } catch (e) {
+    }
+  }
+  matColors.set(mat, c);
+  return c;
 }
 
 function analyze(D, P, fwdOpt) {
@@ -980,6 +1460,8 @@ function analyze(D, P, fwdOpt) {
     }
   }
 
+  refine(T, V, wd, comp, start, list, M, fixed, tType, tSide, tC, H, P.snap || 0);
+
   const bodyPts = [];
   for (let t = 0; t < M; t++) if (tType[t] === 'torso' || tType[t] === 'pelvis') bodyPts.push(t);
   const body = [0, 0.5 * H, 0];
@@ -1067,6 +1549,7 @@ function analyze(D, P, fwdOpt) {
     groups: out,
     tail,
     ctx: {fx, fz, rx, rz, H, f0, s0, body, tF, tS, tH},
+    wd,
     nameBased: labeled > 0
   };
 }
@@ -1118,6 +1601,7 @@ function disposePartsGroup() {
   for (const p of state.parts) {
     p.overlayMat.dispose();
     p.colorMat.dispose();
+    if (p.capMat) p.capMat.dispose();
   }
   scene.remove(state.world);
   state.world = null;
@@ -1168,6 +1652,14 @@ function buildParts(an, D) {
     part.centroid = cen;
     parts.push(part);
   }
+
+  const owner = new Int32Array(D.nT).fill(-1);
+  parts.forEach((p, pi) => {
+    for (const t of p.tris) owner[t] = pi;
+  });
+  const loopsByPart = an.wd ? cutLoops(T, an.wd, owner, D.nT, parts.length) : parts.map(() => []);
+  const rep = new Int32Array(an.wd ? an.wd.count : 0).fill(-1);
+  if (an.wd) for (let i = 0; i < D.nV; i++) if (rep[an.wd.ids[i]] < 0) rep[an.wd.ids[i]] = i;
 
   const find = (type, side, idx) => parts.find(p => p.type === type && (side === undefined || p.side === side) && (idx === undefined || p.idx === idx));
   const first = (...c) => c.find(Boolean) || null;
@@ -1265,7 +1757,7 @@ function buildParts(an, D) {
     p.body.position.set(0, 0, 0);
     p.group.add(p.body);
     p.overlayMat = new THREE.MeshBasicMaterial({color: HIGHLIGHT, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1});
-    p.colorMat = new THREE.MeshStandardMaterial({color: p.color, roughness: 0.62, metalness: 0.05});
+    p.colorMat = new THREE.MeshStandardMaterial({color: p.color, roughness: 0.62, metalness: 0.05, side: THREE.DoubleSide});
 
     const buckets = new Map();
     for (const t of p.tris) {
@@ -1327,6 +1819,35 @@ function buildParts(an, D) {
       mesh.userData.overlay = overlay;
       p.body.add(mesh);
       p.meshes.push(mesh);
+      if (!p.capSource || list.length > p.capSource.n) p.capSource = {mat: orig, n: list.length};
+    }
+
+    const capPos = [];
+    for (const loop of loopsByPart[parts.indexOf(p)]) {
+      const pts = loop.map(w => {
+        const r = rep[w] * 3;
+        return [V[r] - p.pivot.x, V[r + 1] - p.pivot.y, V[r + 2] - p.pivot.z];
+      });
+      const tri = triangulate(pts);
+      for (const i of tri) capPos.push(pts[i][0], pts[i][1], pts[i][2]);
+    }
+    if (capPos.length) {
+      const cgeo = new THREE.BufferGeometry();
+      cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capPos), 3));
+      cgeo.computeVertexNormals();
+      cgeo.computeBoundingSphere();
+      p.capMat = new THREE.MeshStandardMaterial({color: materialColor(p.capSource && p.capSource.mat), roughness: 0.85, metalness: 0, side: THREE.DoubleSide});
+      const cmesh = new THREE.Mesh(cgeo, p.capMat);
+      cmesh.userData.part = p;
+      cmesh.userData.orig = p.capMat;
+      const coverlay = new THREE.Mesh(cgeo, p.overlayMat);
+      coverlay.raycast = () => {};
+      coverlay.renderOrder = 2;
+      coverlay.visible = false;
+      cmesh.add(coverlay);
+      cmesh.userData.overlay = coverlay;
+      p.body.add(cmesh);
+      p.meshes.push(cmesh);
     }
 
     const marker = new THREE.Group();
