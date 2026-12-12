@@ -250,6 +250,7 @@ const DEFAULTS = {
   dorsalSens: 0.012,
   tailSegs: 0,
   rigMode: 1,
+  ballBulge: 0.25,
   snap: 0.05,
   limbSegs: 2,
   neckAuto: 1
@@ -266,6 +267,7 @@ const SLIDERS = [
   ['tailBack', 'Tail starts this far behind body', 0, 0.5, 0.01],
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
   ['rigMode', 'Split parts from the rig when there is one (0 = off)', 0, 1, 1],
+  ['ballBulge', 'Joint ball bulge past the cut (0 = flush)', 0, 0.8, 0.05],
   ['tailSegs', 'Tail segments (0 = auto, no rig only)', 0, 32, 1],
   ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
   ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005],
@@ -388,7 +390,6 @@ resize();
 (function loop() {
   requestAnimationFrame(loop);
   orbit.update();
-  if (poseChanged()) updateBlend();
   renderer.render(scene, camera);
 })();
 
@@ -1368,7 +1369,7 @@ function cutLoops(T, wd, owner, M, partCount) {
 // A cut opening is filled with an ellipsoid sized to the opening: its cross-section at the cut plane matches the
 // opening's outline, and its body sinks into the part like a ball joint. P is the opening's outline (local points),
 // away is a point inside the part so the dome can face outward.
-function makeBall(P, away) {
+function makeBall(P, away, bulge) {
   const n0 = P.length;
   if (n0 < 3) return null;
   let cx = 0, cy = 0, cz = 0;
@@ -1412,12 +1413,11 @@ function makeBall(P, away) {
   const e1 = [ux * cp + vx * sp, uy * cp + vy * sp, uz * cp + vz * sp];
   const e2 = [-ux * sp + vx * cp, -uy * sp + vy * cp, -uz * sp + vz * cp];
   const rho = Math.sqrt(a * b);
-  const C = rho * 1.05, d = 0.5 * C;
-  const k = 1 / Math.sqrt(1 - (d / C) * (d / C));
-  const A = a * k, B = b * k;
+  const C = Math.max(rho * bulge, 0.002 * rho), d = 0;
+  const A = a, B = b;
   const oc = [cx + e1[0] * o1 + e2[0] * o2, cy + e1[1] * o1 + e2[1] * o2, cz + e1[2] * o1 + e2[2] * o2];
   const ctr = [oc[0] - nx * d, oc[1] - ny * d, oc[2] - nz * d];
-  const slices = 18, stacks = 10, thMax = 2.2;
+  const slices = 18, stacks = 8, thMax = 1.9;
   const pos = [], nor = [], idx = [];
   for (let i = 0; i <= stacks; i++) {
     const th = thMax * i / stacks, st = Math.sin(th), ct = Math.cos(th);
@@ -2883,7 +2883,8 @@ function buildParts(an, D) {
         const r = rep[w] * 3;
         return [V[r] - px, V[r + 1] - py, V[r + 2] - pz];
       });
-      const bl = makeBall(full, away);
+      if (state.params.ballBulge === 0) continue;
+      const bl = makeBall(full, away, state.params.ballBulge == null ? 0.25 : state.params.ballBulge);
       if (!bl) continue;
       // rim samples carry the texture coordinates (and colours) the ball stretches from
       const st = Math.max(1, Math.floor(loop.length / 96));
@@ -2963,10 +2964,7 @@ function buildParts(an, D) {
   world.updateMatrixWorld(true);
   for (const p of parts) {
     p.rest = {pos: p.group.position.clone()};
-    p.restWorld = p.body.matrixWorld.clone();
-    p.restInv = p.restWorld.clone().invert();
   }
-  try { setupBlend(parts, H); } catch (e) { console.warn('Joint blending skipped', e); }
 
   scene.add(world);
   state.world = world;
@@ -2976,122 +2974,6 @@ function buildParts(an, D) {
   frame();
   renderPartList();
   return parts;
-}
-
-// Joint blending: vertices near a seam follow their neighbour part by up to half, fading smoothly to nothing, so a
-// moved or rotated part stays connected to its parent through a soft bend instead of showing a ripped edge.
-function setupBlend(parts, H) {
-  const idxOf = new Map(parts.map((q, i) => [q, i]));
-  const info = new Map();
-  const work = (X, Y, S, R, bb) => {
-    for (const m of X.meshes) {
-      const arr = m.geometry.attributes.position.array;
-      const nv = arr.length / 3;
-      let u = info.get(m);
-      if (!u) info.set(m, u = {w: new Float32Array(nv), p: new Int32Array(nv).fill(-1)});
-      const ox = X.pivot.x, oy = X.pivot.y, oz = X.pivot.z, R2 = R * R;
-      for (let i = 0; i < nv; i++) {
-        const x = arr[i * 3] + ox, y = arr[i * 3 + 1] + oy, z = arr[i * 3 + 2] + oz;
-        if (x < bb[0] - R || x > bb[3] + R || y < bb[1] - R || y > bb[4] + R || z < bb[2] - R || z > bb[5] + R) continue;
-        let bd = Infinity;
-        for (let j = 0; j < S.length; j += 3) {
-          const d = (x - S[j]) ** 2 + (y - S[j + 1]) ** 2 + (z - S[j + 2]) ** 2;
-          if (d < bd) bd = d;
-        }
-        if (bd >= R2) continue;
-        const t = Math.max(0, (Math.sqrt(bd) / R - 0.12) / 0.88);
-        const w = 0.5 * (1 - t * t * (3 - 2 * t));
-        if (w > u.w[i]) { u.w[i] = w; u.p[i] = idxOf.get(Y); }
-      }
-    }
-  };
-  for (const p of parts) {
-    if (!p.parent || !p.seam || p.seam.length < 3) continue;
-    const S = p.seam;
-    const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    let mx = 0, my = 0, mz = 0;
-    const n = S.length / 3;
-    for (let j = 0; j < S.length; j += 3) {
-      for (let k = 0; k < 3; k++) {
-        if (S[j + k] < bb[k]) bb[k] = S[j + k];
-        if (S[j + k] > bb[k + 3]) bb[k + 3] = S[j + k];
-      }
-      mx += S[j]; my += S[j + 1]; mz += S[j + 2];
-    }
-    mx /= n; my /= n; mz /= n;
-    let rr = 0;
-    for (let j = 0; j < S.length; j += 3) rr = Math.max(rr, Math.hypot(S[j] - mx, S[j + 1] - my, S[j + 2] - mz));
-    const R = Math.min(0.3 * H, Math.max(0.04 * H, 1.1 * rr + 0.02 * H));
-    work(p, p.parent, S, R, bb);
-    work(p.parent, p, S, R, bb);
-  }
-  for (const p of parts) {
-    const groups = [];
-    for (const m of p.meshes) {
-      const u = info.get(m);
-      if (!u) continue;
-      const arr = m.geometry.attributes.position.array;
-      const by = new Map();
-      for (let i = 0; i < u.p.length; i++) {
-        if (u.p[i] < 0) continue;
-        let g = by.get(u.p[i]);
-        if (!g) by.set(u.p[i], g = {partner: parts[u.p[i]], idx: [], w: []});
-        g.idx.push(i);
-        g.w.push(u.w[i]);
-      }
-      const list = [];
-      for (const g of by.values()) {
-        const rest = new Float32Array(g.idx.length * 3);
-        g.idx.forEach((v, k) => { rest[k * 3] = arr[v * 3]; rest[k * 3 + 1] = arr[v * 3 + 1]; rest[k * 3 + 2] = arr[v * 3 + 2]; });
-        list.push({partner: g.partner, idx: Int32Array.from(g.idx), w: Float32Array.from(g.w), rest});
-      }
-      if (list.length) {
-        m.userData.blend = list;
-        m.frustumCulled = false;
-        groups.push(m);
-      }
-    }
-    p.blendMeshes = groups;
-  }
-}
-
-const _ia = new THREE.Matrix4(), _K = new THREE.Matrix4();
-function updateBlend() {
-  state.world.updateMatrixWorld(true);
-  for (const p of state.parts) {
-    if (!p.blendMeshes || !p.blendMeshes.length) continue;
-    _ia.copy(p.body.matrixWorld).invert();
-    for (const m of p.blendMeshes) {
-      const arr = m.geometry.attributes.position.array;
-      for (const g of m.userData.blend) {
-        _K.copy(_ia).multiply(g.partner.body.matrixWorld).multiply(g.partner.restInv).multiply(p.restWorld);
-        const e = _K.elements, r = g.rest, w = g.w, ix = g.idx;
-        for (let k = 0; k < ix.length; k++) {
-          const x = r[k * 3], y = r[k * 3 + 1], z = r[k * 3 + 2], a = w[k], j = ix[k] * 3;
-          arr[j] = x + a * (e[0] * x + e[4] * y + e[8] * z + e[12] - x);
-          arr[j + 1] = y + a * (e[1] * x + e[5] * y + e[9] * z + e[13] - y);
-          arr[j + 2] = z + a * (e[2] * x + e[6] * y + e[10] * z + e[14] - z);
-        }
-      }
-      m.geometry.attributes.position.needsUpdate = true;
-    }
-  }
-}
-let poseSig = null;
-function poseChanged() {
-  const parts = state.parts;
-  if (!parts.length) return false;
-  state.world.updateMatrixWorld(true);
-  if (!poseSig || poseSig.length !== parts.length * 32) poseSig = new Float32Array(parts.length * 32);
-  let changed = false;
-  parts.forEach((p, i) => {
-    const a = p.group.matrix.elements, b = p.body.matrix.elements;
-    for (let k = 0; k < 16; k++) {
-      if (poseSig[i * 32 + k] !== a[k]) { poseSig[i * 32 + k] = a[k]; changed = true; }
-      if (poseSig[i * 32 + 16 + k] !== b[k]) { poseSig[i * 32 + 16 + k] = b[k]; changed = true; }
-    }
-  });
-  return changed;
 }
 
 function frame() {

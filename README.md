@@ -18,10 +18,6 @@ Blocky or kitbashed models (Roblox avatars, for example) are made of separate pi
 
 Models, Parts and Tune tabs live in the left panel; tools sit on the viewport and display options are in the Options menu.
 
-## Smooth joints
-
-Vertices near each seam follow the neighbouring part by up to half, fading out smoothly, so moving or rotating a part bends the area around its joint instead of leaving a ripped edge. Part geometry is indexed and cap building has a global time budget, and Tune → Performance (Auto / Always light / Full detail) controls how much work huge models get.
-
 ## Ball-joint fills
 
-Each cut opening is filled with an ellipsoid fitted to the opening's outline. It sinks into the part like a ball joint, and takes its texture coordinates (and vertex colours) from the nearest rim vertex, so the part's own texture is stretched over the ball. Balls are skipped in light mode.
+Parts stay rigid and are never deformed. Each cut opening is filled with a shallow ellipsoid dome fitted to the opening's outline, centred on the cut plane so it is exactly as wide as the opening and half sunk into the part (Tune → Joint ball bulge sets how far it rises, 0 = off), and takes its texture coordinates (and vertex colours) from the nearest rim vertex, so the part's own texture is stretched over the ball. Balls are skipped in light mode.
