@@ -232,7 +232,7 @@ const DEFAULTS = {
   armLow: 0.40,
   legTop: 0.45,
   footTop: 0.07,
-  jawFrac: 0.38,
+  jawFrac: 0.34,
   dorsalSens: 0.012,
   tailSegs: 3,
   snap: 0.05,
@@ -258,7 +258,7 @@ const SLIDERS = [
 ];
 
 const TYPE_NAME = {
-  head: 'Head', jaw_lower: 'Lower jaw', neck: 'Neck', torso: 'Torso', pelvis: 'Pelvis',
+  head: 'Head', jaw_lower: 'Lower jaw', neck: 'Neck', torso: 'Torso', pelvis: 'Waist',
   arm: 'Arm', leg: 'Leg', foot: 'Foot', tail: 'Tail', dorsal: 'Dorsal', wing: 'Wing'
 };
 const TYPE_ORDER = ['torso', 'pelvis', 'neck', 'head', 'jaw_lower', 'arm', 'wing', 'leg', 'foot', 'tail', 'dorsal'];
@@ -1359,11 +1359,13 @@ function analyze(D, P, fwdOpt) {
 
   let headStart = P.headStart;
   let neckStart = P.neckStart;
+  let neckFound = false;
   if (P.neckAuto) {
     const z = findNeck(V, nV, H, rx, rz);
     if (z) {
       headStart = z.head;
       neckStart = z.neck;
+      neckFound = true;
     }
   }
 
@@ -1621,14 +1623,16 @@ function analyze(D, P, fwdOpt) {
       const fl = percentile(fs, 0.03), fh = percentile(fs, 0.97);
       const mouth = findMouth(headTris, tH, tF, lo, hi, fl, fh);
       const cutH = mouth !== null ? mouth : lo + P.jawFrac * (hi - lo);
-      let jaw = headTris.filter(t => tH[t] < cutH && tF[t] > fl + 0.25 * (fh - fl));
+      let jaw = headTris.filter(t => tH[t] < cutH && tF[t] > fl + 0.3 * (fh - fl));
       if (jaw.length < Math.max(12, 0.03 * headTris.length)) {
         const wide = lo + Math.min(0.55, P.jawFrac + 0.15) * (hi - lo);
-        jaw = headTris.filter(t => tH[t] < wide && tF[t] > fl + 0.1 * (fh - fl));
+        jaw = headTris.filter(t => tH[t] < wide && tF[t] > fl + 0.2 * (fh - fl));
       }
       for (const t of jaw) tType[t] = 'jaw_lower';
-      for (let t = 0; t < M; t++) {
-        if (!fixed[t] && tType[t] === 'neck' && tF[t] > fl + 0.35 * (fh - fl) && tH[t] > neckStart) tType[t] = 'jaw_lower';
+      if (!neckFound) {
+        for (let t = 0; t < M; t++) {
+          if (!fixed[t] && tType[t] === 'neck' && tF[t] > fl + 0.35 * (fh - fl) && tH[t] > neckStart) tType[t] = 'jaw_lower';
+        }
       }
     }
   }
@@ -1753,8 +1757,9 @@ function analyze(D, P, fwdOpt) {
   };
 }
 
-function partLabel(g, tailSegs) {
+function partLabel(g, tailSegs, hasWaist) {
   let name = TYPE_NAME[g.type] || g.type;
+  if (g.type === 'torso' && hasWaist) name = 'Upper torso';
   if (g.type === 'arm' && g.idx > 0) name = ['Upper arm', 'Forearm', 'Hand'][g.idx - 1] || name;
   if (g.type === 'leg' && g.idx > 0) name = ['Thigh', 'Shin', 'Ankle'][g.idx - 1] || name;
   if (g.type === 'tail' && tailSegs > 1) name += ' ' + g.idx;
@@ -1827,7 +1832,7 @@ function buildParts(an, D) {
       type: g.type,
       side: g.side,
       idx: g.idx,
-      label: partLabel(g, tailSegs),
+      label: partLabel(g, tailSegs, an.groups.some(q => q.type === 'pelvis')),
       color: partColor(g),
       tris: g.tris,
       src: g.src[2] >= g.src[1] && g.src[2] >= g.src[0] ? 'name' : g.src[1] >= g.src[0] ? 'bone' : 'shape',
@@ -1869,8 +1874,10 @@ function buildParts(an, D) {
   for (const p of parts) {
     let parent = null;
     switch (p.type) {
-      case 'torso': break;
-      case 'pelvis':
+      case 'pelvis': break;
+      case 'torso':
+        parent = find('pelvis');
+        break;
       case 'neck':
       case 'wing':
         parent = find('torso');
@@ -1949,6 +1956,9 @@ function buildParts(an, D) {
         break;
       case 'dorsal':
         p.pivot = lowestAverage(pts, (x, y) => y, 0.2);
+        break;
+      case 'torso':
+        p.pivot = p.parent ? lowestAverage(pts, (x, y) => y, 0.12) : p.centroid.clone();
         break;
       default:
         p.pivot = p.centroid.clone();
