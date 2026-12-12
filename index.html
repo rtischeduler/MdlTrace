@@ -2404,7 +2404,7 @@ function openRims(tris, T, V, ids, count, uses) {
 }
 
 // A lid that starts exactly on the opening's own vertices and closes it, textured by mirror-repeating the donor patch.
-function makeLid(rim, patch) {
+function makeLid(rim, patch, bulge) {
   const n = rim.length;
   const c = [0, 1, 2].map(d => rim.reduce((s, p) => s + p[d], 0) / n);
   const radius = rim.reduce((s, p) => s + Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]), 0) / n;
@@ -2416,14 +2416,15 @@ function makeLid(rim, patch) {
   for (let i = 1; i <= n; i++) arc.push(arc[i - 1] + Math.hypot(...[0, 1, 2].map(d => rim[i % n][d] - rim[i - 1][d])));
   const pos = [], uv = [], idx = [];
   for (let r = 0; r < rings; r++) {
-    const f = 1 - r / rings;
+    const f = bulge ? Math.cos(Math.PI / 2 * r / rings) : 1 - r / rings;
+    const lift = bulge ? Math.sin(Math.PI / 2 * r / rings) : 0;
     for (let i = 0; i < n; i++) {
-      pos.push(...[0, 1, 2].map(d => c[d] + (rim[i][d] - c[d]) * f));
+      pos.push(...[0, 1, 2].map(d => c[d] + (rim[i][d] - c[d]) * f + (bulge ? bulge[d] * lift : 0)));
       if (h) uv.push(patch.u + h * wave(Math.min(arc[i], arc[n] - arc[i]) * scale), patch.v + h * wave(radius * (1 - f) * scale + 0.25));
     }
   }
   const mid = rings * n;
-  pos.push(...c);
+  pos.push(...c.map((v, d) => v + (bulge ? bulge[d] : 0)));
   if (h) uv.push(patch.u, patch.v);
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -2434,6 +2435,36 @@ function makeLid(rim, patch) {
     idx.push((rings - 1) * n + i, (rings - 1) * n + j, mid);
   }
   return {pos, idx, patch: h ? patch : null, uv: h ? uv : null};
+}
+
+// Irons the zigzag out of every cut line. Both parts share the result, so no gap can open between them. The second,
+// outward step of each pass keeps the outline from shrinking.
+function smoothSeams(parts, T, V, ids) {
+  const first = new Map(), at = new Map(), links = new Map(), done = new Set();
+  const link = (a, b) => { if (!links.has(a)) links.set(a, []); links.get(a).push(b); };
+  parts.forEach((p, pi) => {
+    for (const t of p.tris) for (let k = 0; k < 3; k++) {
+      const g = T[t * 3 + k], h = T[t * 3 + (k + 1) % 3], a = ids[g], b = ids[h];
+      if (a === b) continue;
+      at.set(a, g);
+      at.set(b, h);
+      const key = a < b ? a + ':' + b : b + ':' + a, owner = first.get(key);
+      if (owner === undefined) first.set(key, pi);
+      else if (owner !== pi && !done.has(key)) { done.add(key); link(a, b); link(b, a); }
+    }
+  });
+  const pos = new Map();
+  for (const w of links.keys()) pos.set(w, [V[at.get(w) * 3], V[at.get(w) * 3 + 1], V[at.get(w) * 3 + 2]]);
+  for (let pass = 0; pass < 24; pass++) {
+    const step = pass % 2 ? -0.53 : 0.5, next = [];
+    for (const [w, near] of links) {
+      if (near.length !== 2) continue;
+      const c = pos.get(w), a = pos.get(near[0]), b = pos.get(near[1]);
+      next.push([w, c.map((v, d) => v + step * ((a[d] + b[d]) / 2 - v))]);
+    }
+    for (const [w, q] of next) pos.set(w, q);
+  }
+  return pos;
 }
 
 function triangulate(P, B) {
@@ -3882,6 +3913,9 @@ function buildParts(an, D) {
     edgeUses.set(e, (edgeUses.get(e) || 0) + 1);
   }
 
+  const seam = an.wd ? smoothSeams(parts, T, V, an.wd.ids) : new Map();
+  const weldsOf = new Map(parts.filter(q => ['neck', 'head', 'toe'].includes(q.type)).map(q => [q, new Set(an.wd ? q.tris.flatMap(t => [0, 1, 2].map(k => an.wd.ids[T[t * 3 + k]])) : [])]));
+
   for (const p of parts) {
     p.group = new THREE.Group();
     p.group.name = p.label;
@@ -3894,7 +3928,6 @@ function buildParts(an, D) {
 
     // Ball joints for this part's cut openings; the jagged cut rim is also flattened onto a clean plane.
     const balls = [];
-    const rimMap = new Map();
     {
       const px = p.pivot.x, py = p.pivot.y, pz = p.pivot.z, pi = parts.indexOf(p);
       const cloud = new Float32Array(p.pts.length);
@@ -3936,24 +3969,31 @@ function buildParts(an, D) {
         containBall(bl, V, T, D.nT, px, py, pz);
         bl.patch = donorPatch(p.tris, T, V, tMesh, vOffset, meshes, [bl.plane.o[0] + px, bl.plane.o[1] + py, bl.plane.o[2] + pz], bl.plane.rho);
         balls.push(bl);
-        // trim: pull the rim vertices onto the cut plane so the edge is a clean ring instead of a zigzag
-        const {o, n, rho} = bl.plane;
-        for (const w of loop) {
-          const r = rep[w] * 3;
-          const x = V[r] - px, y = V[r + 1] - py, z = V[r + 2] - pz;
-          const d = (x - o[0]) * n[0] + (y - o[1]) * n[1] + (z - o[2]) * n[2];
-          if (Math.abs(d) <= 0.35 * rho && !rimMap.has(w)) rimMap.set(w, [x - d * n[0], y - d * n[1], z - d * n[2]]);
-        }
       }
     }
-
     let shared = null, seen = 0;
     if (an.wd) for (const loop of openRims(p.tris, T, V, an.wd.ids, an.wd.count, edgeUses).sort((x, y) => y.length - x.length)) {
-      const rim = loop.map(gv => rimMap.get(an.wd.ids[gv]) || [V[gv * 3] - p.pivot.x, V[gv * 3 + 1] - p.pivot.y, V[gv * 3 + 2] - p.pivot.z]);
+      const rim = loop.map(gv => {
+        const q = seam.get(an.wd.ids[gv]);
+        return q ? [q[0] - p.pivot.x, q[1] - p.pivot.y, q[2] - p.pivot.z] : [V[gv * 3] - p.pivot.x, V[gv * 3 + 1] - p.pivot.y, V[gv * 3 + 2] - p.pivot.z];
+      });
       const c = [0, 1, 2].map(d => loop.reduce((sum, gv) => sum + V[gv * 3 + d], 0) / loop.length);
       const radius = loop.reduce((sum, gv) => sum + Math.hypot(V[gv * 3] - c[0], V[gv * 3 + 1] - c[1], V[gv * 3 + 2] - c[2]), 0) / loop.length;
       if (seen++ < 8 || !shared) shared = donorPatch(p.tris, T, V, tMesh, vOffset, meshes, c, Math.max(radius, 1e-4));
-      balls.push(makeLid(rim, shared));
+      let bulge = null;
+      const child = [...weldsOf].find(([q, set]) => q.parent === p && loop.filter(gv => set.has(an.wd.ids[gv])).length > 0.5 * loop.length);
+      if (child && loop.length >= 6) {
+        const n = [0, 0, 0];
+        for (let i = 0; i < rim.length; i++) {
+          const a = rim[i], b = rim[(i + 1) % rim.length];
+          for (let d = 0; d < 3; d++) n[d] += (a[(d + 1) % 3] - b[(d + 1) % 3]) * (a[(d + 2) % 3] + b[(d + 2) % 3]);
+        }
+        const len = Math.hypot(n[0], n[1], n[2]);
+        const to = [child[0].centroid.x - c[0], child[0].centroid.y - c[1], child[0].centroid.z - c[2]];
+        const sign = n[0] * to[0] + n[1] * to[1] + n[2] * to[2] < 0 ? -1 : 1;
+        if (len > 1e-12) bulge = n.map(v => v / len * sign * 0.8 * radius);
+      }
+      balls.push(makeLid(rim, shared, bulge));
     }
 
     const buckets = new Map();
@@ -3992,10 +4032,10 @@ function buildParts(an, D) {
           if (gstamp[gv] !== st1) {
             gstamp[gv] = st1;
             gmap[gv] = i;
-            const rm = rimMap.size && an.wd ? rimMap.get(an.wd.ids[gv]) : null;
-            pos[i * 3] = rm ? rm[0] : V[gv * 3] - p.pivot.x;
-            pos[i * 3 + 1] = rm ? rm[1] : V[gv * 3 + 1] - p.pivot.y;
-            pos[i * 3 + 2] = rm ? rm[2] : V[gv * 3 + 2] - p.pivot.z;
+            const sm = an.wd ? seam.get(an.wd.ids[gv]) : null;
+            pos[i * 3] = (sm ? sm[0] : V[gv * 3]) - p.pivot.x;
+            pos[i * 3 + 1] = (sm ? sm[1] : V[gv * 3 + 1]) - p.pivot.y;
+            pos[i * 3 + 2] = (sm ? sm[2] : V[gv * 3 + 2]) - p.pivot.z;
             nor[i * 3] = N[gv * 3];
             nor[i * 3 + 1] = N[gv * 3 + 1];
             nor[i * 3 + 2] = N[gv * 3 + 2];
