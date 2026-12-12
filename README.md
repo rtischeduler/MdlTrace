@@ -23,3 +23,7 @@ Models, Parts and Tune tabs live in the left panel; tools sit on the viewport an
 Parts stay rigid and are never deformed. Each cut opening gets a shallow rounded ball joint that starts on the opening's outline and reaches a short way into the neighbouring part; any point that would cross the model's surface is pulled back inside. The texture is a real patch taken from next to the cut, mirror-repeated at the model's own density rather than stretched. Tune -> Joint ball reach sets how far it extends (0 = off). Balls are skipped in light mode.
 
 Leg or foot pieces that are separated from their leg by a gap and sit closer to the tail are given back to the tail.
+
+## Triangles
+
+Tune -> Triangles kept lowers the displayed triangle count (100% restores the original). Part borders are locked so cuts don't open, which limits how far some models can go. Joint balls are not reduced.

@@ -189,6 +189,11 @@ details[open]>summary{margin-bottom:8px}
           <p class="hint">Light mode skips seam caps and crease snapping so very complex models stay responsive.</p>
         </section>
         <section class="card">
+          <h2>Triangles</h2>
+          <div class="slider"><label for="triPct">Triangles kept</label><output id="triOut">100%</output><input id="triPct" type="range" min="5" max="100" step="5" value="100"></div>
+          <p class="hint" id="triNote">Load a model, then drag left to lower its triangle count.</p>
+        </section>
+        <section class="card">
           <h2>Detection tuning</h2>
           <div id="tuning" style="display:flex;flex-direction:column;gap:8px"></div>
           <button id="defaults" type="button">Restore defaults</button>
@@ -3143,6 +3148,7 @@ function buildParts(an, D) {
       const cmesh = new THREE.Mesh(cgeo, mat);
       cmesh.userData.part = p;
       cmesh.userData.orig = mat;
+      cmesh.userData.ball = true;
       const coverlay = new THREE.Mesh(cgeo, p.overlayMat);
       coverlay.raycast = () => {};
       coverlay.renderOrder = 2;
@@ -3185,8 +3191,54 @@ function buildParts(an, D) {
   applyJointVisibility();
   frame();
   renderPartList();
+  applyTriangles();
   return parts;
 }
+
+// Lowers the displayed triangle count. Only the index list changes, so UVs and colours stay put and 100% restores
+// the original exactly. Part borders are locked so cuts don't open up.
+const SIMPLIFIER = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_simplifier.module.js';
+let simplifier = null;
+async function applyTriangles() {
+  const pct = Number($('#triPct').value), note = $('#triNote');
+  $('#triOut').textContent = pct + '%';
+  if (!state.parts.length) return;
+  if (pct < 100 && !simplifier) {
+    try {
+      const lib = (await import(SIMPLIFIER)).MeshoptSimplifier;
+      await lib.ready;
+      simplifier = lib;
+    } catch (e) {
+      note.textContent = 'Could not load the triangle reducer. Check your connection and try again.';
+      return;
+    }
+    return applyTriangles();
+  }
+  let now = 0, all = 0;
+  for (const p of state.parts) for (const m of p.meshes) {
+    if (m.userData.ball) continue;
+    const g = m.geometry, full = m.userData.full || (m.userData.full = g.index);
+    let next = full;
+    if (pct < 100) {
+      const target = Math.max(1, Math.floor(full.count / 3 * pct / 100)) * 3;
+      const [idx] = simplifier.simplify(new Uint32Array(full.array), g.attributes.position.array, 3, target, 1, ['LockBorder']);
+      next = new THREE.BufferAttribute(idx, 1);
+    }
+    if (next !== g.index) {
+      g.dispose();
+      g.setIndex(next);
+    }
+    now += next.count / 3;
+    all += full.count / 3;
+  }
+  note.textContent = now.toLocaleString() + ' of ' + all.toLocaleString() + ' triangles shown. Part borders are kept, so some models stop short of the slider value.';
+}
+let triTimer = null;
+$('#triPct').addEventListener('input', () => {
+  $('#triOut').textContent = $('#triPct').value + '%';
+  clearTimeout(triTimer);
+  triTimer = setTimeout(applyTriangles, 150);
+});
 
 function frame() {
   if (!state.world) return;
