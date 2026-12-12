@@ -380,8 +380,17 @@ function tokens(name) {
   return String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).filter(Boolean);
 }
 
-function matchesKeyword(tok, kw) {
+// Common rig names that the plain keywords miss (Mixamo, Biped, VRM, Blender, Roblox, ...).
+const RIG_TOKENS = {
+  arm: ['upperarm', 'lowerarm', 'uparm', 'uarm', 'loarm', 'thumb', 'index', 'middle', 'pinky', 'pinkie', 'palm', 'collar'],
+  leg: ['upleg', 'upperleg', 'lowerleg', 'lowleg', 'uleg', 'loleg', 'hamstring'],
+  foot: ['toebase', 'toeend', 'footbase']
+};
+const RIG_SUFFIX = {arm: ['arm', 'hand'], leg: ['leg'], foot: ['foot']};
+
+function matchesKeyword(tok, kw, type) {
   if (tok === kw) return true;
+  if (type && tok.length > 4 && RIG_SUFFIX[type] && kw.length <= 4 && RIG_SUFFIX[type].some(x => x === kw && tok.endsWith(x))) return true;
   if (kw === 'jaw') return tok.includes('jaw');
   return kw.length >= 4 && tok.includes(kw);
 }
@@ -391,7 +400,7 @@ function nameLabel(name) {
   if (!toks.length) return null;
   let type = null;
   for (const [t, kws] of KEYWORDS) {
-    if (toks.some(tok => kws.some(kw => matchesKeyword(tok, kw)))) {
+    if (toks.some(tok => kws.some(kw => matchesKeyword(tok, kw, t)) || (RIG_TOKENS[t] && RIG_TOKENS[t].includes(tok)))) {
       type = t;
       break;
     }
@@ -401,8 +410,8 @@ function nameLabel(name) {
   }
   if (!type) return null;
   let side = null;
-  if (toks.some(t => t === 'l' || t === 'left' || t === 'lt')) side = 'L';
-  else if (toks.some(t => t === 'r' || t === 'right' || t === 'rt')) side = 'R';
+  if (toks.some(t => t === 'l' || t === 'left' || t === 'lt' || /^left./.test(t) || /.left$/.test(t))) side = 'L';
+  else if (toks.some(t => t === 'r' || t === 'right' || t === 'rt' || /^right./.test(t) || /.right$/.test(t))) side = 'R';
   return {type, side};
 }
 
@@ -496,17 +505,23 @@ function extract(source, upKey) {
       if (skinned) {
         const si = g.attributes.skinIndex;
         const sw = g.attributes.skinWeight;
-        let best = 0;
-        let bw = -1;
+        const votes = new Map();
+        let bestLab = null, bestW = 0;
         for (let k = 0; k < 4; k++) {
           const w = sw.getComponent(i, k);
-          if (w > bw) {
-            bw = w;
-            best = k;
+          if (w <= 0) continue;
+          const bone = m.skeleton.bones[si.getComponent(i, k)];
+          const lab = bone ? boneLabel(bone) : null;
+          if (!lab) continue;
+          const key = labelKey(lab);
+          const tot = (votes.get(key) || 0) + w;
+          votes.set(key, tot);
+          if (tot > bestW) {
+            bestW = tot;
+            bestLab = lab;
           }
         }
-        const bone = m.skeleton.bones[si.getComponent(i, best)];
-        if (bone) vLabel[vOffset[mi] + i] = boneLabel(bone);
+        vLabel[vOffset[mi] + i] = bestLab;
       }
     }
 
@@ -549,7 +564,18 @@ function extract(source, upKey) {
     V[i * 3 + 2] = (V[i * 3 + 2] - cz) * k;
   }
 
-  return {V, N, T, tMesh, tMat, hasN, vLabel, meshLabel, meshes, vOffset, nV, nT};
+  const rig = {bones: 0, named: 0};
+  const seenSk = new Set();
+  for (const m of meshes) {
+    if (!m.isSkinnedMesh || !m.skeleton || seenSk.has(m.skeleton)) continue;
+    seenSk.add(m.skeleton);
+    for (const b of m.skeleton.bones) {
+      rig.bones++;
+      if (boneLabel(b)) rig.named++;
+    }
+  }
+
+  return {V, N, T, tMesh, tMat, hasN, vLabel, meshLabel, meshes, vOffset, nV, nT, rig};
 }
 
 function weld(V) {
@@ -1364,14 +1390,15 @@ function analyze(D, P, fwdOpt) {
   let labeled = 0;
   const typeCount = new Map();
   for (let t = 0; t < M; t++) {
-    let lab = meshLabel[tMesh[t]];
-    let src = 2;
+    let lab = null;
+    let src = 1;
+    const a = vLabel[T[t * 3]], b = vLabel[T[t * 3 + 1]], c = vLabel[T[t * 3 + 2]];
+    if (a && (labelKey(a) === labelKey(b) || labelKey(a) === labelKey(c))) lab = a;
+    else if (b && labelKey(b) === labelKey(c)) lab = b;
+    else lab = a || b || c;
     if (!lab) {
-      const a = vLabel[T[t * 3]], b = vLabel[T[t * 3 + 1]], c = vLabel[T[t * 3 + 2]];
-      if (a && (labelKey(a) === labelKey(b) || labelKey(a) === labelKey(c))) lab = a;
-      else if (b && labelKey(b) === labelKey(c)) lab = b;
-      else lab = a || b || c;
-      src = 1;
+      lab = meshLabel[tMesh[t]];
+      src = 2;
     }
     if (lab) {
       tType[t] = lab.type;
@@ -2761,7 +2788,9 @@ function detect(first) {
     const parts = buildParts(an, state.data);
     const kinds = new Set(parts.map(p => p.type));
     const missing = ['head', 'jaw_lower', 'tail', 'dorsal'].filter(t => !kinds.has(t));
-    say(missing.length ? 'Not found: ' + missing.map(t => TYPE_NAME[t].toLowerCase()).join(', ') + '. Try the tuning sliders or orientation.' : '');
+    const rg = state.data.rig;
+    const rigNote = rg && rg.bones ? (rg.named >= 0.3 * rg.bones ? 'Rig found: used ' + rg.named + ' of ' + rg.bones + ' bones to find parts. ' : 'Rig found but only ' + rg.named + ' of ' + rg.bones + ' bone names were recognised, so shape detection filled in the rest. ') : '';
+    say(rigNote + (missing.length ? 'Not found: ' + missing.map(t => TYPE_NAME[t].toLowerCase()).join(', ') + '. Try the tuning sliders or orientation.' : ''));
     if (keepKey) select(parts.find(p => p.key === keepKey) || null);
     else select(null);
     if (state.tool === 'joint') syncGizmo();
