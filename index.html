@@ -5571,6 +5571,7 @@ const FPS = 30;
 const WALK_FIELDS = [
   ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2],
   ['stride', 'Stride (hip swing °)', 0, 60, 1, 28],
+  ['thigh', 'Thigh lift °', 0, 60, 1, 18],
   ['knee', 'Knee bend °', 0, 90, 1, 45],
   ['ankle', 'Ankle roll °', 0, 40, 1, 14],
   ['bob', 'Extra bounce', 0, 0.05, 0.002, 0],
@@ -5580,6 +5581,11 @@ const WALK_FIELDS = [
   ['armDrop', 'Arms lowered', 0, 1, 0.05, 0.6],
   ['armSwing', 'Arm swing °', 0, 60, 1, 18],
   ['elbow', 'Elbow bend °', 0, 90, 1, 20],
+  ['forearm', 'Forearm swing °', 0, 60, 1, 25],
+  ['wrist', 'Hand flap °', 0, 40, 1, 10],
+  ['fingers', 'Finger curl °', 0, 80, 1, 25],
+  ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0],
+  ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0],
   ['tail', 'Tail sway °', 0, 40, 1, 12],
   ['delay', 'Tail wave delay', 0, 0.3, 0.01, 0.1],
   ['nod', 'Head nod °', 0, 15, 0.5, 3],
@@ -5803,7 +5809,8 @@ function buildCycle(kind, w) {
     for (const p of state.parts) {
       const side = p.side === 'R' ? 1 : -1;
       const own = p.side === 'R' ? u + 0.5 : u;
-      const hip = w.stride * Math.cos(2 * Math.PI * own);
+      const lift = w.thigh * bump(own, 0.75, 0.16);
+      const hip = w.stride * Math.cos(2 * Math.PI * own) + lift;
       const flex = w.knee * (bump(own, 0.75, 0.13) + 0.2 * bump(own, 0.12, 0.08));
       let r = null;
       let axisUp = 0, axisRight = 0;
@@ -5840,8 +5847,8 @@ function buildCycle(kind, w) {
         const i = Math.max(1, p.idx);
         const phase = 2 * Math.PI * (u - i * w.delay);
         const amp = (walking ? w.tail : w.tail * 0.6) * (0.5 + i / tails) / Math.sqrt(tails);
-        axisUp = amp * Math.sin(phase);
-        axisRight = amp * 0.25 * Math.sin(2 * phase);
+        axisUp = amp * Math.sin(phase) + w.tailSide / tails;
+        axisRight = amp * 0.25 * Math.sin(2 * phase) - w.tailUp / tails;
       } else if (p.type === 'arm' || p.type === 'wing') {
         const {dir, world} = f.info.get(p);
         const first = !p.parent || p.parent.type !== p.type;
@@ -5851,9 +5858,19 @@ function buildCycle(kind, w) {
           r = about(right, walking ? side * w.armSwing * c1 : 2 * s1).multiply(drop);
         } else if (p.type === 'arm' && p.parent.type === 'arm' && p.parent.parent.type !== 'arm') {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
-          if (axis.lengthSq() > 1e-6) r = about(axis.normalize(), w.elbow * (walking ? 1 + 0.35 * side * c1 : 1));
+          if (axis.lengthSq() > 1e-6) r = about(axis.normalize(), walking ? w.elbow + w.forearm * (0.5 + 0.5 * side * c1) : w.elbow);
+        } else if (p.type === 'arm' && p.parent.type === 'arm' && p.parent.parent.type === 'arm' && !(p.parent.parent.parent && p.parent.parent.parent.type === 'arm')) {
+          const axis = new THREE.Vector3().crossVectors(dir, ahead);
+          if (axis.lengthSq() > 1e-6) r = about(axis.normalize(), walking ? w.wrist * -side * Math.cos(2 * Math.PI * u - 0.9) : 0);
         } else if (p.type === 'wing' && first) r = about(ahead, side * 5 * s1);
         if (r) r = world.clone().invert().multiply(r).multiply(world);
+      }
+      if (!r && p.type === 'finger' && walking && w.fingers) {
+        const {dir, world} = f.info.get(p);
+        const toward = dir.dot(ahead) > 0.9 ? up.clone().negate() : ahead;
+        const axis = new THREE.Vector3().crossVectors(dir, toward);
+        const ph = 2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0) - 0.4 * (p.idx % 10);
+        if (axis.lengthSq() > 1e-6) r = world.clone().invert().multiply(about(axis.normalize(), w.fingers * (0.55 + 0.45 * Math.sin(ph)))).multiply(world);
       }
       if (!r && (axisUp || axisRight)) {
         const {world} = f.info.get(p);
