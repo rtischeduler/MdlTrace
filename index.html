@@ -235,6 +235,7 @@ const DEFAULTS = {
   jawFrac: 0.34,
   dorsalSens: 0.012,
   tailSegs: 0,
+  rigMode: 1,
   snap: 0.05,
   limbSegs: 2,
   neckAuto: 1
@@ -250,7 +251,8 @@ const SLIDERS = [
   ['footTop', 'Feet: top height', 0.02, 0.2, 0.005],
   ['tailBack', 'Tail starts this far behind body', 0, 0.5, 0.01],
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
-  ['tailSegs', 'Tail segments (0 = auto from tail length)', 0, 32, 1],
+  ['rigMode', 'Split parts from the rig when there is one (0 = off)', 0, 1, 1],
+  ['tailSegs', 'Tail segments (0 = auto, no rig only)', 0, 32, 1],
   ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
   ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005],
   ['limbSegs', 'Arm and leg segments', 1, 6, 1],
@@ -449,6 +451,18 @@ function extract(source, upKey) {
   const tMat = new Uint16Array(nT);
   const hasN = [];
   const vLabel = new Array(nV).fill(null);
+  const vBone = new Int32Array(nV).fill(-1);
+  const bones = [];
+  const boneIds = new Map();
+  const boneId = b => {
+    if (boneIds.has(b)) return boneIds.get(b);
+    const id = bones.length;
+    boneIds.set(b, id);
+    bones.push(null);
+    const pid = b.parent && b.parent.isBone ? boneId(b.parent) : -1;
+    bones[id] = {name: b.name, parent: pid, obj: b, pos: [0, 0, 0]};
+    return id;
+  };
   const meshLabel = [];
   const boneCache = new Map();
   const v = new THREE.Vector3();
@@ -506,11 +520,16 @@ function extract(source, upKey) {
         const si = g.attributes.skinIndex;
         const sw = g.attributes.skinWeight;
         const votes = new Map();
+        let domW = 0, domB = -1;
         let bestLab = null, bestW = 0;
         for (let k = 0; k < 4; k++) {
           const w = sw.getComponent(i, k);
           if (w <= 0) continue;
           const bone = m.skeleton.bones[si.getComponent(i, k)];
+          if (bone && w > domW) {
+            domW = w;
+            domB = boneId(bone);
+          }
           const lab = bone ? boneLabel(bone) : null;
           if (!lab) continue;
           const key = labelKey(lab);
@@ -522,6 +541,7 @@ function extract(source, upKey) {
           }
         }
         vLabel[vOffset[mi] + i] = bestLab;
+        vBone[vOffset[mi] + i] = domB;
       }
     }
 
@@ -564,6 +584,12 @@ function extract(source, upKey) {
     V[i * 3 + 2] = (V[i * 3 + 2] - cz) * k;
   }
 
+  const wp = new THREE.Vector3();
+  for (const b of bones) {
+    b.obj.getWorldPosition(wp);
+    b.pos = [(wp.x - cx) * k, (wp.y - minY) * k, (wp.z - cz) * k];
+  }
+
   const rig = {bones: 0, named: 0};
   const seenSk = new Set();
   for (const m of meshes) {
@@ -575,7 +601,229 @@ function extract(source, upKey) {
     }
   }
 
-  return {V, N, T, tMesh, tMat, hasN, vLabel, meshLabel, meshes, vOffset, nV, nT, rig};
+  return {V, N, T, tMesh, tMat, hasN, vLabel, vBone, bones, meshLabel, meshes, vOffset, nV, nT, rig};
+}
+
+// Splits a skinned model from its skeleton alone: every triangle belongs to the bone that moves it most, tiny bones
+// fold into their parent, and the bone tree's shape (what branches off the waist, which way each branch goes, where
+// the arms leave the spine) decides what each part is. Bone names only break ties.
+function rigClassify(R) {
+  const {bones, tBone, tC, tS, M, H} = R;
+  const nb = bones.length;
+  if (!nb) return null;
+  const cnt = new Float64Array(nb);
+  let skinned = 0;
+  for (let t = 0; t < M; t++) if (tBone[t] >= 0) { cnt[tBone[t]]++; skinned++; }
+  if (skinned < 0.5 * M) return null;
+  const depth = new Int32Array(nb);
+  for (let i = 0; i < nb; i++) {
+    let d = 0, p = bones[i].parent;
+    while (p >= 0 && d < 2000) { d++; p = bones[p].parent; }
+    depth[i] = d;
+  }
+  const order = Array.from({length: nb}, (_, i) => i).sort((a, b) => depth[b] - depth[a]);
+  const thr = Math.max(6, Math.round((R.minFrac || 0.004) * M));
+  const acc = Float64Array.from(cnt);
+  const keep = new Uint8Array(nb);
+  const into = new Int32Array(nb).fill(-1);
+  for (const b of order) {
+    if (acc[b] >= thr) keep[b] = 1;
+    else if (bones[b].parent >= 0) { acc[bones[b].parent] += acc[b]; into[b] = bones[b].parent; }
+    else if (acc[b] > 0) keep[b] = 1;
+  }
+  const partOf = new Int32Array(nb).fill(-1);
+  for (let b = 0; b < nb; b++) {
+    let p = b, g = 0;
+    while (!keep[p] && into[p] >= 0 && g++ < 2000) p = into[p];
+    partOf[b] = keep[p] ? p : -1;
+  }
+  const kpar = new Int32Array(nb).fill(-1);
+  const kids = bones.map(() => []);
+  for (let b = 0; b < nb; b++) {
+    if (!keep[b]) continue;
+    let p = bones[b].parent, g = 0;
+    while (p >= 0 && !keep[p] && g++ < 2000) p = bones[p].parent;
+    kpar[b] = p >= 0 && keep[p] ? p : -1;
+    if (kpar[b] >= 0) kids[kpar[b]].push(b);
+  }
+  const sn = new Float64Array(nb), sy = new Float64Array(nb), ss = new Float64Array(nb);
+  const ylo = new Float64Array(nb).fill(Infinity), yhi = new Float64Array(nb).fill(-Infinity);
+  for (let t = 0; t < M; t++) {
+    if (tBone[t] < 0) continue;
+    const p = partOf[tBone[t]];
+    if (p < 0) continue;
+    const y = tC[t * 3 + 1];
+    sn[p]++;
+    sy[p] += y;
+    ss[p] += tS[t];
+    if (y < ylo[p]) ylo[p] = y;
+    if (y > yhi[p]) yhi[p] = y;
+  }
+  for (const b of order) {
+    const q = kpar[b];
+    if (!keep[b] || q < 0) continue;
+    sn[q] += sn[b];
+    sy[q] += sy[b];
+    ss[q] += ss[b];
+    if (ylo[b] < ylo[q]) ylo[q] = ylo[b];
+    if (yhi[b] > yhi[q]) yhi[q] = yhi[b];
+  }
+  const lat = b => sn[b] ? ss[b] / sn[b] : 0;
+  const cy = b => sn[b] ? sy[b] / sn[b] : 0;
+  const lab = b => { const l = nameLabel(bones[b].name); return l ? l.type : null; };
+  const sideOf = path => {
+    for (const n of path) { const l = nameLabel(bones[n].name); if (l && l.side) return l.side; }
+    return lat(path[0]) >= 0 ? 'R' : 'L';
+  };
+
+  let main = -1;
+  for (let b = 0; b < nb; b++) if (keep[b] && kpar[b] < 0 && (main < 0 || sn[b] > sn[main])) main = b;
+  if (main < 0) return null;
+  let pel = main;
+  while (kids[pel].length === 1 && acc[pel] < 0.03 * M) pel = kids[pel][0];
+  if (kids[pel].length < 2) return null;
+  const py = bones[pel].pos[1];
+
+  const asg = new Array(nb).fill(null);
+  const setSub = (n, info) => {
+    if (asg[n]) return;
+    asg[n] = info;
+    for (const k of kids[n]) setSub(k, info);
+  };
+  const pelInfo = {type: 'pelvis', side: null, idx: -1};
+  for (let n = pel; n >= 0; n = kpar[n]) asg[n] = pelInfo;
+
+  let spine = -1, bestHigh = py + 0.08 * H;
+  for (const c of kids[pel]) if (yhi[c] > bestHigh) { bestHigh = yhi[c]; spine = c; }
+  if (spine < 0) return null;
+  const legs = [], cands = [];
+  for (const c of kids[pel]) {
+    if (c === spine) continue;
+    if (ylo[c] < py - 0.12 * H || cy(c) < py - 0.05 * H) legs.push(c);
+    else cands.push(c);
+  }
+  let tail = -1;
+  for (const c of cands) if (tail < 0 || sn[c] > sn[tail]) tail = c;
+  for (const c of cands) if (c !== tail) setSub(c, pelInfo);
+
+  const chain = [];
+  const branches = [];
+  for (let node = spine; node >= 0;) {
+    chain.push(node);
+    const ks = kids[node];
+    if (!ks.length) { branches.push([]); break; }
+    // A node whose children are all small end bones (jaw, horns, eyes) is the head: stop the spine here.
+    if (chain.length >= 2 && ks.every(c => !kids[c].length) && (ks.length >= 2 || sn[ks[0]] < 0.9 * acc[node])) { branches.push(ks); break; }
+    let top = -1, bs = Infinity;
+    for (const c of ks) {
+      const sc = Math.abs(lat(c)) - 0.0001 * yhi[c];
+      if (sc < bs) { bs = sc; top = c; }
+    }
+    branches.push(ks.filter(c => c !== top));
+    node = top;
+  }
+  if (chain.length < 3) return null;
+  const isLat = c => Math.abs(lat(c)) > 0.025;
+  let shoulder = -1;
+  chain.forEach((n, i) => { if (shoulder < 0 && branches[i].some(c => isLat(c) && lab(c) !== 'dorsal')) shoulder = i; });
+  let headIdx = chain.findIndex(n => lab(n) === 'head');
+  if (headIdx < 0) headIdx = chain.length - 1;
+  const chainType = chain.map((n, j) => {
+    if (j >= headIdx) return 'head';
+    if (lab(n) === 'neck' || (shoulder >= 0 && j > shoulder) || (shoulder < 0 && j === headIdx - 1 && headIdx >= 2)) return 'neck';
+    return 'torso';
+  });
+  chain.forEach((n, j) => { asg[n] = {type: chainType[j], side: null, idx: -1}; });
+
+  const headInfo = {type: 'head', side: null, idx: -1};
+  const jawInfo = {type: 'jaw_lower', side: null, idx: -1};
+  const headKids = [];
+  for (let j = headIdx; j < chain.length; j++) for (const c of branches[j]) headKids.push(c);
+  const headCy = cy(chain[headIdx]);
+  let jaw = headKids.find(c => lab(c) === 'jaw_lower') ?? -1;
+  if (jaw < 0) {
+    for (const c of headKids) if (cy(c) < headCy - 0.005 * H && (jaw < 0 || cy(c) < cy(jaw))) jaw = c;
+  }
+  for (const c of headKids) setSub(c, c === jaw ? jawInfo : headInfo);
+
+  const limb = (c, type) => {
+    const path = [c];
+    for (let cur = c; ;) {
+      const ks = kids[cur];
+      if (!ks.length) break;
+      let tot = 0, bi = -1;
+      for (const k of ks) { tot += sn[k]; if (bi < 0 || sn[k] > sn[bi]) bi = k; }
+      if (ks.length > 1 && sn[bi] < 0.7 * tot) break;
+      path.push(bi);
+      cur = bi;
+    }
+    const side = sideOf(path);
+    let footAt = -1;
+    if (type === 'leg') {
+      footAt = path.findIndex(n => lab(n) === 'foot');
+      if (footAt < 0 && path.length >= 3) footAt = path.length - 1;
+    }
+    const n = footAt >= 0 ? footAt : path.length;
+    const infos = path.map((p, pi) => pi >= n ? {type: 'foot', side, idx: -1} : {type, side, idx: n === 1 ? -1 : pi + 1});
+    path.forEach((p, pi) => { asg[p] = infos[pi]; });
+    path.forEach((p, pi) => { for (const k of kids[p]) if (k !== path[pi + 1]) setSub(k, infos[pi]); });
+  };
+  chain.forEach((n, i) => {
+    if (i >= headIdx) return;
+    for (const c of branches[i]) {
+      const hl = lab(c);
+      if (hl === 'wing') limb(c, 'wing');
+      else if (hl === 'dorsal') setSub(c, {type: 'dorsal', side: null, idx: -1});
+      else if (isLat(c)) limb(c, 'arm');
+      else setSub(c, asg[n]);
+    }
+  });
+  for (const c of legs) limb(c, 'leg');
+
+  let tailInfo = null;
+  if (tail >= 0) {
+    const tp = [tail];
+    for (let cur = tail; ;) {
+      const ks = kids[cur];
+      if (!ks.length) break;
+      let bi = ks[0];
+      for (const k of ks) if (sn[k] > sn[bi]) bi = k;
+      tp.push(bi);
+      cur = bi;
+    }
+    const infos = tp.map((p, pi) => ({type: 'tail', side: null, idx: Math.min(pi + 1, 40)}));
+    tp.forEach((p, pi) => { asg[p] = infos[pi]; });
+    tp.forEach((p, pi) => { for (const k of kids[p]) if (k !== tp[pi + 1]) setSub(k, infos[pi]); });
+    const a = bones[tp[0]].pos, z = bones[tp[tp.length - 1]].pos;
+    const len = Math.hypot(z[0] - a[0], z[1] - a[1], z[2] - a[2]);
+    tailInfo = {segs: Math.min(tp.length, 40), base: a, dir: len > 1e-6 ? [(z[0] - a[0]) / len, (z[1] - a[1]) / len, (z[2] - a[2]) / len] : [0, 0, -1], len};
+  }
+  for (let i = order.length - 1; i >= 0; i--) {
+    const b = order[i];
+    if (keep[b] && !asg[b]) asg[b] = (kpar[b] >= 0 && asg[kpar[b]]) || pelInfo;
+  }
+
+  const keyOf = f => f.type + '|' + (f.side || '') + '|' + (['tail', 'dorsal', 'arm', 'leg'].includes(f.type) ? f.idx : -1);
+  const pivots = new Map();
+  const pivDepth = new Map();
+  for (let b = 0; b < nb; b++) {
+    if (!keep[b] || !asg[b]) continue;
+    const k = keyOf(asg[b]);
+    if (!pivDepth.has(k) || depth[b] < pivDepth.get(k)) { pivDepth.set(k, depth[b]); pivots.set(k, bones[b].pos.slice()); }
+  }
+  const tType = new Array(M).fill(null), tSide = new Array(M).fill(null), tIdx = new Int16Array(M).fill(-1);
+  for (let t = 0; t < M; t++) {
+    if (tBone[t] < 0) continue;
+    const p = partOf[tBone[t]];
+    const f = p >= 0 ? asg[p] : null;
+    if (!f) continue;
+    tType[t] = f.type;
+    tSide[t] = f.side;
+    tIdx[t] = f.idx;
+  }
+  const log = [];
+  for (let b = 0; b < nb; b++) if (keep[b] && asg[b]) log.push(bones[b].name + ' -> ' + keyOf(asg[b]));
+  return {tType, tSide, tIdx, tail: tailInfo, pivots, log, kept: log.length};
 }
 
 function weld(V) {
@@ -1421,6 +1669,28 @@ function analyze(D, P, fwdOpt) {
     }
   }
 
+  let rigRes = null;
+  if (P.rigMode && D.bones && D.bones.length) {
+    const tBone = new Int32Array(M).fill(-1);
+    const vb = D.vBone;
+    for (let t = 0; t < M; t++) {
+      const a = vb[T[t * 3]], b = vb[T[t * 3 + 1]], c = vb[T[t * 3 + 2]];
+      tBone[t] = a >= 0 && (a === b || a === c) ? a : b >= 0 && b === c ? b : a >= 0 ? a : b >= 0 ? b : c;
+    }
+    rigRes = rigClassify({bones: D.bones, tBone, tC, tS, M, H, minFrac: 0.004});
+    if (rigRes) {
+      for (let t = 0; t < M; t++) {
+        if (!rigRes.tType[t]) continue;
+        tType[t] = rigRes.tType[t];
+        tSide[t] = rigRes.tSide[t];
+        tIdx[t] = rigRes.tIdx[t];
+        tSrc[t] = 1;
+        if (!fixed[t]) labeled++;
+        fixed[t] = 1;
+      }
+    }
+  }
+
   let headStart = P.headStart;
   let neckStart = P.neckStart;
   let neckFound = false;
@@ -1721,7 +1991,10 @@ function analyze(D, P, fwdOpt) {
   let tail = null;
   const tailTris = [];
   for (let t = 0; t < M; t++) if (tType[t] === 'tail') tailTris.push(t);
-  if (tailTris.length) {
+  if (rigRes) {
+    const rt = rigRes.tail;
+    if (rt) tail = {base: new THREE.Vector3(...rt.base), dir: new THREE.Vector3(...rt.dir), len: rt.len, segs: rt.segs};
+  } else if (tailTris.length) {
     const dist = tailTris.map(t => Math.hypot(tC[t * 3] - body[0], tC[t * 3 + 1] - body[1], tC[t * 3 + 2] - body[2]));
     const thr = percentile(dist, 0.08);
     const B = [0, 0, 0];
@@ -1793,7 +2066,7 @@ function analyze(D, P, fwdOpt) {
 
   const limbs = {};
   const limbN = Math.round(P.limbSegs || 1);
-  if (limbN > 1) {
+  if (limbN > 1 && !rigRes) {
     const byLimb = new Map();
     for (let t = 0; t < M; t++) {
       if (tType[t] !== 'arm' && tType[t] !== 'leg') continue;
@@ -1864,7 +2137,10 @@ function analyze(D, P, fwdOpt) {
     ctx: {fx, fz, rx, rz, H, f0, s0, body, tF, tS, tH},
     wd,
     limbs,
-    nameBased: labeled > 0
+    nameBased: labeled > 0,
+    rigUsed: !!rigRes,
+    rigPivot: rigRes ? rigRes.pivots : null,
+    rigLog: rigRes ? rigRes.log : null
   };
 }
 
@@ -2105,6 +2381,13 @@ function buildParts(an, D) {
         }
       }
       if (n >= 3) p.pivot = sum.divideScalar(n);
+    }
+  }
+
+  if (an.rigPivot) {
+    for (const p of parts) {
+      const rp = an.rigPivot.get(p.key);
+      if (rp) p.pivot = new THREE.Vector3(rp[0], rp[1], rp[2]);
     }
   }
 
@@ -2789,7 +3072,8 @@ function detect(first) {
     const kinds = new Set(parts.map(p => p.type));
     const missing = ['head', 'jaw_lower', 'tail', 'dorsal'].filter(t => !kinds.has(t));
     const rg = state.data.rig;
-    const rigNote = rg && rg.bones ? (rg.named >= 0.3 * rg.bones ? 'Rig found: used ' + rg.named + ' of ' + rg.bones + ' bones to find parts. ' : 'Rig found but only ' + rg.named + ' of ' + rg.bones + ' bone names were recognised, so shape detection filled in the rest. ') : '';
+    if (an.rigLog) console.info('Rig split:\n' + an.rigLog.join('\n'));
+    const rigNote = an.rigUsed ? 'Split from the rig into ' + parts.length + ' parts (' + state.data.rig.bones + ' bones). ' : rg && rg.bones ? (rg.named >= 0.3 * rg.bones ? 'Rig found: used ' + rg.named + ' of ' + rg.bones + ' bones to find parts. ' : 'Rig found but only ' + rg.named + ' of ' + rg.bones + ' bone names were recognised, so shape detection filled in the rest. ') : '';
     say(rigNote + (missing.length ? 'Not found: ' + missing.map(t => TYPE_NAME[t].toLowerCase()).join(', ') + '. Try the tuning sliders or orientation.' : ''));
     if (keepKey) select(parts.find(p => p.key === keepKey) || null);
     else select(null);
