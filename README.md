@@ -31,3 +31,5 @@ Tune -> Triangles kept lowers the displayed triangle count (100% restores the or
 ## T-pose
 
 Rigged models have their arms (out), legs (down) and tail (back) straightened on load; head, neck and body keep their pose. Turn it off with Options -> T-pose rigs.
+
+A side branch off the tail that mirrors the other thigh (opposite side, similar size and height, reaching down) is treated as a thigh and hung off the waist like the other one, and the tail never follows a branch that plunges to the floor, so T-posing keeps the tail running back.
