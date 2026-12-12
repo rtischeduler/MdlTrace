@@ -5600,7 +5600,7 @@ const WALK_FIELDS = [
   ['armIn', 'Arms rotated inward °', -30, 60, 1, 0, ALLK],
   ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0, ALLK],
   ['spread', 'Legs outward °', -10, 40, 1, 0, ALLK],
-  ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'stomp', 'whip']],
+  ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'whip']],
   ['look', 'Head and neck look up °', -40, 40, 1, 0],
   ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, ALLK],
   ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0, ALLK],
@@ -5614,20 +5614,24 @@ const WALK_FIELDS = [
   ['jaw', 'Jaw movement °', 0, 30, 1, 4],
   ['keys', 'Keyframes per cycle', 8, 32, 1, 16, true],
   ['bCycle', 'Bite seconds', 1, 4, 0.05, 2, ['bite']],
-  ['bBack', 'Lean back °', 0, 30, 1, 8, ['bite']],
-  ['bFwd', 'Lean forward °', 0, 40, 1, 14, ['bite']],
+  ['bBack', 'Lean back °', 0, 30, 1, 10, ['bite']],
+  ['bFwd', 'Lean forward °', 0, 40, 1, 22, ['bite']],
   ['bNeck', 'Neck lean share', 0, 1.5, 0.05, 0.8, ['bite']],
-  ['bSnap', 'Bite snap speed (smaller = faster)', 0.04, 0.3, 0.01, 0.1, ['bite']],
+  ['bSnap', 'Bite strike time (smaller = faster)', 0.1, 0.35, 0.01, 0.2, ['bite']],
   ['bJaw', 'Jaw opening °', 5, 60, 1, 35, ['bite']],
   ['bLunge', 'Body lunge forward', 0, 0.08, 0.002, 0.02, ['bite']],
-  ['sCycle', 'Seconds per stomp', 1, 4, 0.05, 1.8, ['stomp']],
+  ['sCycle', 'Seconds per stomp', 1, 4, 0.05, 2, ['stomp']],
   ['sSide', 'Stomp leg (-1 left, 0 both, 1 right)', -1, 1, 1, 0, ['stomp']],
-  ['sLift', 'Thigh lift °', 10, 80, 1, 45, ['stomp']],
+  ['sLift', 'Thigh lift °', 10, 80, 1, 50, ['stomp']],
   ['sKnee', 'Knee bend °', 10, 120, 1, 70, ['stomp']],
-  ['sForward', 'Stomp reach forward °', 0, 40, 1, 14, ['stomp']],
-  ['sLean', 'Lean toward stomp °', 0, 25, 1, 8, ['stomp']],
+  ['sForward', 'Stomp reach forward °', 0, 40, 1, 22, ['stomp']],
+  ['sLean', 'Lean toward stomp °', 0, 25, 1, 12, ['stomp']],
   ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
   ['sImpact', 'Body dip on impact', 0, 0.03, 0.001, 0.01, ['stomp']],
+  ['sOut', 'Stomp lunge outward °', 0, 45, 1, 20, ['stomp']],
+  ['sLunge', 'Stomp body lunge', 0, 0.08, 0.002, 0.025, ['stomp']],
+  ['wLean', 'Upper body lean °', 0, 40, 1, 14, ['whip']],
+  ['wSway', 'Upper body sway °', 0, 25, 1, 8, ['whip']],
   ['wCycle', 'Tail whip seconds', 1, 5, 0.05, 2.4, ['whip']],
   ['wWind', 'Wind-up turn back °', 0, 90, 1, 40, ['whip']],
   ['wCurl', 'Tail curve while whipping °', 0, 160, 1, 80, ['whip']],
@@ -5834,6 +5838,45 @@ function legOrder(p) {
   return n;
 }
 
+// Bends any leg that would sink (thigh forward, knee back, foot kept level) until its sole rests on the floor,
+// so the body height never has to follow the feet.
+function plantLegs(parts, y, f) {
+  const xAxis = new THREE.Vector3();
+  for (const side of ['L', 'R']) {
+    const samples = f.samples.filter(q => q.side === side);
+    const legs = state.parts.filter(p => (p.type === 'leg' || p.type === 'foot') && p.side === side);
+    const thigh = legs.find(p => p.type === 'leg' && legOrder(p) === 0);
+    const knee = legs.find(p => p.type === 'leg' && legOrder(p) === 1);
+    if (!samples.length || !thigh || !knee) continue;
+    const sinking = () => lowest(samples) + y < f.floor - 0.0005 * f.H;
+    setPose(parts);
+    if (!sinking()) continue;
+    const at = p => p.group.getWorldPosition(new THREE.Vector3());
+    const foot = legs.find(p => p.type === 'foot');
+    const ratio = foot ? Math.max(0.5, Math.min(2, at(thigh).distanceTo(at(knee)) / Math.max(1e-6, at(knee).distanceTo(at(foot))))) : 1.1;
+    const base = new Map(legs.map(p => [p, new THREE.Quaternion().fromArray((parts[p.key] && parts[p.key].q) || [0, 0, 0, 1])]));
+    const bend = b => {
+      for (const p of legs) {
+        const a = p === thigh ? b : p === knee ? -b * (1 + ratio) : p.type === 'foot' ? b * ratio : 0;
+        if (!a) continue;
+        const {world} = f.info.get(p);
+        xAxis.copy(f.right).applyQuaternion(world.clone().invert());
+        const q = base.get(p).clone().multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, a * Math.PI / 180));
+        parts[p.key] = {...parts[p.key], q: q.toArray()};
+      }
+      setPose(parts);
+    };
+    let lo = 0, hi = 60;
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2;
+      bend(mid);
+      if (sinking()) lo = mid; else hi = mid;
+    }
+    bend(hi);
+  }
+  setPose(parts);
+}
+
 function buildCycle(kind, w) {
   const f = motionFrame();
   const {up, ahead, right} = f;
@@ -5880,7 +5923,9 @@ function buildCycle(kind, w) {
     legRatio.set(p.side, r);
   }
   const keys = [];
-  for (let n = 0; n < count; n++) {
+  // The walk runs twice: first to find the one body height every stride can reach, then to build the keys at it.
+  let steady = Infinity;
+  for (let pass = walking && w.ground && f.samples.length ? 0 : 1; pass < 2; pass++) for (let n = 0; n < count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
     const u = t / length;
     const c1 = Math.cos(2 * Math.PI * u), s1 = Math.sin(2 * Math.PI * u), c2 = Math.cos(4 * Math.PI * u);
@@ -5984,9 +6029,15 @@ function buildCycle(kind, w) {
     }
     setPose(parts);
     let y = 0, x = 0;
+    if (pass === 0) {
+      steady = Math.min(steady, f.floor - lowest(f.samples));
+      continue;
+    }
     if (w.ground && f.samples.length) {
-      const planted = walking ? f.samples.filter(q => bump(q.side === 'R' ? u + 0.5 : u, 0.75, 0.2) < 0.35) : f.samples;
-      y = f.floor - lowest(planted.length ? planted : f.samples);
+      if (walking) {
+        y = steady;
+        plantLegs(parts, y, f);
+      } else y = f.floor - lowest(f.samples);
     }
     y += w.height * f.H;
     if (walking) {
@@ -6090,7 +6141,7 @@ function buildAction(kind, w) {
   const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
   const stomps = w.sSide === 0 ? 2 : 1;
   const length = kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sCycle * stomps : w.wCycle;
-  const count = kind === 'bite' ? 40 : kind === 'stomp' ? 32 * stomps : 48;
+  const count = kind === 'bite' ? 40 : kind === 'stomp' ? 40 * stomps : 48;
   const T0 = 0.14, T1 = 0.84;
   const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
   let vmax = 1e-6;
@@ -6101,42 +6152,49 @@ function buildAction(kind, w) {
     const u = t / length;
     const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
+    let torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0;
     if (kind === 'bite') {
-      const t1 = 0.35, t2 = 0.42, t3 = t2 + w.bSnap, t4 = t3 + 0.08;
-      const lean = u < t1 ? -w.bBack * sm(u / t1) : u < t2 ? -w.bBack : u < t3 ? -w.bBack + (w.bBack + w.bFwd) * sm((u - t2) / w.bSnap) : u < t4 ? w.bFwd : w.bFwd * (1 - sm((u - t4) / (1 - t4)));
+      // Rear back, drive through, settle. Neck and head trail the chest slightly so the motion flows upward.
+      const strike = Math.max(0.1, w.bSnap), t1 = 0.36, t2 = t1 + strike + 0.06;
+      const leanAt = x => x < t1 ? -w.bBack * sm5(x / t1) : x < t2 ? -w.bBack + (w.bBack + w.bFwd) * sm((x - t1) / (t2 - t1)) : w.bFwd * (1 - sm((x - t2 - 0.04) / (0.96 - t2)));
+      const lean = leanAt(u), neck = leanAt(u - 0.025), head = leanAt(u - 0.05);
       torsoP = -lean / nTorso;
-      neckP = -lean * w.bNeck / nNeck;
-      headP = 0.25 * lean;
-      const k = 0.6 * w.bSnap;
-      const open = u < t2 ? 0.7 * sm(u / t1) : u < t2 + k ? 0.7 + 0.3 * sm((u - t2) / k) : u < t3 + 0.03 ? 1 - sm((u - t2 - k) / (t3 + 0.03 - t2 - k)) : 0;
-      jaw = w.bJaw * open;
+      neckP = -neck * w.bNeck / nNeck;
+      headP = 0.25 * head;
+      jaw = w.bJaw * sm((u - 0.12) / 0.34) * (1 - sm((u - t1 - 0.45 * strike) / (0.75 * strike)));
       const g = w.bFwd > 0 ? Math.max(0, lean) / w.bFwd : 0;
+      headR = 5 * Math.sin(Math.PI * clamp01((u - t1) / (1 - t1))) ** 2;
       shiftZ = w.bLunge * f.H * g;
       const back = Math.atan2(shiftZ, 0.45 * f.H) / rad;
-      legs.L.thigh -= back; legs.R.thigh -= back;
+      legs.L.thigh += 6 * g - back; legs.R.thigh += 6 * g - back;
+      legs.L.shin += 12 * g; legs.R.shin += 12 * g;
     } else if (kind === 'stomp') {
+      // Shift weight, lift high, lunge out and slam down, hold, then pick the foot back up.
       const k = Math.min(stomps - 1, Math.floor(u * stomps)), us = u * stomps - k;
       const side = stomps === 2 ? (k === 0 ? 'L' : 'R') : (w.sSide < 0 ? 'L' : 'R');
-      const ramp = (x, a, b, v0, v1) => v0 + (v1 - v0) * sm((x - a) / (b - a));
-      let L, R;
-      if (us < 0.30) { L = ramp(us, 0, 0.30, 0, 1); R = 0; }
-      else if (us < 0.42) { L = 1; R = 0; }
-      else if (us < 0.50) { L = ramp(us, 0.42, 0.50, 1, 0); R = ramp(us, 0.42, 0.50, 0, 1); }
-      else if (us < 0.58) { L = 0; R = 1; }
-      else if (us < 0.78) { L = ramp(us, 0.58, 0.78, 0, 0.5); R = ramp(us, 0.58, 0.78, 1, 0.5); }
-      else { L = ramp(us, 0.78, 1, 0.5, 0); R = ramp(us, 0.78, 1, 0.5, 0); }
+      const sideSign = side === 'R' ? 1 : -1;
+      const step = (a, b) => sm((us - a) / (b - a));
+      const fall = clamp01((us - 0.46) / 0.11);
+      const L = step(0.08, 0.40) * (1 - fall * fall) + 0.3 * Math.sin(Math.PI * clamp01((us - 0.72) / 0.26)) ** 2;
+      const E = step(0.22, 0.57) * (1 - step(0.72, 0.98));
+      const W = step(0, 0.22) * (1 - step(0.40, 0.58));
+      const G = step(0.42, 0.60) * (1 - step(0.70, 1));
+      land = step(0.48, 0.57) * (1 - step(0.72, 0.82));
+      stomp = side;
       const sg = legs[side];
-      sg.thigh += w.sLift * L + w.sForward * R;
-      sg.shin += w.sKnee * L;
-      sg.out += w.stepOut * L;
+      sg.thigh += w.sLift * L + w.sForward * E;
+      sg.shin += w.sKnee * L + 10 * E;
+      sg.out += w.sOut * E;
       sg.dang = w.dangle * L;
       sg.env = L;
-      const Lm = Math.max(L, 0.9 * R);
-      torsoP = -w.sLean * Lm / nTorso;
-      neckP = -0.3 * w.sLean * Lm / nNeck;
-      headP = 0.4 * w.sLean * Lm;
-      shiftX = -(side === 'R' ? 1 : -1) * w.sSway * f.H * L;
-      dip = -w.sImpact * f.H * bump(us, 0.53, 0.05);
+      const lean = w.sLean * Math.max(0.4 * L, G);
+      torsoP = -lean / nTorso;
+      neckP = -0.3 * lean / nNeck;
+      headP = 0.4 * lean;
+      torsoR = sideSign * w.sLean * (0.6 * G - 0.4 * W) / nTorso;
+      shiftX = sideSign * f.H * (w.sLunge * G - w.sSway * W);
+      shiftZ = w.sLunge * f.H * G;
+      dip = -w.sImpact * f.H * bump(us, 0.59, 0.05);
     } else {
       yaw = yawAt(u);
       const prog = clamp01((yaw + w.wWind) / (360 + w.wWind));
@@ -6153,6 +6211,18 @@ function buildAction(kind, w) {
         sg.env = env;
       }
       twist = w.wTwist * vn;
+      // Upper body eases forward and sways with the swing, neck and head following a little behind.
+      const ease = x => sm5(x / 0.3) * sm5((1 - x) / 0.3);
+      const swayAt = x => w.wSway * ease(x) * Math.sin(2 * Math.PI * (1.5 * x - 0.2));
+      const lean = w.wLean * ease(u);
+      torsoP = -lean / nTorso;
+      torsoR = swayAt(u) / nTorso;
+      neckP = -0.3 * lean / nNeck;
+      neckR = 0.4 * swayAt(u - 0.05) / nNeck;
+      headP = 0.1 * lean;
+      headR = 0.3 * swayAt(u - 0.09);
+      armP = 0.5 * lean;
+      armR = 0.6 * swayAt(u - 0.07);
     }
     const parts = {};
     const tailAng = [];
@@ -6170,9 +6240,9 @@ function buildAction(kind, w) {
         ar = -lg.thigh + (knees ? lg.shin : 0) - lg.dang;
         roll = s * lg.out;
       } else if (p.type === 'torso') {
-        ar = torsoP; au = -twist / nTorso;
-      } else if (p.type === 'neck') ar = neckP;
-      else if (p.type === 'head') ar = headP;
+        ar = torsoP; au = -twist / nTorso; roll = torsoR;
+      } else if (p.type === 'neck') { ar = neckP; roll = neckR; }
+      else if (p.type === 'head') { ar = headP; roll = headR; }
       else if (p.type === 'jaw_lower') ar = -jaw;
       else if (p.type === 'tail') {
         const i = Math.max(1, p.idx);
@@ -6184,7 +6254,7 @@ function buildAction(kind, w) {
         if (first) {
           const axis = new THREE.Vector3().crossVectors(dir, up.clone().negate());
           const drop = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), dir.angleTo(up.clone().negate()) * w.armDrop) : new THREE.Quaternion();
-          r = about(up, s * w.armIn).multiply(about(right, w.armRaise)).multiply(drop);
+          r = about(ahead, armR).multiply(about(up, s * w.armIn)).multiply(about(right, w.armRaise + armP)).multiply(drop);
         } else if (p.parent.parent && p.parent.parent.type !== 'arm') {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
           r = about(up, s * w.foreIn);
@@ -6199,11 +6269,22 @@ function buildAction(kind, w) {
     }
     setPose(parts);
     let y = 0;
-    if (w.ground && f.samples.length) {
-      const planted = f.samples.filter(q => (legs[q.side === 'R' ? 'R' : 'L'].env) < 0.3);
-      y = f.floor - lowest(planted.length ? planted : f.samples);
+    const grounded = w.ground && f.samples.length;
+    if (grounded) {
+      if (stomp) {
+        // Stand on the support foot, then sink into the lunge as the stomping foot lands.
+        const of = side => f.floor - lowest(f.samples.filter(q => (q.side === 'R' ? 'R' : 'L') === side));
+        const support = of(stomp === 'R' ? 'L' : 'R'), reach = of(stomp);
+        y = Number.isFinite(support) ? support : 0;
+        if (Number.isFinite(reach)) y += land * Math.min(0, reach - y);
+      } else {
+        const planted = f.samples.filter(q => (legs[q.side === 'R' ? 'R' : 'L'].env) < 0.3);
+        y = f.floor - lowest(planted.length ? planted : f.samples);
+      }
     }
-    y += w.height * f.H + dip;
+    y += dip;
+    if (grounded && stomp) plantLegs(parts, y, f);
+    y += w.height * f.H;
     if (w.tailFloor && tailAng.length && tailS.length) {
       let boost = 0;
       const line = Math.min(0, f.floor);
