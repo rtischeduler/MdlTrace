@@ -257,6 +257,7 @@ const DEFAULTS = {
   tailSegs: 0,
   rigMode: 1,
   ballReach: 0.6,
+  cutLinks: 0.5,
   snap: 0.05,
   limbSegs: 2,
   neckAuto: 1
@@ -274,6 +275,7 @@ const SLIDERS = [
   ['tailTop', 'Tail: highest height', 0.2, 0.9, 0.01],
   ['rigMode', 'Split parts from the rig when there is one (0 = off)', 0, 1, 1],
   ['ballReach', 'Joint ball reach into the neighbour (0 = off)', 0, 1.2, 0.1],
+  ['cutLinks', 'Cut thin links between parts (0 = off, higher = thicker links)', 0, 1, 0.1],
   ['tailSegs', 'Tail segments (0 = auto, no rig only)', 0, 32, 1],
   ['dorsalSens', 'Dorsal sensitivity (lower = more)', 0.003, 0.05, 0.001],
   ['snap', 'Snap part borders to creases (0 = off)', 0, 0.15, 0.005],
@@ -1695,12 +1697,13 @@ function reclaimTail(groups, T, V, wd, minGap) {
   return out.filter(g => g.tris.length);
 }
 
-// Cuts thin necks and slivers that tie a tail part to a leg or foot part (or the other way round), then re-hangs the
-// piece that was held on by them on the part it really sits against. Only stretched or sliver triangles and 1-2 triangle
+// Cuts slivers and thin strips that tie one kind of part to another (tail, leg, waist, torso, neck, head, arm), then
+// re-hangs the piece that was held on by them on the part it really sits against. Only stretched or sliver triangles and 1-2 triangle
 // wide strips count as thin; everything else keeps its part. A triangle left bridging the two kinds is dropped.
 function trimThin(groups, T, V, wd, H) {
-  const kind = g => g.type === 'tail' ? 1 : (g.type === 'leg' || g.type === 'foot') ? 2 : 0;
-  if (!groups.some(g => kind(g) === 1) || !groups.some(g => kind(g) === 2)) return groups;
+  const KIND = {tail: 1, leg: 2, foot: 2, pelvis: 3, torso: 4, neck: 5, head: 6, jaw_lower: 6, arm: 7, wing: 7};
+  const kind = g => KIND[g.type] || 0;
+  if (new Set(groups.map(kind).filter(Boolean)).size < 2) return groups;
   const W = t => [0, 1, 2].map(k => wd.ids[T[t * 3 + k]]);
   const P = (t, k) => T[t * 3 + k] * 3;
   const long2 = t => {
@@ -1810,6 +1813,165 @@ function trimThin(groups, T, V, wd, H) {
     kept[gi] = keep;
   });
   out.forEach((g, gi) => { g.tris = (kept[gi] || g.tris).concat(add[gi]); });
+  return out.filter(g => g.tris.length);
+}
+
+// Finds thin links inside a part: from a seed triangle the part is walked outwards ring by ring, and a ring much
+// narrower than the fat region before it AND the fat region after it is a neck (an hourglass), such as a thin tube or
+// strip joining a leg to the waist or a tail piece to a thigh. The region beyond the neck is cut off, together with the
+// neck itself, and handed to the part it sits closer to. A region that is not clearly nearer another part is left alone,
+// so tips, claws and natural narrow joints stay. `strength` (0-1) sets how thin a link must be. Returns the new
+// groups and a log of the cuts.
+function cutNecks(groups, T, V, wd, H, strength, log) {
+  const ratio = 0.1 + 0.3 * strength;
+  const skip = g => g.type === 'dorsal' || g.type === 'prop';
+  const out = groups.map(g => ({...g, tris: Array.from(g.tris)}));
+  const P = (t, k) => T[t * 3 + k] * 3;
+  const sample = (tris, cap) => {
+    const pts = [], st = Math.max(1, Math.floor(tris.length / cap));
+    for (let i = 0; i < tris.length; i += st) for (let k = 0; k < 3; k++) { const v = P(tris[i], k); pts.push(V[v], V[v + 1], V[v + 2]); }
+    return pts;
+  };
+  const dist = (a, b) => {
+    let d = Infinity;
+    for (let i = 0; i < a.length; i += 3) for (let j = 0; j < b.length; j += 3)
+      d = Math.min(d, (a[i] - b[j]) ** 2 + (a[i + 1] - b[j + 1]) ** 2 + (a[i + 2] - b[j + 2]) ** 2);
+    return Math.sqrt(d);
+  };
+  // One pass over one part's triangles: the best neck that has not been turned down, or null.
+  const findNeck = (tris, rejected) => {
+    const n = tris.length;
+    const w = Array.from(tris, t => [0, 1, 2].map(k => wd.ids[T[t * 3 + k]]));
+    const nb = new Int32Array(n * 3).fill(-1), first = new Map();
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
+      const a = w[i][k], b = w[i][(k + 1) % 3];
+      if (a === b) continue;
+      const key = a < b ? a * wd.count + b : b * wd.count + a, f = first.get(key);
+      if (f === undefined) first.set(key, i * 3 + k);
+      else if (nb[f] < 0) { nb[f] = i; nb[i * 3 + k] = Math.floor(f / 3); }
+    }
+    // Connected pieces, each walked from the triangle nearest its middle.
+    const comp = new Int32Array(n).fill(-1);
+    let best = null;
+    for (let s0 = 0; s0 < n; s0++) {
+      if (comp[s0] >= 0) continue;
+      const list = [s0];
+      comp[s0] = s0;
+      for (let h = 0; h < list.length; h++) for (let k = 0; k < 3; k++) { const j = nb[list[h] * 3 + k]; if (j >= 0 && comp[j] < 0) { comp[j] = s0; list.push(j); } }
+      if (list.length < 40) continue;
+      // Walk from both far ends of the piece: a neck only shows up as an hourglass when the walk starts in a fat region.
+      let cx = 0, cy = 0, cz = 0;
+      for (const i of list) { const v = P(tris[i], 0); cx += V[v]; cy += V[v + 1]; cz += V[v + 2]; }
+      cx /= list.length; cy /= list.length; cz /= list.length;
+      const farthest = (x, y, z) => {
+        let at = list[0], fd2 = -1;
+        for (const i of list) { const v = P(tris[i], 0), d = (V[v] - x) ** 2 + (V[v + 1] - y) ** 2 + (V[v + 2] - z) ** 2; if (d > fd2) { fd2 = d; at = i; } }
+        return at;
+      };
+      const endA = farthest(cx, cy, cz), va = P(tris[endA], 0), endB = farthest(V[va], V[va + 1], V[va + 2]);
+      for (const seed of endA === endB ? [endA] : [endA, endB]) {
+      const lvl = new Int32Array(n).fill(-1), q = [seed];
+      lvl[seed] = 0;
+      for (let h = 0; h < q.length; h++) for (let k = 0; k < 3; k++) { const j = nb[q[h] * 3 + k]; if (j >= 0 && lvl[j] < 0) { lvl[j] = lvl[q[h]] + 1; q.push(j); } }
+      // Rings: triangles on one level that touch each other.
+      const dsu = new Int32Array(n).map((_, i) => i);
+      const fd = x => { while (dsu[x] !== x) { dsu[x] = dsu[dsu[x]]; x = dsu[x]; } return x; };
+      // (touching at a corner counts: a ring seen from a seed zigzags, its triangles meet at points as well as edges)
+      let vmap = new Map(), at = -1;
+      for (const i of q) {
+        if (lvl[i] !== at) { at = lvl[i]; vmap = new Map(); }
+        for (let k = 0; k < 3; k++) {
+          const v = w[i][k], o = vmap.get(v);
+          if (o === undefined) vmap.set(v, i); else dsu[fd(o)] = fd(i);
+        }
+      }
+      const lo = new Map(), cnt = new Map();
+      for (const i of q) {
+        const r = fd(i);
+        let b = lo.get(r);
+        if (!b) { b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; lo.set(r, b); cnt.set(r, 0); }
+        cnt.set(r, cnt.get(r) + 1);
+        for (let k = 0; k < 3; k++) { const v = P(tris[i], k); for (let d = 0; d < 3; d++) { if (V[v + d] < b[d]) b[d] = V[v + d]; if (V[v + d] > b[3 + d]) b[3 + d] = V[v + d]; } }
+      }
+      const width = new Map(), level = new Map(), par = new Map(), kids = new Map();
+      for (const [r, b] of lo) width.set(r, Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]));
+      for (const i of q) {
+        const r = fd(i);
+        level.set(r, lvl[i]);
+        for (let k = 0; k < 3; k++) {
+          const j = nb[i * 3 + k];
+          if (j < 0 || lvl[j] !== lvl[i] - 1) continue;
+          const pr = fd(j), cur = par.get(r);
+          if (cur === undefined || width.get(pr) > width.get(cur)) par.set(r, pr);
+        }
+      }
+      const nodes = [...lo.keys()].sort((x, y) => level.get(x) - level.get(y));
+      for (const r of nodes) if (par.has(r)) { if (!kids.has(par.get(r))) kids.set(par.get(r), []); kids.get(par.get(r)).push(r); }
+      const up = new Map(), down = new Map(), sub = new Map();
+      for (const r of nodes) { up.set(r, par.has(r) ? Math.max(up.get(par.get(r)), width.get(par.get(r))) : 0); down.set(r, 0); sub.set(r, cnt.get(r)); }
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const r = nodes[i], p = par.get(r);
+        if (p === undefined) continue;
+        down.set(p, Math.max(down.get(p), width.get(r), down.get(r)));
+        sub.set(p, sub.get(p) + sub.get(r));
+      }
+      for (const r of nodes) {
+        if (!par.has(r) || rejected.has(r === undefined ? -1 : tris[r])) continue;
+        const wr = width.get(r), m = Math.min(up.get(r), down.get(r));
+        if (m < 0.04 * H || wr >= ratio * m || sub.get(r) - cnt.get(r) < 20) continue;
+        const score = wr / m;
+        if (!best || score < best.score) best = {score, r, key: tris[r], width, par, kids, fd, cnt, level, up, down, sub, q, m, comp: s0, list};
+      }
+      }
+    }
+    return best && {...best, w, nbr: nb};
+  };
+  groups.forEach((g, gi) => {
+    if (skip(g) || out[gi].tris.length < 80 || out[gi].tris.length > 120000) return;
+    const rejected = new Set();
+    for (let pass = 0; pass < 3; pass++) {
+      const mine = out[gi].tris;
+      if (mine.length < 80) break;
+      let f;
+      try { f = findNeck(mine, rejected); } catch (e) { console.warn('Neck check skipped', e); break; }
+      if (!f) break;
+      const {r, width, par, kids, fd, q, m} = f;
+      const thin = x => width.get(x) < 0.4 * m;
+      const gone = new Set([r]);
+      for (let a = par.get(r); a !== undefined && thin(a) && (kids.get(a) || []).length === 1; a = par.get(a)) gone.add(a);
+      for (let d = r; ;) {
+        const ks = (kids.get(d) || []).filter(x => !gone.has(x));
+        if (ks.length !== 1 || !thin(ks[0])) break;
+        gone.add(ks[0]);
+        d = ks[0];
+      }
+      const beyond = new Set(), stack = [];
+      for (const d of gone) for (const x of kids.get(d) || []) if (!gone.has(x)) stack.push(x);
+      while (stack.length) { const x = stack.pop(); if (beyond.has(x)) continue; beyond.add(x); for (const y of kids.get(x) || []) stack.push(y); }
+      const ring = [], far = [], near = [];
+      for (const i of q) {
+        const rr = fd(i);
+        if (gone.has(rr)) ring.push(i); else if (beyond.has(rr)) far.push(i); else near.push(i);
+      }
+      // The part keeps the side that holds the most; whatever lies on the other side of the neck is the stray.
+      const farSide = far.length <= near.length;
+      const stray = (farSide ? far : near).map(i => mine[i]);
+      const keep = (farSide ? near : far).map(i => mine[i]);
+      if (stray.length < 12 || !keep.length) { rejected.add(f.key); continue; }
+      const sp = sample(stray, 150), kp = sample(keep, 600), dm = dist(sp, kp);
+      let bestG = -1, bd = Infinity;
+      out.forEach((o, oi) => {
+        if (oi === gi || skip(o) || !o.tris.length) return;
+        const d = dist(sp, sample(o.tris, 500));
+        if (d < bd) { bd = d; bestG = oi; }
+      });
+      if (bestG < 0 || !(bd < 0.6 * dm) || dm < 0.004 * H) { rejected.add(f.key); continue; }
+      const cut = new Set(ring.map(i => mine[i])), moved = new Set(stray);
+      out[gi].tris = mine.filter(t => !cut.has(t) && !moved.has(t));
+      out[bestG].tris = out[bestG].tris.concat(stray);
+      if (log) log.push(g.type + (g.side ? ' ' + g.side : '') + (g.idx > 0 ? ' ' + g.idx : '') + ' -> ' + out[bestG].type + (out[bestG].side ? ' ' + out[bestG].side : '') + (out[bestG].idx > 0 ? ' ' + out[bestG].idx : '') + ': ' + stray.length + ' triangles cut off, ' + ring.length + ' in the link dropped');
+    }
+  });
   return out.filter(g => g.tris.length);
 }
 
@@ -3045,6 +3207,12 @@ function buildParts(an, D) {
     // A rig is trusted unless the gap is large.
     groups = reclaimTail(cutBridges(groups, T, V, wd, H), T, V, wd, an.rigUsed ? 0.05 * H : 0);
     groups = trimThin(groups, T, V, wd, H);
+    const cutLog = [];
+    const strength = state.params.cutLinks == null ? 0.5 : state.params.cutLinks;
+    if (strength > 0 && !state.heavy) {
+      try { groups = cutNecks(groups, T, V, wd, H, strength, cutLog); } catch (e) { console.warn('Link check skipped', e); }
+      if (cutLog.length) console.info('Thin links cut:\n' + cutLog.join('\n'));
+    }
     groups = splitFar(groups, T, V, H);
   } catch (e) { console.warn('Tail check skipped', e); }
 

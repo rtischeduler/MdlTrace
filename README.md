@@ -35,3 +35,10 @@ Rigged models have their arms (out), legs (down) and tail (back) straightened on
 A side branch off the tail that mirrors the other thigh (opposite side, similar size and height, reaching down) is treated as a thigh and hung off the waist like the other one, and the tail never follows a branch that plunges to the floor, so T-posing keeps the tail running back.
 
 Tail and leg parts are also checked for thin necks: stretched or sliver triangles and strips one or two triangles wide that tie a tail part to a leg or foot part are cut, a piece that was held on only by them is re-hung on the kind of part it actually sits against, and any triangle left bridging the two is dropped. After T-posing, the tail as a whole is turned about its root if its far end is not level and straight back.
+
+## Thin links between parts
+
+After the parts are cut, every part is checked for thin links that tie it to a far-off region. The part is walked ring by ring from both of its far ends; a ring much narrower than the fat region before it and the fat region after it is a neck (an hourglass shape), such as a thin tube or strip joining a leg to the waist or a tail piece to a thigh. If the smaller side of the neck sits clearly nearer another part than its own part, that side is handed to the other part and the neck itself is dropped. Tips, claws and natural narrow joints are left alone because nothing else is nearer. Tune -> "Cut thin links between parts" sets how thin a link must be (0 = off). What was cut is listed in the browser console under "Thin links cut".
+
+Slivers and stretched triangles tying one kind of part to another (tail, leg, waist, torso, neck, head, arm) are cut in the same step, and a piece held on only by them is re-hung on the part it sits against.
+
