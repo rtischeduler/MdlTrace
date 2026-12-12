@@ -1644,7 +1644,7 @@ function containBall(bl, V, T, nT, px, py, pz) {
 // Picks the roomiest patch of real texture next to a cut: the triangle whose UV position is furthest
 // from its island's edge, returned with the local UV-per-unit density.
 function donorPatch(list, T, V, tMesh, vOffset, meshes, origin, rho) {
-  const uvOf = gv => { let m = vOffset.length - 1; while (vOffset[m] > gv) m--; const u = meshes[m].geometry.attributes.uv; return u ? [u.getX(gv - vOffset[m]), u.getY(gv - vOffset[m])] : null; };
+  const uvOf = gv => { let m = vOffset.length - 1; while (vOffset[m] > gv) m--; const at = meshes[m].geometry.attributes, map = [].concat(meshes[m].material)[0].map, u = at[map && map.channel ? 'uv' + map.channel : 'uv'] || at.uv; return u ? [u.getX(gv - vOffset[m]), u.getY(gv - vOffset[m])] : null; };
   const edges = new Map(), near = [];
   for (const t of list) {
     const g = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]], uv = g.map(uvOf);
@@ -4076,6 +4076,17 @@ function buildParts(an, D) {
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       geo.setIndex(new THREE.BufferAttribute(index, 1));
       if (uvs) geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      for (const name of ['uv1', 'uv2', 'uv3']) {
+        const from = sg.attributes[name] || uv;
+        if (!from) continue;
+        const to = new Float32Array(nv * 2);
+        for (const t of list) for (let k = 0; k < 3; k++) {
+          const gv = T[t * 3 + k], at = gmap[gv], lv = gv - vOffset[mi];
+          to[at * 2] = from.getX(lv);
+          to[at * 2 + 1] = from.getY(lv);
+        }
+        geo.setAttribute(name, new THREE.BufferAttribute(to, 2));
+      }
       if (cols) geo.setAttribute('color', new THREE.BufferAttribute(cols, col.itemSize));
       if (!hasN[mi]) geo.computeVertexNormals();
       geo.computeBoundingSphere();
@@ -4103,7 +4114,8 @@ function buildParts(an, D) {
       if (patch) {
         const t = patch.t, src = meshes[tMesh[t]];
         srcMat = Array.isArray(src.material) ? src.material[tMat[t]] || src.material[0] : src.material;
-        cgeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bl.uv || tileUV(bl, patch, bl.plane.rho)), 2));
+        const tiled = new THREE.BufferAttribute(new Float32Array(bl.uv || tileUV(bl, patch, bl.plane.rho)), 2);
+        for (const name of ['uv', 'uv1', 'uv2', 'uv3']) cgeo.setAttribute(name, tiled);
       }
       if (srcMat && srcMat.vertexColors) {
         const gv = patch ? patch.gv : T[p.tris[0] * 3];
@@ -4117,6 +4129,14 @@ function buildParts(an, D) {
       cgeo.computeBoundingSphere();
       const mat = srcMat && srcMat.clone ? srcMat.clone() : new THREE.MeshStandardMaterial({color: materialColor(srcMat), roughness: 0.85, metalness: 0});
       mat.side = THREE.DoubleSide;
+      const base = mat.map ? mat.map.channel : 0;
+      for (const slot of ['normalMap', 'bumpMap', 'aoMap', 'lightMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'alphaMap']) {
+        if (!mat[slot] || mat[slot].channel === base) continue;
+        mat[slot] = null;
+        if (slot === 'emissiveMap') mat.emissive.setRGB(0, 0, 0);
+        if (slot === 'roughnessMap') mat.roughness = 0.85;
+        if (slot === 'metalnessMap') mat.metalness = 0;
+      }
       (p.ballMats || (p.ballMats = [])).push(mat);
       const cmesh = new THREE.Mesh(cgeo, mat);
       cmesh.userData.part = p;
