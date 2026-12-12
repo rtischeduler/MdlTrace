@@ -182,6 +182,11 @@ details[open]>summary{margin-bottom:8px}
               </select></div>
           </div>
           <p class="hint">If head and tail come out swapped, change the facing direction.</p>
+          <div class="slider"><label for="headTurn">Head turn</label><output id="headTurnOut">Straight</output><input id="headTurn" type="range" min="-90" max="90" step="1" value="0"></div>
+          <div id="headPresets" style="display:flex;flex-wrap:wrap;gap:4px">
+            <button type="button" data-turn="90">Left</button><button type="button" data-turn="45">Half left</button><button type="button" data-turn="0">Straight</button><button type="button" data-turn="-45">Half right</button><button type="button" data-turn="-90">Right</button>
+          </div>
+          <p class="hint">Left and right are the model's own sides.</p>
         </section>
         <section class="card">
           <h2>Performance</h2>
@@ -4168,8 +4173,10 @@ function buildParts(an, D) {
     if (isFinite(floor)) world.position.y -= floor;
     world.updateMatrixWorld(true);
   }
+  straightenHeads(parts, fx, fz);
   state.world = world;
   state.parts = parts;
+  applyHeadTurn();
   applyColorMode();
   applyJointVisibility();
   frame();
@@ -4261,20 +4268,137 @@ function poseT(parts, fx, fz) {
       const world = level ? new THREE.Quaternion() : new THREE.Quaternion().setFromUnitVectors(from.normalize(), aim).multiply(p.group.getWorldQuaternion(new THREE.Quaternion()));
       p.group.quaternion.copy(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
     }
-    if (p.type === 'head') {
-      const snout = p.children.find(c => c.type === 'jaw_lower') || p;
-      const face = snout.body.localToWorld(snout.centroid.clone().sub(snout.pivot)).sub(at);
-      const turn = Math.atan2(face.z * ahead.x - face.x * ahead.z, face.x * ahead.x + face.z * ahead.z);
-      if (Math.abs(turn) > 0.05 && Math.abs(turn) < 1.4) {
-        const world = new THREE.Quaternion().setFromAxisAngle(up, turn).multiply(p.group.getWorldQuaternion(new THREE.Quaternion()));
-        p.group.quaternion.copy(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
-      }
-    }
     p.group.updateWorldMatrix(false, true);
     p.children.forEach(visit);
   };
   parts.filter(p => !p.parent).forEach(visit);
 }
+
+function headSamples(head, count) {
+  const tris = [];
+  let total = 0;
+  const visit = p => {
+    for (const m of p.meshes) {
+      if (m.userData.ball) continue;
+      const at = m.geometry.attributes.position, ix = m.geometry.index;
+      for (let i = 0; i < ix.count; i += 3) {
+        const c = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(at, ix.getX(i + k)).applyMatrix4(m.matrixWorld));
+        const area = new THREE.Triangle(...c).getArea();
+        if (area > 0) {
+          total += area;
+          tris.push({c, end: total});
+        }
+      }
+    }
+    p.children.filter(c => ['jaw_lower', 'eye', 'tongue'].includes(c.type)).forEach(visit);
+  };
+  visit(head);
+  if (!tris.length) return [];
+  const out = [];
+  for (let i = 0, t = 0; i < count; i++) {
+    const want = (i + 0.5) / count * total;
+    while (tris[t].end < want) t++;
+    let u = (i * 0.7548776662) % 1, v = (i * 0.5698402909) % 1;
+    if (u + v > 1) {
+      u = 1 - u;
+      v = 1 - v;
+    }
+    const [a, b, c] = tris[t].c;
+    out.push(a.clone().addScaledVector(b.clone().sub(a), u).addScaledVector(c.clone().sub(a), v));
+  }
+  return out;
+}
+
+function mirrorPlane(pts, right) {
+  const up = new THREE.Vector3(0, 1, 0);
+  const ahead = new THREE.Vector3().crossVectors(up, right).normalize();
+  const mid = pts.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(pts.length);
+  const flat = new Float64Array(pts.length * 3);
+  pts.forEach((p, i) => flat.set([p.x - mid.x, p.y - mid.y, p.z - mid.z], i * 3));
+  const size = Math.sqrt(flat.reduce((s, v) => s + v * v, 0) / pts.length) || 1;
+  const cap = (0.3 * size) ** 2;
+  const score = (yaw, roll) => {
+    const n = right.clone().applyAxisAngle(ahead, roll).applyAxisAngle(up, yaw);
+    let sum = 0, used = 0;
+    for (let i = 0; i < flat.length; i += 9) {
+      const d = 2 * (flat[i] * n.x + flat[i + 1] * n.y + flat[i + 2] * n.z);
+      const x = flat[i] - d * n.x, y = flat[i + 1] - d * n.y, z = flat[i + 2] - d * n.z;
+      let best = cap;
+      for (let j = 0; j < flat.length; j += 3) {
+        const q = (flat[j] - x) ** 2 + (flat[j + 1] - y) ** 2 + (flat[j + 2] - z) ** 2;
+        if (q < best) best = q;
+      }
+      sum += Math.sqrt(best);
+      used++;
+    }
+    return {yaw, roll, n, err: sum / used / size};
+  };
+  const rad = Math.PI / 180;
+  let best = score(0, 0);
+  const start = best.err;
+  const scan = (yc, rc, yr, rr, step) => {
+    for (let y = -yr; y <= yr; y += step) for (let r = -rr; r <= rr; r += step) {
+      const s = score(yc + y * rad, rc + r * rad);
+      if (s.err < best.err) best = s;
+    }
+  };
+  scan(0, 0, 60, 24, 6);
+  scan(best.yaw, best.roll, 5, 5, 1);
+  scan(best.yaw, best.roll, 0.75, 0.75, 0.25);
+  return {...best, start};
+}
+
+function turnInWorld(group, turn) {
+  const parent = group.parent.getWorldQuaternion(new THREE.Quaternion());
+  const world = turn.clone().multiply(group.getWorldQuaternion(new THREE.Quaternion()));
+  group.quaternion.copy(parent.invert().multiply(world));
+  group.updateWorldMatrix(false, true);
+}
+
+function straightenHeads(parts, fx, fz) {
+  const right = new THREE.Vector3(-fz, 0, fx).normalize();
+  const ahead = new THREE.Vector3(fx, 0, fz).normalize();
+  for (const p of parts.filter(q => q.type === 'head')) {
+    p.group.updateWorldMatrix(true, true);
+    const pts = headSamples(p, 1200);
+    if (pts.length) {
+      const fit = mirrorPlane(pts, right);
+      if (fit.err < 0.09) {
+        if (fit.err < fit.start * 0.97) turnInWorld(p.group, new THREE.Quaternion().setFromUnitVectors(fit.n, right));
+      } else {
+        const snout = p.children.find(c => c.type === 'jaw_lower') || p;
+        const face = snout.body.localToWorld(snout.centroid.clone().sub(snout.pivot)).sub(p.group.getWorldPosition(new THREE.Vector3()));
+        const turn = Math.atan2(face.z * ahead.x - face.x * ahead.z, face.x * ahead.x + face.z * ahead.z);
+        if (Math.abs(turn) > 0.02 && Math.abs(turn) < 1.4) turnInWorld(p.group, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn));
+      }
+      console.info('Head symmetry error ' + fit.err.toFixed(3) + ', yaw ' + (fit.yaw * 180 / Math.PI).toFixed(1) + ', roll ' + (fit.roll * 180 / Math.PI).toFixed(1));
+    }
+    p.straight = p.group.quaternion.clone();
+    p.rest.quat.copy(p.straight);
+  }
+}
+
+function applyHeadTurn() {
+  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Number($('#headTurn').value) * Math.PI / 180);
+  for (const p of state.parts) {
+    if (!p.straight) continue;
+    p.group.quaternion.copy(p.straight);
+    p.group.updateWorldMatrix(true, true);
+    turnInWorld(p.group, turn);
+    p.rest.quat.copy(p.group.quaternion);
+  }
+}
+
+function setHeadTurn(deg) {
+  const v = Math.max(-90, Math.min(90, deg));
+  $('#headTurn').value = v;
+  $('#headTurnOut').textContent = v === 0 ? 'Straight' : Math.abs(v) + '° ' + (v > 0 ? 'left' : 'right');
+  applyHeadTurn();
+  syncGizmo();
+  refreshInspector();
+}
+$('#headTurn').addEventListener('input', () => setHeadTurn(Number($('#headTurn').value)));
+for (const b of document.querySelectorAll('#headPresets button')) b.addEventListener('click', () => setHeadTurn(Number(b.dataset.turn)));
 
 // Final check on the tail after T-posing: whatever the segments did one by one, the tail as a whole has to run level
 // and straight back from where it leaves the body. If its far end sits below or beside its root, turn the whole tail
@@ -4716,6 +4840,114 @@ async function fetchBuffer(url, size) {
 
 const MIME = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif'};
 
+async function restoreSpecGloss(gltf, mats) {
+  const parser = gltf.parser;
+  for (const mat of mats) {
+    const ref = parser.associations.get(mat);
+    const def = ref && parser.json.materials && parser.json.materials[ref.materials];
+    const sg = def && def.extensions && def.extensions.KHR_materials_pbrSpecularGlossiness;
+    if (!sg) continue;
+    const f = sg.diffuseFactor || [1, 1, 1, 1];
+    mat.color.setRGB(f[0], f[1], f[2]);
+    mat.opacity = f[3];
+    mat.metalness = 0;
+    mat.roughness = 1 - (sg.glossinessFactor == null ? 0.5 : sg.glossinessFactor);
+    if (sg.diffuseTexture) {
+      try {
+        const map = await parser.getDependency('texture', sg.diffuseTexture.index);
+        if (map) {
+          map.colorSpace = THREE.SRGBColorSpace;
+          map.channel = sg.diffuseTexture.texCoord || 0;
+          mat.map = map;
+        }
+      } catch (e) {
+        console.warn('Diffuse texture skipped', e);
+      }
+    }
+    mat.needsUpdate = true;
+  }
+}
+
+function alphaReader(tex, channel) {
+  const img = tex && tex.image;
+  if (!img || !img.width) return null;
+  try {
+    const cv = document.createElement('canvas');
+    const w = cv.width = Math.min(512, img.width);
+    const h = cv.height = Math.min(512, img.height);
+    const cx = cv.getContext('2d', {willReadFrequently: true});
+    cx.drawImage(img, 0, 0, w, h);
+    const d = cx.getImageData(0, 0, w, h).data;
+    tex.updateMatrix();
+    const uv = new THREE.Vector2();
+    return (u, v) => {
+      uv.set(u, v).applyMatrix3(tex.matrix);
+      const x = Math.min(w - 1, Math.floor((uv.x - Math.floor(uv.x)) * w));
+      const y = Math.min(h - 1, Math.floor((uv.y - Math.floor(uv.y)) * h));
+      return d[(y * w + x) * 4 + channel] / 255;
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function unseen(mesh, mat) {
+  if (!mat.transparent && !mat.alphaTest) return false;
+  const g = mesh.geometry;
+  const readers = [[mat.map, 3], [mat.alphaMap, 1]].map(([tex, ch]) => {
+    const read = alphaReader(tex, ch);
+    const uv = read && g.attributes[tex.channel ? 'uv' + tex.channel : 'uv'];
+    return uv ? {read, uv} : null;
+  }).filter(Boolean);
+  const col = mat.vertexColors && g.attributes.color && g.attributes.color.itemSize === 4 ? g.attributes.color : null;
+  const limit = Math.max(0.05, mat.alphaTest);
+  const count = g.index ? g.index.count : g.attributes.position.count;
+  const step = 3 * Math.max(1, Math.floor(count / 6000));
+  let hidden = 0, all = 0;
+  for (let i = 0; i + 2 < count; i += step) {
+    const c = [0, 1, 2].map(k => g.index ? g.index.getX(i + k) : i + k);
+    let a = mat.opacity;
+    for (const r of readers) a *= r.read(c.reduce((s, j) => s + r.uv.getX(j), 0) / 3, c.reduce((s, j) => s + r.uv.getY(j), 0) / 3);
+    if (col) a *= (col.getW(c[0]) + col.getW(c[1]) + col.getW(c[2])) / 3;
+    if (a < limit) hidden++;
+    all++;
+  }
+  return all > 0 && hidden / all > 0.95;
+}
+
+async function repairMaterials(gltf) {
+  const uses = new Map();
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return;
+    for (const m of [].concat(o.material)) {
+      if (!uses.has(m)) uses.set(m, []);
+      uses.get(m).push(o);
+    }
+  });
+  await restoreSpecGloss(gltf, uses.keys());
+  let fixed = 0;
+  for (const [mat, meshes] of uses) {
+    if (!meshes.every(mesh => unseen(mesh, mat))) continue;
+    mat.transparent = false;
+    mat.alphaTest = 0;
+    mat.alphaMap = null;
+    mat.opacity = 1;
+    mat.depthWrite = true;
+    if (mat.vertexColors) {
+      for (const mesh of meshes) {
+        const col = mesh.geometry.attributes.color;
+        if (!col || col.itemSize !== 4) continue;
+        const rgb = new Float32Array(col.count * 3);
+        for (let i = 0; i < col.count; i++) rgb.set([col.getX(i), col.getY(i), col.getZ(i)], i * 3);
+        mesh.geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+      }
+    }
+    mat.needsUpdate = true;
+    fixed++;
+  }
+  if (fixed) console.info('Made ' + fixed + ' invisible material(s) solid');
+}
+
 async function parseZip(buffer) {
   const zip = await JSZip.loadAsync(buffer);
   const entries = [];
@@ -4739,6 +4971,7 @@ async function parseZip(buffer) {
     made.push(url);
     urls.set(path.toLowerCase(), url);
     urls.set(path.split('/').pop().toLowerCase(), url);
+    if (MIME[ext]) urls.set(path.split('/').pop().toLowerCase().replace(/\.[^.]*$/, ''), url);
   }
   const manager = new THREE.LoadingManager();
   manager.setURLModifier(u => {
@@ -4747,12 +4980,15 @@ async function parseZip(buffer) {
       k = decodeURIComponent(u);
     } catch (e) {}
     k = k.replace(/^\.?\//, '').toLowerCase();
-    return urls.get(k) || urls.get(k.split('/').pop()) || u;
+    const file = k.split(/[\\/]/).pop();
+    return urls.get(k) || urls.get(file) || urls.get(file.replace(/\.[^.]*$/, '')) || u;
   });
   const loader = new GLTFLoader(manager);
   const data = main.glb ? await main.file.async('arraybuffer') : await main.file.async('string');
   try {
-    return await new Promise((res, rej) => loader.parse(data, '', res, rej));
+    const gltf = await new Promise((res, rej) => loader.parse(data, '', res, rej));
+    await repairMaterials(gltf);
+    return gltf;
   } finally {
     made.forEach(u => URL.revokeObjectURL(u));
   }

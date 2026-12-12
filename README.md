@@ -49,3 +49,9 @@ As a last step, each thigh and shin is measured against its own leg line (hip, k
 ## Fix tool
 
 Press B or click Fix to correct detection by hand. Choose the part under Move to, then drag over the wrong surface. The brush only changes the part it started on. Whole piece moves a connected chunk in one click. Remove (hide) takes surface such as stretched triangles off the model. Fixes can be undone and are remembered in this browser for that model.
+
+## Head and materials
+
+The head is turned and levelled using its own left-right symmetry, so it faces straight ahead. Tune -> Orientation -> Head turn then turns it anywhere from full left to full right, with Half left and Half right buttons.
+
+Materials that would draw a part completely invisible (empty alpha or zero opacity) are made solid on load, missing texture paths are matched by file name, and older specular-glossiness textures are read.
