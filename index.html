@@ -6,93 +6,89 @@
 <title>MdlTrace</title>
 <style>
 :root{
-  --bg:#0b0e0d;
-  --panel:#121715;
-  --panel2:#18201d;
-  --line:#26312d;
-  --text:#e5eee8;
-  --muted:#8a9a92;
-  --accent:#c4ff4d;
-  --accent-ink:#111a05;
-  --warn:#ff8a4c;
-  --bad:#ff5d5d;
+  --bg:#0a0c0c;--panel:#101413;--panel2:#161c1a;--line:#232c29;--text:#e6eee9;--muted:#8896a0;
+  --accent:#c4ff4d;--accent-ink:#111a05;--bad:#ff5d5d;--r:12px;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
-#app{display:grid;grid-template-columns:320px minmax(0,1fr) 340px;height:100vh}
-aside{background:var(--panel);overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
-#left{border-right:1px solid var(--line)}
-#right{border-left:1px solid var(--line)}
-.brand{display:flex;align-items:baseline;gap:8px}
-.brand h1{margin:0;font-size:20px;letter-spacing:.02em}
-.brand small{color:var(--muted)}
-.mark{width:12px;height:12px;background:var(--accent);border-radius:3px;align-self:center;transform:rotate(45deg)}
-.card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px}
-.card h2{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:#2a3531;border-radius:8px}
+#app{display:grid;grid-template-columns:360px minmax(0,1fr);height:100vh}
+#side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.brand{display:flex;align-items:center;gap:9px;padding:14px 16px 10px}
+.brand h1{margin:0;font-size:18px;letter-spacing:.02em}
+.brand small{color:var(--muted);margin-left:auto}
+.mark{width:11px;height:11px;background:var(--accent);border-radius:3px;transform:rotate(45deg);box-shadow:0 0 12px rgba(196,255,77,.5)}
+#tabs{display:flex;gap:4px;margin:0 12px;padding:4px;background:var(--bg);border-radius:10px}
+#tabs button{flex:1;background:none;border:0;border-radius:7px;padding:7px 0;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
+#tabs button:hover{color:var(--text)}
+#tabs button.on{background:var(--panel2);color:var(--accent);box-shadow:0 0 0 1px var(--line)}
+.panes{flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.pane{display:flex;flex-direction:column;gap:12px;animation:fade .18s ease}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px}
+.card h2{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-weight:600}
 label{font-size:12px;color:var(--muted)}
 .row{display:flex;gap:6px;align-items:center}
-.row>input[type=password],.row>input[type=search],.row>input[type=text]{flex:1;min-width:0}
-input[type=password],input[type=search],input[type=text],select{background:#0d1210;border:1px solid var(--line);border-radius:7px;padding:7px 9px;outline:none;width:100%}
+.row>input{flex:1;min-width:0}
+input[type=password],input[type=search],input[type=text],select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;width:100%;transition:border-color .15s}
 input:focus,select:focus{border-color:var(--accent)}
-button{background:#1f2a26;border:1px solid var(--line);border-radius:7px;padding:7px 11px;cursor:pointer;white-space:nowrap}
-button:hover{border-color:#3a4a43}
-button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
-button.primary:hover{filter:brightness(1.07)}
-button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button{background:#1d2623;border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap;transition:border-color .15s,background .15s,filter .15s}
+button:hover{border-color:#3b4b45}
+button.primary,button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button:disabled{opacity:.45;cursor:not-allowed}
-.check{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;cursor:pointer}
+.check{display:flex;align-items:center;gap:7px;color:var(--text);font-size:13px;cursor:pointer}
 .check input{accent-color:var(--accent)}
 .hint{margin:0;color:var(--muted);font-size:12px}
-.pill{font-size:12px;color:var(--muted);min-height:18px}
-.pill.ok{color:var(--accent)}
-.pill.bad{color:var(--bad)}
+.pill{font-size:12px;color:var(--muted);min-height:16px}.pill.ok{color:var(--accent)}.pill.bad{color:var(--bad)}
 #results{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.res{background:var(--panel2);border:1px solid var(--line);border-radius:9px;overflow:hidden;cursor:pointer;text-align:left;padding:0;display:flex;flex-direction:column}
-.res:hover{border-color:var(--accent)}
-.res img{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:#0d1210}
-.res .meta{padding:6px 8px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.res{background:var(--panel2);border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;text-align:left;padding:0;display:flex;flex-direction:column;transition:transform .15s,border-color .15s}
+.res:hover{border-color:var(--accent);transform:translateY(-1px)}
+.res img{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:var(--bg)}
+.res .meta{padding:6px 8px;display:flex;flex-direction:column;min-width:0}
 .res b{font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .res span{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#main{position:relative;min-width:0;display:flex;flex-direction:column}
-#view{flex:1;min-height:0;position:relative}
+#main{position:relative;min-width:0}
+#view{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 30%,#151b19,#0a0c0c 70%)}
 #view canvas{display:block;width:100%;height:100%;outline:none}
-#toolbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;background:rgba(18,23,21,.85);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:6px;max-width:calc(100% - 20px)}
-#options{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;gap:7px;align-items:flex-start;background:rgba(18,23,21,.85);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;padding:9px}
-#toolbar button kbd{font:11px var(--mono);color:var(--muted);margin-left:5px}
-#toolbar button.on kbd{color:var(--accent-ink)}
-#status{position:absolute;left:10px;bottom:10px;right:170px;display:flex;gap:10px;align-items:center;pointer-events:none}
-#status .msg{background:rgba(18,23,21,.88);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;max-width:100%}
+.glass{background:rgba(16,20,19,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:12px}
+#toolbar{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:4px;padding:4px;z-index:2}
+#toolbar button{background:none;border-color:transparent;color:var(--muted)}
+#toolbar button:hover{color:var(--text)}
+#toolbar button.on{background:var(--accent);color:var(--accent-ink)}
+#toolbar kbd{font:10px var(--mono);opacity:.6;margin-left:6px}
+#optWrap{position:absolute;top:12px;right:12px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+#optBtn{padding:8px 13px}
+#optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
+#status{position:absolute;left:12px;bottom:12px;right:12px;pointer-events:none}
+#status .msg{display:inline-block;padding:7px 12px;font-size:12px;max-width:100%}
 #status .msg.bad{border-color:var(--bad);color:var(--bad)}
 #status .msg.busy{border-color:var(--accent)}
-#bar{height:3px;background:transparent;position:absolute;left:0;right:0;top:0}
-#bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+#bar{height:2px;position:absolute;left:0;right:0;top:0;z-index:4}
+#bar i{display:block;height:100%;width:0;background:var(--accent);box-shadow:0 0 8px var(--accent);transition:width .15s}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:24px;pointer-events:none}
 ul#parts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-ul#parts li{display:grid;grid-template-columns:12px 1fr auto auto;gap:8px;align-items:center;padding:5px 7px;border-radius:7px;cursor:pointer;border:1px solid transparent}
-ul#parts li:hover{background:#1c2622}
-ul#parts li.sel{background:#22301f;border-color:var(--accent)}
+ul#parts li{display:grid;grid-template-columns:12px 1fr auto auto;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent;transition:background .12s}
+ul#parts li:hover{background:#1d2724}
+ul#parts li.sel{background:#212f1d;border-color:var(--accent)}
 ul#parts .dot{width:10px;height:10px;border-radius:3px}
 ul#parts .n{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 ul#parts .t{font:11px var(--mono);color:var(--muted)}
 ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:0 4px}
 .slider{display:grid;grid-template-columns:1fr 46px;gap:2px 8px;align-items:center}
-.slider label{grid-column:1/2}
-.slider output{font:11px var(--mono);color:var(--muted);text-align:right}
+.slider label{grid-column:1/2}.slider output{font:11px var(--mono);color:var(--muted);text-align:right}
 .slider input{grid-column:1/3;accent-color:var(--accent);width:100%}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px}
-.kv dt{color:var(--muted)}
-.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
-details>summary{cursor:pointer;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.09em;font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin:0}
+.kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+details>summary{cursor:pointer;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.1em;font-weight:600}
 details[open]>summary{margin-bottom:8px}
-@media (max-width:1100px){
-  #app{grid-template-columns:1fr;height:auto}
-  #main{order:-1;height:62vh}
-  aside{overflow:visible}
-  #left,#right{border:0;border-top:1px solid var(--line)}
+@media (max-width:860px){
+  #app{grid-template-columns:1fr;grid-template-rows:56vh 1fr;height:100vh}
+  #main{order:-1}#side{border-right:0;border-top:1px solid var(--line)}
+  #toolbar kbd{display:none}
 }
 </style>
 <script type="importmap">
@@ -105,108 +101,117 @@ details[open]>summary{margin-bottom:8px}
 </head>
 <body>
 <div id="app">
-  <aside id="left">
+  <aside id="side">
     <div class="brand"><span class="mark"></span><h1>MdlTrace</h1><small>kaiju part tracer</small></div>
-
-    <section class="card">
-      <h2>Sketchfab API token</h2>
-      <div class="row">
-        <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API token">
-        <button id="keyShow" type="button">Show</button>
+    <nav id="tabs">
+      <button data-tab="models" class="on">Models</button>
+      <button data-tab="parts">Parts</button>
+      <button data-tab="tune">Tune</button>
+    </nav>
+    <div class="panes">
+      <div class="pane" data-pane="models">
+        <section class="card">
+          <details id="keyBox">
+            <summary>Sketchfab API token</summary>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div class="row">
+                <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API token">
+                <button id="keyShow" type="button">Show</button>
+              </div>
+              <div class="row">
+                <button id="keyCheck" type="button">Verify</button>
+                <label class="check"><input id="remember" type="checkbox"> Remember on this device</label>
+              </div>
+              <p class="hint">Find it on your Sketchfab settings page under Password &amp; API. It is only sent to api.sketchfab.com.</p>
+            </div>
+          </details>
+          <div id="keyState" class="pill"></div>
+        </section>
+        <section class="card">
+          <h2>Search models</h2>
+          <form id="searchForm" class="row">
+            <input id="q" type="search" placeholder="godzilla, kaiju, dinosaur…" autocomplete="off">
+            <button class="primary" type="submit">Search</button>
+          </form>
+          <select id="sort" aria-label="Sort">
+            <option value="">Best match</option>
+            <option value="-likeCount">Most liked</option>
+            <option value="-viewCount">Most viewed</option>
+            <option value="-publishedAt">Newest</option>
+          </select>
+          <p class="hint">Only downloadable models are listed.</p>
+        </section>
+        <div id="results"></div>
+        <button id="more" type="button" hidden>Load more</button>
+        <button id="demo" type="button">Load demo kaiju (no API needed)</button>
       </div>
-      <div class="row">
-        <button id="keyCheck" type="button">Verify</button>
-        <label class="check"><input id="remember" type="checkbox"> Remember on this device</label>
+
+      <div class="pane" data-pane="parts" hidden>
+        <section class="card">
+          <h2 id="modelName">Detected parts</h2>
+          <ul id="parts"></ul>
+          <div class="pill" id="partsNote">Nothing detected yet.</div>
+        </section>
+        <section class="card" id="inspector" hidden>
+          <h2>Selected part</h2>
+          <dl class="kv" id="kv"></dl>
+          <div class="grid2">
+            <button id="resetPart" type="button">Reset this pose</button>
+            <button id="deselect" type="button">Deselect</button>
+          </div>
+        </section>
       </div>
-      <p class="hint">Token is on your Sketchfab settings page under Password &amp; API. It is only sent to api.sketchfab.com.</p>
-      <div id="keyState" class="pill"></div>
-    </section>
 
-    <section class="card">
-      <h2>Search models</h2>
-      <form id="searchForm" class="row">
-        <input id="q" type="search" placeholder="godzilla, kaiju, dinosaur…" autocomplete="off">
-        <button class="primary" type="submit">Search</button>
-      </form>
-      <select id="sort" aria-label="Sort">
-        <option value="">Best match</option>
-        <option value="-likeCount">Most liked</option>
-        <option value="-viewCount">Most viewed</option>
-        <option value="-publishedAt">Newest</option>
-      </select>
-      <p class="hint">Only downloadable models are listed, since the geometry has to be downloaded to find the parts.</p>
-    </section>
-
-    <div id="results"></div>
-    <button id="more" type="button" hidden>Load more</button>
-    <button id="demo" type="button">Load demo kaiju (no API needed)</button>
+      <div class="pane" data-pane="tune" hidden>
+        <section class="card">
+          <h2>Orientation</h2>
+          <div class="grid2">
+            <div><label for="up">Model up axis</label>
+              <select id="up">
+                <option value="+y">+Y (default)</option><option value="+z">+Z</option><option value="-y">−Y</option>
+                <option value="-z">−Z</option><option value="+x">+X</option><option value="-x">−X</option>
+              </select></div>
+            <div><label for="fwd">Facing direction</label>
+              <select id="fwd">
+                <option value="auto">Auto</option><option value="+x">+X</option><option value="-x">−X</option>
+                <option value="+z">+Z</option><option value="-z">−Z</option>
+              </select></div>
+          </div>
+          <p class="hint">If head and tail come out swapped, change the facing direction.</p>
+        </section>
+        <section class="card">
+          <h2>Detection tuning</h2>
+          <div id="tuning" style="display:flex;flex-direction:column;gap:8px"></div>
+          <button id="defaults" type="button">Restore defaults</button>
+          <p class="hint">Heights are fractions of model height. Rigs, names and seams between loose pieces are used first; sliders steer the shape fallback.</p>
+        </section>
+      </div>
+    </div>
   </aside>
 
   <main id="main">
     <div id="view">
       <div id="bar"><i></i></div>
-      <div id="toolbar">
+      <div id="toolbar" class="glass">
         <button data-tool="select" class="on" title="Select parts">Select<kbd>Q</kbd></button>
         <button data-tool="move" title="Move the selected part">Move<kbd>W</kbd></button>
         <button data-tool="rotate" title="Rotate the selected part around its joint">Rotate<kbd>E</kbd></button>
-        <button data-tool="joint" title="Move the joint pivot without moving the mesh">Joint pivot<kbd>R</kbd></button>
+        <button data-tool="joint" title="Move the joint pivot without moving the mesh">Pivot<kbd>R</kbd></button>
       </div>
-      <div id="options">
-        <button id="space" title="Gizmo space">Local</button>
-        <label class="check"><input id="snap" type="checkbox"> Snap 15°</label>
-        <label class="check"><input id="colors" type="checkbox" checked> Part colors</label>
-        <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
-        <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
+      <div id="optWrap">
+        <button id="optBtn" class="glass" type="button">Options ▾</button>
+        <div id="optMenu" class="glass" hidden>
+          <button id="space" title="Gizmo space">Local</button>
+          <label class="check"><input id="snap" type="checkbox"> Snap 15°</label>
+          <label class="check"><input id="colors" type="checkbox" checked> Part colors</label>
+          <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
+          <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
+        </div>
       </div>
-      <div id="empty"><div><b>No model loaded</b><br>Enter your API token, search, and click a model.<br>Or load the demo kaiju.</div></div>
-      <div id="status"><div class="msg" id="msg" hidden></div></div>
+      <div id="empty"><div><b>No model loaded</b><br>Open the Models tab, search, and click a model.<br>Or load the demo kaiju.</div></div>
+      <div id="status"><div class="msg glass" id="msg" hidden></div></div>
     </div>
   </main>
-
-  <aside id="right">
-    <section class="card">
-      <h2 id="modelName">Detected parts</h2>
-      <ul id="parts"></ul>
-      <div class="pill" id="partsNote">Nothing detected yet.</div>
-    </section>
-
-    <section class="card" id="inspector" hidden>
-      <h2>Selected part</h2>
-      <dl class="kv" id="kv"></dl>
-      <div class="grid2">
-        <button id="resetPart" type="button">Reset this pose</button>
-        <button id="deselect" type="button">Deselect</button>
-      </div>
-    </section>
-
-    <section class="card">
-      <details open>
-        <summary>Orientation</summary>
-        <div class="grid2">
-          <div><label for="up">Model up axis</label>
-            <select id="up">
-              <option value="+y">+Y (default)</option><option value="+z">+Z</option><option value="-y">−Y</option>
-              <option value="-z">−Z</option><option value="+x">+X</option><option value="-x">−X</option>
-            </select></div>
-          <div><label for="fwd">Facing direction</label>
-            <select id="fwd">
-              <option value="auto">Auto</option><option value="+x">+X</option><option value="-x">−X</option>
-              <option value="+z">+Z</option><option value="-z">−Z</option>
-            </select></div>
-        </div>
-        <p class="hint">Assumes an upright kaiju with its tail trailing behind. If head and tail come out swapped, change the facing direction.</p>
-      </details>
-    </section>
-
-    <section class="card">
-      <details>
-        <summary>Detection tuning</summary>
-        <div id="tuning" style="display:flex;flex-direction:column;gap:8px"></div>
-        <button id="defaults" type="button" style="margin-top:8px">Restore defaults</button>
-        <p class="hint">Heights are fractions of model height. Names and bone names are used first when the model has them; these sliders steer the shape-based fallback.</p>
-      </details>
-    </section>
-  </aside>
 </div>
 
 <script type="module">
@@ -299,6 +304,17 @@ const el = {
   up: $('#up'), fwd: $('#fwd'), tuning: $('#tuning'), defaults: $('#defaults'),
   space: $('#space'), snap: $('#snap'), colors: $('#colors'), joints: $('#joints'), resetPose: $('#resetPose')
 };
+
+const tabBtns = [...document.querySelectorAll('[data-tab]')];
+function showTab(name) {
+  for (const b of tabBtns) b.classList.toggle('on', b.dataset.tab === name);
+  for (const p of document.querySelectorAll('.pane')) p.hidden = p.dataset.pane !== name;
+}
+tabBtns.forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+const optBtn = $('#optBtn'), optMenu = $('#optMenu');
+optBtn.addEventListener('click', e => { e.stopPropagation(); optMenu.hidden = !optMenu.hidden; optBtn.classList.toggle('on', !optMenu.hidden); });
+document.addEventListener('click', e => { if (!optMenu.hidden && !optMenu.contains(e.target)) { optMenu.hidden = true; optBtn.classList.remove('on'); } });
 
 const state = {
   next: null,
@@ -885,6 +901,63 @@ function components(T, ids, count, M) {
   return comp;
 }
 
+// Loose pieces (blocky avatars, kitbashed parts) touch each other along shared faces, so vertex welding fuses them.
+// Pieces are instead joined only across edges that exactly two triangles share inside one mesh: where two parts
+// butt together the shared edge has four triangles, so the seam stays a seam.
+function rawPieces(T, nV, M) {
+  const parent = new Int32Array(nV);
+  for (let i = 0; i < nV; i++) parent[i] = i;
+  const find = a => {
+    while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
+    return a;
+  };
+  for (let t = 0; t < M; t++) {
+    const a = find(T[t * 3]), b = find(T[t * 3 + 1]), c = find(T[t * 3 + 2]);
+    if (a !== b) parent[b] = a;
+    const r = find(a);
+    if (r !== c) parent[c] = r;
+  }
+  const out = new Int32Array(M);
+  const seen = new Set();
+  for (let t = 0; t < M; t++) { out[t] = find(T[t * 3]); seen.add(out[t]); }
+  return {out, n: seen.size};
+}
+
+function pieces(T, wd, tMesh, M, nV) {
+  // Separate parts normally own separate vertices; use that when it gives sensibly large pieces.
+  const raw = rawPieces(T, nV, M);
+  if (raw.n >= 2 && raw.n <= Math.max(8, M / 20)) return raw.out;
+  const ids = wd.ids, cnt = wd.count;
+  const key = (t, i) => {
+    let a = ids[T[t * 3 + i]], b = ids[T[t * 3 + (i + 1) % 3]];
+    if (a > b) { const x = a; a = b; b = x; }
+    return (tMesh[t] * cnt + a) * cnt + b;
+  };
+  const counts = new Map();
+  for (let t = 0; t < M; t++) for (let i = 0; i < 3; i++) {
+    const k = key(t, i);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const parent = new Int32Array(M);
+  for (let t = 0; t < M; t++) parent[t] = t;
+  const find = a => {
+    while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
+    return a;
+  };
+  for (let t = 0; t < M; t++) for (let i = 0; i < 3; i++) {
+    const k = key(t, i), c = counts.get(k);
+    if (c === 2) { counts.set(k, -t - 1); continue; }
+    if (c < 0) {
+      const a = find(-c - 1), b = find(t);
+      if (a !== b) parent[b] = a;
+    }
+  }
+  counts.clear();
+  const out = new Int32Array(M);
+  for (let t = 0; t < M; t++) out[t] = find(t);
+  return out;
+}
+
 function median(arr) {
   if (!arr.length) return 0;
   const a = Float32Array.from(arr).sort();
@@ -1462,7 +1535,7 @@ function limbAttach(T, V, wd, tris, key, tType, tSide, M) {
 // Models built from separate pieces (blocky avatars, kitbashed props) have hard seams where parts end. When the model
 // is clearly made of several loose pieces, every piece keeps one label (the majority inside it) so a part never
 // spills across a seam. Welded, organic models have few big pieces and are left alone.
-function snapFaultLines(comp, M, tType, tSide, tIdx) {
+function snapFaultLines(comp, M, tType, tSide, tIdx, tSrc) {
   const lists = new Map();
   for (let t = 0; t < M; t++) {
     let l = lists.get(comp[t]);
@@ -1474,7 +1547,7 @@ function snapFaultLines(comp, M, tType, tSide, tIdx) {
     if (l.length >= 0.005 * M) big++;
     if (l.length > largest) largest = l.length;
   }
-  if (big < 5 || largest > 0.4 * M) return {faulted: false, changed: 0};
+  if (big < 5 || largest > 0.5 * M) return {faulted: false, changed: 0};
   let changed = 0;
   for (const l of lists.values()) {
     if (l.length < 6) continue;
@@ -1493,6 +1566,7 @@ function snapFaultLines(comp, M, tType, tSide, tIdx) {
     if (!top || top.n < 0.5 * labeled) continue;
     const ty = tType[top.rep], sd = tSide[top.rep], ix = tIdx[top.rep];
     for (const t of l) {
+      if (tSrc && tSrc[t] === 1) continue;
       if (tType[t] !== ty || tSide[t] !== sd) {
         tType[t] = ty;
         tSide[t] = sd;
@@ -1769,6 +1843,8 @@ function analyze(D, P, fwdOpt) {
 
   const wd = weld(V);
   const comp = components(T, wd.ids, wd.count, M);
+  let piece = comp;
+  if (M <= 250000) try { piece = pieces(T, wd, D.tMesh, M, nV); } catch (e) { console.warn('Piece detection skipped', e); }
 
   let rigRes = null;
   if (P.rigMode && D.bones && D.bones.length) try {
@@ -2141,7 +2217,8 @@ function analyze(D, P, fwdOpt) {
   }
 
   refine(T, V, wd, comp, start, list, M, fixed, tType, tSide, tC, H, P.snap || 0);
-  const fault = snapFaultLines(comp, M, tType, tSide, tIdx);
+  let fault = {faulted: false, changed: 0};
+  try { fault = snapFaultLines(piece, M, tType, tSide, tIdx, tSrc); } catch (e) { console.warn('Seam snapping skipped', e); }
 
   const bodyPts = [];
   for (let t = 0; t < M; t++) if (tType[t] === 'torso' || tType[t] === 'pelvis') bodyPts.push(t);
@@ -2251,7 +2328,7 @@ function analyze(D, P, fwdOpt) {
     for (const [k, tris] of byLimb) {
       if (tris.length < 40) continue;
       const att = limbAttach(T, V, wd, tris, k, tType, tSide, M);
-      const r = (fault.faulted && splitByFaults(tris, tC, comp, att ? att : null, body, H)) || splitLimb(tris, tC, body, H, limbN, att);
+      const r = (fault.faulted && splitByFaults(tris, tC, piece, att ? att : null, body, H)) || splitLimb(tris, tC, body, H, limbN, att);
       if (!r) continue;
       tris.forEach((t, i) => {
         tIdx[t] = r.idx[i];
@@ -2770,6 +2847,7 @@ function select(p) {
   applyJointVisibility();
   syncGizmo();
   refreshInspector();
+  if (p) showTab('parts');
   for (const li of el.parts.children) li.classList.toggle('sel', li.dataset.key === (p && p.key));
 }
 
@@ -3257,8 +3335,10 @@ function scheduleDetect() {
   detectTimer = setTimeout(() => detect(false), 250);
 }
 
-function detect(first) {
-  if (!state.source) return;
+let detecting = false;
+async function detect(first) {
+  if (!state.source || detecting) return;
+  detecting = true;
   const keepKey = state.sel && state.sel.key;
   try {
     const up = el.up.value;
@@ -3269,7 +3349,9 @@ function detect(first) {
     }
     if (!state.data.nT) throw new Error('This model has no triangles to analyse.');
     say('Finding body parts…', 'busy');
-    const an = analyze(state.data, state.params, el.fwd.value);
+    await new Promise(r => setTimeout(r, 30));
+    const heavy = state.data.nT > 250000;
+    const an = analyze(state.data, heavy ? {...state.params, snap: 0} : state.params, el.fwd.value);
     const parts = buildParts(an, state.data);
     const kinds = new Set(parts.map(p => p.type));
     const missing = ['head', 'jaw_lower', 'tail', 'dorsal'].filter(t => !kinds.has(t));
@@ -3280,9 +3362,12 @@ function detect(first) {
     if (keepKey) select(parts.find(p => p.key === keepKey) || null);
     else select(null);
     if (state.tool === 'joint') syncGizmo();
+    if (first) showTab('parts');
   } catch (e) {
     console.error(e);
     say(e.message || String(e), 'bad');
+  } finally {
+    detecting = false;
   }
 }
 
