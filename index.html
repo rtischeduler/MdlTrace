@@ -261,12 +261,12 @@ const SLIDERS = [
 
 const TYPE_NAME = {
   head: 'Head', jaw_lower: 'Lower jaw', neck: 'Neck', torso: 'Torso', pelvis: 'Waist',
-  arm: 'Arm', leg: 'Leg', foot: 'Foot', tail: 'Tail', dorsal: 'Dorsal', wing: 'Wing'
+  arm: 'Arm', leg: 'Leg', foot: 'Foot', tail: 'Tail', dorsal: 'Dorsal', wing: 'Wing', prop: 'Prop'
 };
-const TYPE_ORDER = ['torso', 'pelvis', 'neck', 'head', 'jaw_lower', 'arm', 'wing', 'leg', 'foot', 'tail', 'dorsal'];
+const TYPE_ORDER = ['torso', 'pelvis', 'neck', 'head', 'jaw_lower', 'arm', 'wing', 'leg', 'foot', 'tail', 'dorsal', 'prop'];
 const TYPE_HUE = {
   head: 0.0, jaw_lower: 0.05, neck: 0.11, torso: 0.33, pelvis: 0.40, arm: 0.55,
-  wing: 0.62, leg: 0.70, foot: 0.78, tail: 0.88, dorsal: 0.14
+  wing: 0.62, leg: 0.70, foot: 0.78, tail: 0.88, dorsal: 0.14, prop: 0.97
 };
 const UPS = {
   '+y': new THREE.Vector3(0, 1, 0), '-y': new THREE.Vector3(0, -1, 0),
@@ -684,7 +684,17 @@ function rigClassify(R) {
   if (kids[pel].length < 2) return null;
   const py = bones[pel].pos[1];
 
+  const keyOf = f => f.type + '|' + (f.side || '') + '|' + (['tail', 'dorsal', 'arm', 'leg', 'prop'].includes(f.type) ? f.idx : -1);
+  let propN = 0;
+  const propParent = new Map();
   const asg = new Array(nb).fill(null);
+  // Anything that hangs off a part without being part of it (a gun, a holster, a skirt) is a prop of its own:
+  // it rides along with the part it hangs from, but it is not folded into that part's shape.
+  const propSub = (k, parentInfo) => {
+    const info = {type: 'prop', side: parentInfo.side, idx: ++propN};
+    propParent.set(keyOf(info), keyOf(parentInfo));
+    setSub(k, info);
+  };
   const setSub = (n, info) => {
     if (asg[n]) return;
     asg[n] = info;
@@ -699,12 +709,13 @@ function rigClassify(R) {
   const legs = [], cands = [];
   for (const c of kids[pel]) {
     if (c === spine) continue;
-    if (ylo[c] < py - 0.12 * H || cy(c) < py - 0.05 * H) legs.push(c);
+    const down = ylo[c] < py - 0.12 * H || cy(c) < py - 0.05 * H;
+    if (down && Math.abs(lat(c)) > 0.015) legs.push(c);
     else cands.push(c);
   }
   let tail = -1;
   for (const c of cands) if (tail < 0 || sn[c] > sn[tail]) tail = c;
-  for (const c of cands) if (c !== tail) setSub(c, pelInfo);
+  for (const c of cands) if (c !== tail) propSub(c, pelInfo);
 
   const chain = [];
   const branches = [];
@@ -753,7 +764,8 @@ function rigClassify(R) {
       if (!ks.length) break;
       let tot = 0, bi = -1;
       for (const k of ks) { tot += sn[k]; if (bi < 0 || sn[k] > sn[bi]) bi = k; }
-      if (ks.length > 1 && sn[bi] < 0.7 * tot) break;
+      if (ks.length === 1 && sn[bi] < 0.35 * acc[cur]) break;
+      if (ks.length >= 3 && sn[bi] < 0.7 * tot) break;
       path.push(bi);
       cur = bi;
     }
@@ -766,7 +778,13 @@ function rigClassify(R) {
     const n = footAt >= 0 ? footAt : path.length;
     const infos = path.map((p, pi) => pi >= n ? {type: 'foot', side, idx: -1} : {type, side, idx: n === 1 ? -1 : pi + 1});
     path.forEach((p, pi) => { asg[p] = infos[pi]; });
-    path.forEach((p, pi) => { for (const k of kids[p]) if (k !== path[pi + 1]) setSub(k, infos[pi]); });
+    path.forEach((p, pi) => {
+      for (const k of kids[p]) {
+        if (k === path[pi + 1]) continue;
+        if (pi === path.length - 1 && kids[p].length >= 3) setSub(k, infos[pi]);
+        else propSub(k, infos[pi]);
+      }
+    });
   };
   chain.forEach((n, i) => {
     if (i >= headIdx) return;
@@ -803,7 +821,6 @@ function rigClassify(R) {
     if (keep[b] && !asg[b]) asg[b] = (kpar[b] >= 0 && asg[kpar[b]]) || pelInfo;
   }
 
-  const keyOf = f => f.type + '|' + (f.side || '') + '|' + (['tail', 'dorsal', 'arm', 'leg'].includes(f.type) ? f.idx : -1);
   const pivots = new Map();
   const pivDepth = new Map();
   for (let b = 0; b < nb; b++) {
@@ -823,7 +840,7 @@ function rigClassify(R) {
   }
   const log = [];
   for (let b = 0; b < nb; b++) if (keep[b] && asg[b]) log.push(bones[b].name + ' -> ' + keyOf(asg[b]));
-  return {tType, tSide, tIdx, tail: tailInfo, pivots, log, kept: log.length};
+  return {tType, tSide, tIdx, tail: tailInfo, pivots, log, kept: log.length, propParent, propN};
 }
 
 function weld(V) {
@@ -1688,6 +1705,65 @@ function analyze(D, P, fwdOpt) {
         if (!fixed[t]) labeled++;
         fixed[t] = 1;
       }
+      // Pieces that are not connected to the main body of their part and sit well away from it (a gun, a sword,
+      // a floating accessory) become props too, pivoting on the bone that moves them.
+      const wdr = weld(V);
+      const cr = components(T, wdr.ids, wdr.count, M);
+      const byKey = new Map();
+      for (let t = 0; t < M; t++) {
+        if (!rigRes.tType[t]) continue;
+        const ty = tType[t];
+        const key = ty + '|' + (tSide[t] || '') + '|' + (['tail', 'dorsal', 'arm', 'leg', 'prop'].includes(ty) ? tIdx[t] : -1);
+        if (!byKey.has(key)) byKey.set(key, []);
+        byKey.get(key).push(t);
+      }
+      let pn = rigRes.propN;
+      const minIsland = Math.max(6, Math.round(0.0003 * M));
+      for (const [key, list] of byKey) {
+        const cm = new Map();
+        for (const t of list) cm.set(cr[t], (cm.get(cr[t]) || 0) + 1);
+        if (cm.size < 2) continue;
+        let main = -1, mb = -1;
+        for (const [c, n] of cm) if (n > mb) { mb = n; main = c; }
+        const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        const isl = new Map();
+        for (const t of list) {
+          if (cr[t] === main) {
+            for (let a = 0; a < 3; a++) {
+              const v = tC[t * 3 + a];
+              if (v < lo[a]) lo[a] = v;
+              if (v > hi[a]) hi[a] = v;
+            }
+          } else {
+            if (!isl.has(cr[t])) isl.set(cr[t], []);
+            isl.get(cr[t]).push(t);
+          }
+        }
+        for (const ts of isl.values()) {
+          if (ts.length < minIsland) continue;
+          const c3 = [0, 0, 0];
+          for (const t of ts) for (let a = 0; a < 3; a++) c3[a] += tC[t * 3 + a] / ts.length;
+          let d2 = 0;
+          for (let a = 0; a < 3; a++) {
+            const e = Math.max(lo[a] - c3[a], c3[a] - hi[a], 0);
+            d2 += e * e;
+          }
+          if (Math.sqrt(d2) <= 0.04 * H) continue;
+          const idx = ++pn;
+          const side = tSide[ts[0]];
+          const pk = 'prop|' + (side || '') + '|' + idx;
+          const bc = new Map();
+          for (const t of ts) if (tBone[t] >= 0) bc.set(tBone[t], (bc.get(tBone[t]) || 0) + 1);
+          let bb = -1, bn = 0;
+          for (const [b, n] of bc) if (n > bn) { bn = n; bb = b; }
+          if (bb >= 0) rigRes.pivots.set(pk, D.bones[bb].pos.slice());
+          rigRes.propParent.set(pk, key);
+          for (const t of ts) {
+            tType[t] = 'prop';
+            tIdx[t] = idx;
+          }
+        }
+      }
     }
   }
 
@@ -2091,7 +2167,7 @@ function analyze(D, P, fwdOpt) {
 
   const groups = new Map();
   for (let t = 0; t < M; t++) {
-    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' || tType[t] === 'arm' || tType[t] === 'leg' ? tIdx[t] : -1;
+    const idx = tType[t] === 'tail' || tType[t] === 'dorsal' || tType[t] === 'arm' || tType[t] === 'leg' || tType[t] === 'prop' ? tIdx[t] : -1;
     const key = tType[t] + '|' + (tSide[t] || '') + '|' + idx;
     let g = groups.get(key);
     if (!g) {
@@ -2107,7 +2183,8 @@ function analyze(D, P, fwdOpt) {
   for (const g of groups.values()) {
     if (g.tris.length < minTris && g.type !== 'dorsal' && torsoKey && g.key !== torsoKey) {
       let tg = null;
-      if (g.type === 'arm' || g.type === 'leg' || g.type === 'tail') {
+      if (g.type === 'prop' && rigRes) tg = groups.get(rigRes.propParent.get(g.key)) || null;
+      if (!tg && (g.type === 'arm' || g.type === 'leg' || g.type === 'tail')) {
         let bd = Infinity;
         for (const q of groups.values()) {
           if (q === g || q.type !== g.type || q.side !== g.side || q.tris.length < minTris) continue;
@@ -2140,6 +2217,7 @@ function analyze(D, P, fwdOpt) {
     nameBased: labeled > 0,
     rigUsed: !!rigRes,
     rigPivot: rigRes ? rigRes.pivots : null,
+    rigProp: rigRes ? rigRes.propParent : null,
     rigLog: rigRes ? rigRes.log : null
   };
 }
@@ -2151,6 +2229,7 @@ function partLabel(g, tailSegs, hasWaist) {
   if (g.type === 'leg' && g.idx > 0) name = ['Thigh', 'Shin', 'Ankle'][g.idx - 1] || name;
   if (g.type === 'tail' && tailSegs > 1) name += ' ' + g.idx;
   if (g.type === 'dorsal') name += ' ' + String(g.idx).padStart(2, '0');
+  if (g.type === 'prop') name += ' ' + g.idx;
   if (g.side) name += ' ' + g.side;
   return name;
 }
@@ -2293,6 +2372,9 @@ function buildParts(an, D) {
       }
       case 'tail':
         parent = p.idx > 1 ? first(prevSeg(p), find('pelvis'), find('torso')) : first(find('pelvis'), find('torso'));
+        break;
+      case 'prop':
+        parent = (an.rigProp && parts.find(q => q.key === an.rigProp.get(p.key))) || first(find('torso'), find('pelvis'));
         break;
       case 'dorsal': {
         const tails = parts.filter(q => q.type === 'tail');
