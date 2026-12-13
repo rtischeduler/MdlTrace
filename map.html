@@ -45,6 +45,7 @@ canvas{display:block}
       <label>Smallest radius<input id="minR" type="number" value="160" min="80" max="2000" step="20"></label>
       <label>Largest radius<input id="maxR" type="number" value="1100" min="100" max="3000" step="50"></label>
       <label>Islands with a city %<input id="cityPct" type="number" value="45" min="0" max="100" step="5"></label>
+      <label>Spawns per island (max)<input id="spawns" type="number" value="6" min="1" max="30"></label>
       <label>Island biomes<select id="biome"><option value="mixed">Mixed</option><option value="tropical">Tropical</option><option value="forest">Forest</option><option value="rocky">Rocky</option><option value="volcanic">Volcanic</option><option value="snowy">Snowy</option><option value="desert">Desert</option></select></label>
     </section>
     <section>
@@ -62,20 +63,31 @@ canvas{display:block}
       <div id="mats" style="display:flex;flex-direction:column;gap:6px"></div>
     </section>
     <section>
-      <h2>Roblox export</h2>
+      <h2>Export to KO-Rescript</h2>
       <label>Clear terrain first<input id="clear" type="checkbox" checked></label>
-      <div class="row"><button id="copy" class="primary" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
+      <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
+      <label>Show token<input id="ghShow" type="checkbox"></label>
+      <label>Remember on this device<input id="ghRemember" type="checkbox"></label>
+      <button id="send" class="primary" type="button">Export to KO-Rescript</button>
+      <div class="note">Uploads <code>Map/</code> to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
+      <div class="note" id="ghState" aria-live="polite"></div>
+    </section>
+    <section>
+      <h2>Without GitHub</h2>
+      <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
       <div class="note">Open an empty place in Roblox Studio and delete the Baseplate. Paste the script into the Command Bar and press Enter. If it is too big to paste, insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.MapBuilder)</code> in the Command Bar. Large maps take a few minutes; progress prints in Output.</div>
       <div class="note" id="state" aria-live="polite"></div>
     </section>
   </aside>
   <main id="view">
-    <div id="tools"><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button></div>
+    <div id="tools"><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button><button id="spawnBtn" type="button">Spawns on/off</button></div>
   </main>
 </div>
 <script id="core">
 const MapCore = (() => {
   const CITY_Y = 12, BLOCK = 88, ROAD = 32, WALK = 8;
+  const STYLES = [["Road","Asphalt",52,54,58],["LaneLine","SmoothPlastic",232,194,62],["Sidewalk","Concrete",176,175,168],["Paving","Pavement",122,118,112],["Park","Grass",86,138,66],["Foundation","Concrete",150,146,138],["Foundation","Concrete",168,150,128],["Foundation","Concrete",122,130,140]];
+  const round = v => Math.round(v * 100) / 100;
   const rng = seed => {
     let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
     return () => { s = s * 48271 % 2147483647; return (s - 1) / 2147483646; };
@@ -169,7 +181,7 @@ const MapCore = (() => {
         const nx = Math.max(2, Math.min(9, Math.floor((isl.r * 0.88 - ROAD) / (BLOCK + ROAD))));
         const nz = Math.max(2, nx - Math.floor(r() * 2));
         const layout = cityParts(r, nx, nz), angle = between(0, Math.PI);
-        world.cities.push({ x: Math.round(isl.x), z: Math.round(isl.z), angle, cos: Math.cos(angle), sin: Math.sin(angle), hx: layout.hx, hz: layout.hz, parts: layout.parts });
+        world.cities.push({ island: world.islands.indexOf(isl) + 1, x: Math.round(isl.x), z: Math.round(isl.z), angle, cos: Math.cos(angle), sin: Math.sin(angle), hx: layout.hx, hz: layout.hz, parts: layout.parts });
         isl.city = world.cities.length;
       }
     });
@@ -225,6 +237,7 @@ const MapCore = (() => {
       cap(mx, -48, mz, isl.x + Math.cos(b) * far, -44, isl.z + Math.sin(b) * far, between(15, 19));
       cap(mx - 24, -46, mz, mx + 24, -46, mz, 30);
     }
+    addSpawns(world, cfg.spawns);
     return world;
   };
   const sampler = world => {
@@ -292,17 +305,59 @@ const MapCore = (() => {
     };
     return { column, material };
   };
+  const addSpawns = (world, limit) => {
+    const { column } = sampler(world), r = rng(world.seed * 13 + 5);
+    world.islands.forEach((isl, index) => {
+      const want = Math.max(1, Math.min(limit, Math.round(isl.r / 110) + 1));
+      const picked = [];
+      for (let attempt = 0; attempt < 1500 && picked.length < want; attempt++) {
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r * 0.85;
+        const x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
+        const [h, island, paved] = column(x, z);
+        if (island !== index || paved || h < 8) continue;
+        const slope = Math.max(Math.abs(column(x + 8, z)[0] - column(x - 8, z)[0]), Math.abs(column(x, z + 8)[0] - column(x, z - 8)[0])) / 16;
+        const spread = isl.r * (attempt < 900 ? 0.3 : 0.1);
+        if (slope > 0.7 || picked.some(p => Math.hypot(p[0] - x, p[2] - z) < spread)) continue;
+        picked.push([round(x), round(h + 1.5), round(z)]);
+      }
+      isl.spawns = picked;
+      isl.buildings = [];
+    });
+    for (const c of world.cities) {
+      const isl = world.islands[c.island - 1];
+      const put = (u, v, top) => [round(c.x + u * c.cos + v * c.sin), round(CITY_Y + top), round(c.z - u * c.sin + v * c.cos)];
+      for (const [k, u, v, w, d, , hi] of c.parts) if (k >= 6) isl.buildings.push([...put(u, v, hi + 0.5), round(w), round(d), c.angle]);
+      const nx = Math.round((c.hx * 2 - ROAD) / (BLOCK + ROAD));
+      for (let i = 0; i <= nx && isl.spawns.length < Math.max(2, Math.min(limit, 4)); i++) isl.spawns.push(put(-c.hx + ROAD / 2 + i * (BLOCK + ROAD), c.hz - ROAD / 2, 2.5));
+    }
+  };
   const lua = v => {
     if (Array.isArray(v)) return "{" + v.map(lua).join(",") + "}";
     if (typeof v === "object" && v) return "{" + Object.entries(v).map(([k, x]) => k + "=" + lua(x)).join(",") + "}";
     if (typeof v === "string") return JSON.stringify(v);
     return String(v);
   };
-  const script = (world, runtime, clearFirst) => {
-    const data = { ...world, clear: clearFirst, islands: world.islands.map(i => ({ x: i.x, z: i.z, r: i.r, peak: i.peak, type: i.type })) };
+  const script = (world, runtime, clearFirst, build) => {
+    const data = {
+      ...world,
+      clear: clearFirst,
+      build,
+      styles: STYLES,
+      cities: world.cities.map(c => build ? c : { ...c, parts: [] }),
+      islands: world.islands.map(i => ({ x: i.x, z: i.z, r: i.r, peak: i.peak, type: i.type, spawns: build ? i.spawns : [], buildings: build ? i.buildings : [] }))
+    };
     return runtime.trim().replace("__DATA__", () => lua(data)) + "\n";
   };
-  return { generate, sampler, script, CITY_Y };
+  const mapData = world => JSON.stringify({
+    version: 1,
+    seed: world.seed,
+    size: world.size,
+    cityY: CITY_Y,
+    styles: STYLES,
+    cities: world.cities.map(c => ({ island: c.island, x: c.x, z: c.z, angle: c.angle, parts: c.parts })),
+    islands: world.islands.map(i => ({ type: i.type, radius: round(i.r), spawns: i.spawns, buildings: i.buildings }))
+  });
+  return { generate, sampler, script, mapData, STYLES, CITY_Y };
 })();
 </script>
 <script id="runtime" type="text/plain">
@@ -554,45 +609,70 @@ local function chunk(x0, z0, size)
 	end
 end
 
-local old = workspace:FindFirstChild("GeneratedMap")
-if old then old:Destroy() end
-if W.clear then Terrain:Clear() end
+local function newFolder(name, parent, class)
+	local item = Instance.new(class or "Folder")
+	item.Name = name
+	item.Parent = parent
+	return item
+end
 
-local folder = Instance.new("Model")
-folder.Name = "GeneratedMap"
-folder.Parent = workspace
+local function marker(parent, name, cf, size)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Transparency = 1
+	part.Size = size
+	part.CFrame = cf
+	part.Parent = parent
+	return part
+end
 
-local styles = {
-	{ "Road", Enum.Material.Asphalt, Color3.fromRGB(52, 54, 58) },
-	{ "LaneLine", Enum.Material.SmoothPlastic, Color3.fromRGB(232, 194, 62) },
-	{ "Sidewalk", Enum.Material.Concrete, Color3.fromRGB(176, 175, 168) },
-	{ "Paving", Enum.Material.Pavement, Color3.fromRGB(122, 118, 112) },
-	{ "Park", Enum.Material.Grass, Color3.fromRGB(86, 138, 66) },
-	{ "Foundation", Enum.Material.Concrete, Color3.fromRGB(150, 146, 138) },
-	{ "Foundation", Enum.Material.Concrete, Color3.fromRGB(168, 150, 128) },
-	{ "Foundation", Enum.Material.Concrete, Color3.fromRGB(122, 130, 140) },
-}
-
-for index, c in W.cities do
-	local city = Instance.new("Model")
-	city.Name = "City" .. index
-	city.Parent = folder
-	local origin = CFrame.new(c.x, CITY_Y, c.z) * CFrame.Angles(0, c.angle, 0)
-	for count, p in c.parts do
-		local style = styles[p[1]]
-		local part = Instance.new("Part")
-		part.Name = style[1]
-		part.Anchored = true
-		part.Size = Vector3.new(p[4], p[7] - p[6], p[5])
-		part.CFrame = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3])
-		part.Material = style[2]
-		part.Color = style[3]
-		part.TopSurface = Enum.SurfaceType.Smooth
-		part.BottomSurface = Enum.SurfaceType.Smooth
-		part.Parent = city
-		if count % 500 == 0 then task.wait() end
+local function buildObjects()
+	local old = workspace:FindFirstChild("GeneratedMap")
+	if old then old:Destroy() end
+	local root = newFolder("GeneratedMap", workspace, "Model")
+	local cities = newFolder("Cities", root)
+	for index, c in W.cities do
+		local city = newFolder("City" .. index, cities, "Model")
+		local origin = CFrame.new(c.x, CITY_Y, c.z) * CFrame.Angles(0, c.angle, 0)
+		for count, p in c.parts do
+			local style = W.styles[p[1]]
+			local part = Instance.new("Part")
+			part.Name = style[1]
+			part.Anchored = true
+			part.Size = Vector3.new(p[4], p[7] - p[6], p[5])
+			part.CFrame = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3])
+			part.Material = Enum.Material[style[2]]
+			part.Color = Color3.fromRGB(style[3], style[4], style[5])
+			part.TopSurface = Enum.SurfaceType.Smooth
+			part.BottomSurface = Enum.SurfaceType.Smooth
+			part.Parent = city
+			if count % 500 == 0 then task.wait() end
+		end
+	end
+	local spawns = newFolder("SpawnPoints", root)
+	local buildings = newFolder("BuildingSpawns", root)
+	for index, s in W.islands do
+		local folder = newFolder("Island" .. index, spawns)
+		for n, p in s.spawns do
+			marker(folder, "Island" .. index .. "Spawn" .. n, CFrame.new(p[1], p[2], p[3]), Vector3.new(8, 1, 8))
+		end
+		if #s.buildings > 0 then
+			local lots = newFolder("Island" .. index, buildings)
+			for n, p in s.buildings do
+				local part = marker(lots, "Building" .. n, CFrame.new(p[1], p[2], p[3]) * CFrame.Angles(0, p[6], 0), Vector3.new(p[4], 1, p[5]))
+				part:SetAttribute("Width", p[4])
+				part:SetAttribute("Depth", p[5])
+			end
+		end
 	end
 end
+
+if W.build then buildObjects() end
+if W.clear then Terrain:Clear() end
 
 local SIZE = 128
 local half = W.size / 2
@@ -619,8 +699,8 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
-const PART_COLORS = [0x34363a,0xe8c23e,0xb0afa8,0x7a7670,0x568a42,0x96928a,0xa89680,0x7a828c];
-const FIELDS = ['seed','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','clear'];
+const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
+const FIELDS = ['seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 
@@ -642,7 +722,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,mats:{}};
+  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
@@ -651,7 +731,7 @@ const read = () => {
 };
 
 const view = $('view');
-let renderer, scene, camera, controls, group, water, caveGroup, world, cityIndex = 0;
+let renderer, scene, camera, controls, group, water, caveGroup, spawnGroup, world, cityIndex = 0;
 try {
   renderer = new THREE.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -721,7 +801,7 @@ const draw = () => {
     }
     group.add(mesh);
   }
-  const showWater = water ? water.visible : true, showCaves = caveGroup ? caveGroup.visible : false;
+  const showWater = water ? water.visible : true, showCaves = caveGroup ? caveGroup.visible : false, showSpawns = spawnGroup ? spawnGroup.visible : true;
   water = new THREE.Mesh(new THREE.PlaneGeometry(S,S).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({color:0x1f6f9c,transparent:true,opacity:0.62,depthWrite:false}));
   water.visible = showWater;
   group.add(water);
@@ -736,6 +816,18 @@ const draw = () => {
   }
   caveGroup.visible = showCaves;
   group.add(caveGroup);
+  spawnGroup = new THREE.Group();
+  const markers = (list,color,size,height) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(size,height,size),new THREE.MeshBasicMaterial({color}),list.length);
+    const m = new THREE.Matrix4();
+    list.forEach((p,i) => mesh.setMatrixAt(i,m.makeTranslation(p[0],p[1]+height/2,p[2])));
+    spawnGroup.add(mesh);
+  };
+  markers(world.islands.flatMap(i => i.spawns),0x00f0ff,14,50);
+  markers(world.islands.flatMap(i => i.buildings),0xff3df0,8,8);
+  spawnGroup.visible = showSpawns;
+  group.add(spawnGroup);
   scene.add(group);
 };
 
@@ -743,12 +835,12 @@ const build = (frame) => {
   const cfg = read();
   world = MapCore.generate(cfg);
   const parts = world.cities.reduce((a,c) => a+c.parts.length,0);
-  $('state').textContent = `${world.islands.length} of ${cfg.islands} islands placed, ${world.cities.length} with a city, ${parts} city parts, ${world.caves.length} cave segments.`;
+  $('state').textContent = `${world.islands.length} of ${cfg.islands} islands placed, ${world.cities.length} with a city, ${parts} city parts, ${world.islands.reduce((a,i) => a+i.spawns.length,0)} spawns, ${world.islands.reduce((a,i) => a+i.buildings.length,0)} building spawns, ${world.caves.length} cave segments.`;
   draw();
   if (frame) look(0,0,world.size*0.75,false);
 };
 
-const source = () => { read(); return MapCore.script(world,$('runtime').textContent,$('clear').checked); };
+const source = (build = true) => { read(); return MapCore.script(world,$('runtime').textContent,$('clear').checked,build); };
 const save = (name,text) => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text],{type:'text/plain'}));
@@ -774,6 +866,62 @@ $('camCity').onclick = () => {
 };
 $('waterBtn').onclick = () => { if (water) water.visible = !water.visible; };
 $('caveBtn').onclick = () => { if (caveGroup) caveGroup.visible = !caveGroup.visible; };
+
+const REPO = 'rtischeduler/KO-Rescript', TOKEN_STORE = 'mdltrace.github';
+const tell = text => { $('ghState').textContent = text; };
+const github = async (path,method = 'GET',body) => {
+  const res = await fetch('https://api.github.com'+path,{method,cache:'no-store',headers:{Authorization:'Bearer '+$('ghToken').value.trim(),Accept:'application/vnd.github+json',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+  if (!res.ok) {
+    const info = await res.json().catch(() => ({}));
+    const error = new Error(res.status === 401 ? 'GitHub rejected the token.' : 'GitHub error '+res.status+': '+(info.message||res.statusText));
+    error.status = res.status;
+    throw error;
+  }
+  return res.json();
+};
+const persist = () => {
+  try {
+    const token = $('ghToken').value.trim();
+    if ($('ghRemember').checked && token) localStorage.setItem(TOKEN_STORE,token); else localStorage.removeItem(TOKEN_STORE);
+  } catch {}
+};
+try {
+  const token = localStorage.getItem(TOKEN_STORE);
+  if (token) { $('ghToken').value = token; $('ghRemember').checked = true; }
+} catch {}
+$('ghToken').onchange = persist;
+$('ghRemember').onchange = persist;
+$('ghShow').onchange = () => { $('ghToken').type = $('ghShow').checked ? 'text' : 'password'; };
+$('send').onclick = async () => {
+  $('send').disabled = true;
+  try {
+    if (!$('ghToken').value.trim()) throw new Error('Enter your GitHub token first.');
+    tell('Checking token…');
+    const user = await github('/user');
+    if (user.login.toLowerCase() !== REPO.split('/')[0].toLowerCase()) throw new Error('Only '+REPO.split('/')[0]+' can export.');
+    const repo = '/repos/'+REPO, info = await github(repo);
+    if (!info.permissions?.push) throw new Error('This token cannot write to '+REPO+'.');
+    const branch = info.default_branch;
+    const files = [['Map/terrain.luau',source(false)],['Map/map.json',MapCore.mapData(world)]];
+    tell('Uploading…');
+    const tree = files.map(([path,content]) => ({path,mode:'100644',type:'blob',content}));
+    for (let attempt = 0; ; attempt++) {
+      const head = (await github(repo+'/git/ref/heads/'+branch)).object.sha;
+      const commit = await github(repo+'/git/commits/'+head);
+      const made = await github(repo+'/git/trees','POST',{base_tree:commit.tree.sha,tree});
+      const next = await github(repo+'/git/commits','POST',{message:'Export Map from MdlTrace',tree:made.sha,parents:[head]});
+      try { await github(repo+'/git/refs/heads/'+branch,'PATCH',{sha:next.sha}); break; }
+      catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
+    }
+    tell('Sent to Map/. The "Convert Map" workflow builds Map/Converted/Map.rbxm.');
+  } catch (e) {
+    console.error(e);
+    tell(e.message || String(e));
+  } finally {
+    $('send').disabled = false;
+  }
+};
+$('spawnBtn').onclick = () => { if (spawnGroup) spawnGroup.visible = !spawnGroup.visible; };
 
 build(true);
 </script>

@@ -73,3 +73,8 @@ Tick "Has a beam" on the Export tab if the kaiju fires a beam. Pick the part the
 ## Map Generator
 
 Builds a large ocean map for Roblox: islands of varied size and biome, some with cities (streets, lane lines, sidewalks, paving, parks and foundations made of Parts), trenches, seabed cave systems, swim-through reefs and tunnels under islands. Terrain materials are chosen per role in the panel. Press Generate to preview, then Copy script (or Download) and run it in the Roblox Studio Command Bar. The preview is coarser than the built terrain.
+
+Each island gets spawn points, and each city foundation gets a building spawn (with `Width` and `Depth` attributes), both grouped in one folder per island.
+
+**Export to KO-Rescript** takes your GitHub token and uploads `Map/map.json` and `Map/terrain.luau` to `rtischeduler/KO-Rescript`. The "Convert Map" workflow there builds `Map/Converted/Map.rbxm`.
+
