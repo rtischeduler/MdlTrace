@@ -409,6 +409,7 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
           <label class="check"><input id="tpose" type="checkbox" checked> T-pose rigs</label>
           <label class="check"><input id="remodel" type="checkbox" checked> Roblox remodel</label>
+          <label class="check"><input id="dorsalShow" type="checkbox" checked> Highlight dorsals <span id="dorsalCount"></span></label>
           <label class="check"><input id="finPick" type="checkbox"> Pick fin colour</label>
           <input id="finColor" type="color" value="#9a8f80" title="Colour of the fin edges (use the eyedropper)">
           <label class="check">Fin reach <input id="finReach" type="range" min="0.5" max="2" step="0.1" value="1" title="Higher takes more of the edge"></label>
@@ -4861,6 +4862,7 @@ function splitDorsals(parts, H) {
   const hex = $('#finPick').checked ? $('#finColor').value : null;
   const pick = hex && [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
   const fins = pickDorsals(faces, back, pick, Number($('#finReach').value));
+  for (const f of faces) if (f.part.type === 'dorsal') fins.add(f);
   if (!fins.size) return;
   numberDorsals(fins, back);
   for (const f of fins) { const c = new THREE.Color().setRGB(...f.rgb, THREE.SRGBColorSpace); sum[0] += c.r * f.area; sum[1] += c.g * f.area; sum[2] += c.b * f.area; total += f.area; }
@@ -5166,11 +5168,18 @@ function frame() {
   camera.updateProjectionMatrix();
 }
 
+const DORSAL_SHOW = new THREE.MeshStandardMaterial({color: 0xff1fd1, emissive: 0x8a0a70, roughness: 0.6, metalness: 0, side: THREE.DoubleSide});
+
 function applyColorMode() {
   const on = el.colors.checked;
   const textured = state.tex.mode !== 'off' && state.parts.length > 0;
   if (textured) autoBuild();
-  for (const p of state.parts) for (const m of p.meshes) m.material = on ? p.colorMat : textured ? autoMaterial(m.userData.orig) : m.userData.orig;
+  const show = $('#dorsalShow').checked, fins = new Set();
+  for (const p of state.parts) for (const m of p.meshes) {
+    if (m.userData.dorsal) fins.add(m.userData.dorsal);
+    m.material = show && m.userData.dorsal ? DORSAL_SHOW : on ? p.colorMat : textured ? autoMaterial(m.userData.orig) : m.userData.orig;
+  }
+  $('#dorsalCount').textContent = state.parts.length ? '(' + fins.size + ')' : '';
   autoPanel();
 }
 
@@ -5400,6 +5409,7 @@ el.space.addEventListener('click', () => {
 });
 el.snap.addEventListener('change', syncGizmo);
 el.colors.addEventListener('change', applyColorMode);
+$('#dorsalShow').addEventListener('change', () => { applyColorMode(); saveSoon(); });
 
 // ---- Auto-texture: flat colours taken from the model's own texture, optionally finished as Roblox materials ----
 // name: [roughness, metalness, grain, glow]. A preview approximation, not Roblox's own material textures.
@@ -8121,7 +8131,7 @@ function readSettings() {
   return {
     up: el.up.value, fwd: el.fwd.value, perf: el.perf.value, tri: $('#triPct').value, head: $('#headTurn').value,
     params: {...state.params}, poses: state.poses,
-    colors: el.colors.checked, joints: el.joints.checked, tpose: $('#tpose').checked, remodel: $('#remodel').checked, snap: el.snap.checked, space: el.space.textContent,
+    colors: el.colors.checked, dorsals: $('#dorsalShow').checked, joints: el.joints.checked, tpose: $('#tpose').checked, remodel: $('#remodel').checked, snap: el.snap.checked, space: el.space.textContent,
     cam: {pos: camera.position.toArray(), target: orbit.target.toArray()},
     anim: state.anim, tex: state.tex, fix: state.fix
   };
@@ -8142,7 +8152,7 @@ function restoreSettings(saved) {
     input.value = state.params[key];
     out.textContent = String(state.params[key]);
   }
-  for (const [box, on] of [[el.colors, v.colors], [el.joints, v.joints], [$('#tpose'), v.tpose], [$('#remodel'), v.remodel], [el.snap, v.snap]]) if (on != null) box.checked = on;
+  for (const [box, on] of [[el.colors, v.colors], [$('#dorsalShow'), v.dorsals], [el.joints, v.joints], [$('#tpose'), v.tpose], [$('#remodel'), v.remodel], [el.snap, v.snap]]) if (on != null) box.checked = on;
   if (v.space) el.space.textContent = v.space;
   state.poses = v.poses ? structuredClone(v.poses) : {};
   state.tex = {mode: 'off', colors: 10, clean: 3, ...structuredClone(v.tex || {})};
