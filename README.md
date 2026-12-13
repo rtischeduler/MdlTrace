@@ -83,3 +83,10 @@ Each island gets spawn points, and each city foundation gets a building spawn (w
 **Trees** go on islands by biome (desert: Desert Tree, tropical: Palm Tree, forest, rocky and snowy: Normal Tree; volcanic has none), in a `Trees` folder. The generated script loads the meshes when it runs, including when the game requires the exported `BuildTerrain`.
 
 City blocks vary in size and are cut into uneven lots, so foundations differ in width and depth. Each city has one base slab with thin road, paving and sidewalk layers on top, and the terrain under it stops 2 studs lower so it cannot cover the streets.
+
+## Showa Mechagodzilla preset, Robot mode and Manual tail
+
+- **Preset: Showa Mechagodzilla** (Animate tab, Generators): applies Robot mode, a Space Beam tuning for the Atomic Breath button, Finger Missiles settings, a bent-up tail and leg jiggle.
+- **Finger Missiles** generator: lifts both arms straight forward, opens the finger missiles (each finger hinges away from the middle of the hand) and slides them out in volleys with a small recoil. The head faces forward the whole time.
+- **Robot** checkbox: neck and head only turn left/right (generators, jiggle and the rotate gizmo), and fingers never curl.
+- **Manual tail** checkbox: generators, sliders and jiggle never change the tail. Turning it on keeps the tail as it is; keys you make on tail parts are stored per clip and put back after every regeneration. "Clear manual tail keys" forgets them.

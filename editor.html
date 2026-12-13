@@ -99,6 +99,7 @@ ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line
 #walkFields[data-kind="stomp"] .slider:not([data-kinds~="stomp"]){display:none}
 #walkFields[data-kind="whip"] .slider:not([data-kinds~="whip"]){display:none}
 #walkFields[data-kind="swim"] .slider:not([data-kinds~="swim"]){display:none}
+#walkFields[data-kind="missiles"] .slider:not([data-kinds~="missiles"]){display:none}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
@@ -213,10 +214,16 @@ details[open]>summary{margin-bottom:8px}
         <section class="card">
           <h2>Generators</h2>
           <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeSprint" type="button">Sprint</button><button id="makeIdle" type="button">Generate idle</button><button id="makeSwim" type="button">Swim</button></div>
-          <div class="row" style="flex-wrap:wrap"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button><button id="makeBreath" type="button">Atomic Breath</button></div>
+          <div class="row" style="flex-wrap:wrap"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button><button id="makeBreath" type="button">Atomic Breath</button><button id="makeMissiles" type="button">Finger Missiles</button></div>
+          <button id="presetShowa" type="button">Preset: Showa Mechagodzilla</button>
+          <p class="hint">The Showa Mechagodzilla preset turns on Robot mode, tunes the Space Beam (Atomic Breath button) and the Finger Missiles, and bends the tail up.</p>
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
           <label class="check"><input type="checkbox" data-walk="tailFloor"> Keep tail off the floor</label>
+          <label class="check"><input type="checkbox" data-walk="robot"> Robot: head and neck only turn left/right, fingers stay straight</label>
+          <label class="check"><input type="checkbox" data-walk="tailLock"> Manual tail: generators never touch the tail</label>
+          <button id="tailClear" type="button">Clear manual tail keys</button>
+          <p class="hint">With Manual tail on, turning it on keeps the tail as it is now. Pose or key the tail yourself and every generator and slider leaves your tail keys alone.</p>
           <p class="hint">Sliders update a generated cycle live until you edit its keyframes by hand.</p>
           <button id="genReset" type="button">Reset generator settings</button>
           <div id="walkFields" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -4867,8 +4874,11 @@ function syncGizmo() {
     transform.attach(pivotHelper);
     return;
   }
+  const turnOnly = state.tool === 'rotate' && !!state.anim && !!state.anim.walk.robot && (p.type === 'head' || p.type === 'neck');
   transform.setMode(state.tool === 'move' ? 'translate' : 'rotate');
-  transform.setSpace(el.space.textContent.toLowerCase());
+  transform.setSpace(turnOnly ? 'world' : el.space.textContent.toLowerCase());
+  transform.showX = transform.showZ = !turnOnly;
+  transform.showY = true;
   transform.setRotationSnap(el.snap.checked ? THREE.MathUtils.degToRad(15) : null);
   transform.attach(p.group);
 }
@@ -6173,8 +6183,8 @@ logCopy.addEventListener('click', async () => {
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
 
 const FPS = 30;
-const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip', 'breath'];
-const LEGK = ALLK.filter(k => k !== 'bite' && k !== 'breath');
+const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip', 'breath', 'missiles'];
+const LEGK = ALLK.filter(k => k !== 'bite' && k !== 'breath' && k !== 'missiles');
 const TAILK = LEGK.filter(k => k !== 'stomp');
 const WALK_FIELDS = [
   ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, 'walk'],
@@ -6244,6 +6254,14 @@ const WALK_FIELDS = [
   ['sLean', 'Lean toward stomp °', 0, 25, 1, 12, ['stomp']],
   ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
   ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip', 'breath']],
+  ['mRaise', 'Arms lift seconds', 0.2, 3, 0.05, 0.8, ['missiles']],
+  ['mHold', 'Missile firing seconds', 1, 8, 0.1, 3, ['missiles']],
+  ['mShots', 'Volleys while firing', 1, 8, 1, 3, ['missiles']],
+  ['mArms', 'Arms lifted forward °', 0, 120, 1, 85, ['missiles']],
+  ['mElbow', 'Forearm bend while firing °', 0, 60, 1, 5, ['missiles']],
+  ['mOpen', 'Finger missiles opening °', 0, 70, 1, 35, ['missiles']],
+  ['mFire', 'Missile launch distance', 0, 0.08, 0.002, 0.03, ['missiles']],
+  ['mKick', 'Recoil per volley °', 0, 8, 0.5, 2, ['missiles']],
   ['sHang', 'Stomp hang time at top', 0, 0.2, 0.01, 0, ['stomp']],
   ['sImpact', 'Body dip on impact', 0, 0.03, 0.001, 0.01, ['stomp']],
   ['sOut', 'Stomp lunge outward °', 0, 45, 1, 20, ['stomp']],
@@ -6298,7 +6316,7 @@ function newClip(name) {
 function newAnim() {
   return {
     clips: [newClip('Walk')], cur: 0, auto: true,
-    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, tailFloor: true, jiggle: true},
+    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, tailFloor: true, jiggle: true, robot: false, tailLock: false},
     jig: {...Object.fromEntries(JIGGLE_FIELDS.map(f => [f[0], f[5]])), tail: true, head: true, jaw: true, legs: false, arms: false, extras: true}
   };
 }
@@ -6413,8 +6431,21 @@ function recordKey(list) {
     const first = keyAt(0);
     first.parts[list[0].key] = {q: [0, 0, 0, 1]};
   }
+  const c = clip(), tails = list.filter(tailBound);
+  if (state.anim.walk.tailLock && tails.length) {
+    c.tail = c.tail || [];
+    const at = tm => c.tail.find(x => Math.abs(x.t - tm) < 0.5 / FPS) || c.tail[c.tail.push({t: tm, ease: 'smooth', parts: {}}) - 1];
+    for (const p of tails) at(t).parts[p.key] = offsetOf(p);
+    if (t > 0 && fresh.length && list.length === 1 && !c.tail.some(x => x.t === 0)) at(0).parts[list[0].key] = {q: [0, 0, 0, 1]};
+    c.tail.sort((a, b) => a.t - b.t);
+  }
   state.time = t;
   anim.sel = k;
+  if (state.anim.walk.tailLock && c.gen && tails.length === list.length) {
+    // Tail-only edit: the clip stays generated, with the tail kept as drawn.
+    generate(c.gen, true);
+    return;
+  }
   manualEdit();
   showFrame();
   refreshAnim();
@@ -6577,6 +6608,90 @@ function smoothHeight(keys, roots, loop) {
   }
 }
 
+// Robots turn their neck and head only left/right and keep their fingers straight.
+function robotPart(w, p) {
+  return !!w.robot && (p.type === 'neck' || p.type === 'head');
+}
+
+// Tail keys the user made by hand. They are kept per clip and put back after every generator run.
+function tailKeysOf(keys, isTail) {
+  const out = [];
+  for (const k of keys) {
+    const parts = {};
+    for (const [key, o] of Object.entries(k.parts)) if (isTail(key)) parts[key] = structuredClone(o);
+    if (Object.keys(parts).length) out.push({t: k.t, ease: k.ease, parts});
+  }
+  return out;
+}
+
+function putTailKeys(keys, tail, length) {
+  for (const tk of tail || []) {
+    if (tk.t > length + 0.5 / FPS) continue;
+    let k = keys.find(x => Math.abs(x.t - tk.t) < 0.5 / FPS);
+    if (!k) keys.push(k = {t: tk.t, ease: tk.ease || 'smooth', parts: {}});
+    for (const [key, o] of Object.entries(tk.parts)) k.parts[key] = structuredClone(o);
+  }
+  keys.sort((a, b) => a.t - b.t);
+  return keys;
+}
+
+function isTailKey(key) {
+  const p = state.parts.find(q => q.key === key);
+  return !!p && tailBound(p);
+}
+
+// Opens finger missiles: each finger hinges away from the middle of its hand and slides out along its length.
+function fingerSplayer(f) {
+  const handOf = p => { let q = p; while (q.parent && q.parent.type === 'finger') q = q.parent; return q.parent || q; };
+  const roots = new Map();
+  for (const p of state.parts) if (p.type === 'finger' && (!p.parent || p.parent.type !== 'finger')) {
+    const h = handOf(p);
+    (roots.get(h) || roots.set(h, []).get(h)).push(p);
+  }
+  const centre = new Map();
+  for (const [h, list] of roots) {
+    const c = new THREE.Vector3();
+    for (const p of list) c.add(p.group.getWorldPosition(new THREE.Vector3()));
+    centre.set(h, c.divideScalar(list.length));
+  }
+  const outward = p => {
+    const {dir} = f.info.get(p);
+    const o = p.group.getWorldPosition(new THREE.Vector3()).sub(centre.get(handOf(p)) || new THREE.Vector3());
+    o.addScaledVector(dir, -o.dot(dir));
+    return o.lengthSq() > 1e-10 ? o.normalize() : null;
+  };
+  return {
+    turn(p, deg) {
+      const {dir, world} = f.info.get(p), o = outward(p);
+      if (!o || !deg) return null;
+      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3().crossVectors(dir, o).normalize(), deg * Math.PI / 180);
+      return world.clone().invert().multiply(turn).multiply(world);
+    },
+    push(p, dist) {
+      const {dir} = f.info.get(p);
+      const parent = p.parent && f.info.get(p.parent);
+      const local = dir.clone().multiplyScalar(dist);
+      if (parent) local.applyQuaternion(parent.world.clone().invert());
+      const scale = p.group.parent ? p.group.parent.getWorldScale(new THREE.Vector3()).x || 1 : 1;
+      return local.divideScalar(scale).toArray();
+    }
+  };
+}
+
+const SHOWA_MECHAGODZILLA = {
+  walk: {
+    robot: true, ground: true, tailFloor: true, jiggle: true,
+    fingers: 0, fist: 0, wrist: 0, nod: 0, look: 0, jaw: 2, lean: 2, twist: 4,
+    bend: 8, kneeHold: 14, armRaise: 12, armIn: 4, armSwing: 8, forearm: 12, elbow: 12,
+    tailUp: 18, tail: 5, idleTail: 3,
+    // Space Beam (Atomic Breath button): head level and facing forward, arms barely moving, jaw shut.
+    aLook: 0, aBack: 3, aFwd: 5, aNeck: 0, aArms: 30, aElbow: 20, aOpen: 0, aChest: 0.4, aShake: 0, aHead: 0, aJaw: 0, aCharge: 1.2, aStrike: 0.3, aHold: 2.5,
+    // Finger Missiles: arms straight out in front, fingers open, volleys fired.
+    mRaise: 0.8, mHold: 3, mShots: 3, mArms: 85, mElbow: 5, mOpen: 35, mFire: 0.03, mKick: 2
+  },
+  jig: {legs: true, head: false, jaw: false, arms: false, tail: true, extras: false, amount: 0.8}
+};
+
 function buildCycle(kind, w) {
   const f = motionFrame();
   const {up, ahead, right} = f;
@@ -6629,6 +6744,7 @@ function buildCycle(kind, w) {
     const iw = w.idleWaist;
     const pelInv = walking ? null : about(ahead, iw * Math.sin(2 * Math.PI * u + 1.1)).multiply(about(up, 0.6 * iw * s1)).multiply(about(right, 0.4 * iw * c1)).invert();
     for (const p of state.parts) {
+      if (w.tailLock && tailBound(p)) continue;
       const side = p.side === 'R' ? 1 : -1;
       const own = p.side === 'R' ? u + 0.5 : u;
       const lift = w.thigh * bump(own, 0.75, 0.16);
@@ -6697,10 +6813,11 @@ function buildCycle(kind, w) {
         } else if (p.type === 'wing' && first) r = about(ahead, side * 5 * s1);
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
-      if (!r && p.type === 'finger' && w.fingers) {
+      if (!r && p.type === 'finger' && w.fingers && !w.robot) {
         const ph = 2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0) - 0.4 * (p.idx % 10);
         r = curl(p, w.fingers * (walking ? 0.55 + 0.45 * Math.sin(ph) : 0.5 + 0.1 * Math.sin(ph)));
       }
+      if (robotPart(w, p)) { axisRight = 0; axisRoll = 0; }
       if (p.type === 'tail') tailAng.push({p, au: axisUp, ar: axisRight, world: f.info.get(p).world});
       if (!r && (axisUp || axisRight || axisRoll)) {
         const {world} = f.info.get(p);
@@ -6811,11 +6928,12 @@ function buildSwim(w) {
       }
       let local = turn ? inherited.clone().invert().multiply(turn) : new THREE.Quaternion();
       turns.set(p, turn || inherited);
+      if (w.tailLock && tailBound(p)) continue;
       if (!p.parent) {
         local = about(right, -w.swPitch).multiply(local);
       }
       if (p.type === 'finger') {
-        const bent = curl(p, 12);
+        const bent = w.robot ? null : curl(p, 12);
         parts[p.key] = {q: (bent || new THREE.Quaternion()).toArray()};
       } else parts[p.key] = {q: world.clone().invert().multiply(local).multiply(world).toArray()};
       if (!p.parent) {
@@ -6836,12 +6954,13 @@ function tailBound(p) {
 function stillPart(kind, p) {
   if (kind === 'stomp') return tailBound(p);
   const low = q => !!q && (q.type === 'leg' || q.type === 'foot' || low(q.parent));
-  return (kind === 'bite' || kind === 'breath') && (tailBound(p) || low(p) || p.type === 'pelvis');
+  return (kind === 'bite' || kind === 'breath' || kind === 'missiles') && (tailBound(p) || low(p) || p.type === 'pelvis');
 }
 
 function jiggleKeys(c, base, cfg) {
   const types = new Set(JIGGLE_GROUPS.filter(g => cfg[g[0]]).flatMap(g => g[2]));
-  const list = orderedParts().filter(p => p.parent && types.has(p.type) && !stillPart(c.gen || c.was, p) && !((c.gen || c.was) === 'breath' && ['head', 'neck'].includes(p.type)));
+  const lock = state.anim.walk;
+  const list = orderedParts().filter(p => p.parent && types.has(p.type) && !stillPart(c.gen || c.was, p) && !((c.gen || c.was) === 'breath' && ['head', 'neck'].includes(p.type)) && !((c.gen || c.was) === 'missiles' && ['head', 'neck'].includes(p.type)) && !robotPart(lock, p) && !(lock.tailLock && tailBound(p)));
   if (!list.length || !cfg.amount) return structuredClone(base);
   const tracks = buildTracks({...c, keys: base});
   const L = c.length;
@@ -6916,13 +7035,14 @@ function buildAction(kind, w) {
   const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
   const stomps = w.sSide === 0 ? 2 : 1;
   const recover = 0.9;
-  const length = kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sTime * stomps : w.wCycle;
-  const count = kind === 'breath' ? Math.round(length * FPS) : kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
+  const length = kind === 'missiles' ? w.mRaise + w.mHold + recover : kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sTime * stomps : w.wCycle;
+  const count = kind === 'breath' || kind === 'missiles' ? Math.round(length * FPS) : kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
   const T0 = 0.14, T1 = 0.84;
   const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
   let vmax = 1e-6;
   for (let i = 0; i <= 200; i++) { const u = i / 200; vmax = Math.max(vmax, Math.abs(yawAt(Math.min(1, u + 0.0025)) - yawAt(Math.max(0, u - 0.0025)))); }
   const curl = fingerCurler(f);
+  const splay = fingerSplayer(f);
   const keys = [];
   for (let n = 0; n <= count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
@@ -6930,6 +7050,7 @@ function buildAction(kind, w) {
     const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
     let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0, neckY = 0, headY = 0, chest = 0, open = 0;
+    let mLift = 0, mOpen = 0, mShot = 0;
     if (kind === 'breath') {
       const at = u * length, hit = w.aCharge + w.aStrike, end = hit + w.aHold;
       const lean = at < w.aCharge ? -w.aBack * sm(at / w.aCharge) : at < hit ? -w.aBack + (w.aBack + w.aFwd) * sm5((at - w.aCharge) / w.aStrike) : w.aFwd * (1 - sm5((at - end) / recover));
@@ -6955,6 +7076,16 @@ function buildAction(kind, w) {
       headY = -counter * side + w.aHead * buzz(6.7, 10.9);
       jaw = w.aJaw * sm((at - 0.6 * w.aCharge) / (0.4 * w.aCharge + 0.5 * w.aStrike)) * (1 - sm((at - end) / (0.6 * recover)));
       grip = sm5(at / Math.min(0.5, w.aCharge + w.aStrike)) * (1 - sm5((at - end) / recover));
+    } else if (kind === 'missiles') {
+      // Lift both arms straight forward, open the finger missiles, then fire them in volleys with a small recoil.
+      const at = u * length, end = w.mRaise + w.mHold;
+      const settle = 1 - sm5((at - end) / recover);
+      mLift = sm5(at / w.mRaise) * settle;
+      mOpen = sm5((at - 0.55 * w.mRaise) / 0.35) * (1 - sm5((at - end + 0.2) / 0.35));
+      const frac = (at - w.mRaise) / w.mHold * w.mShots, ph = frac - Math.floor(frac);
+      mShot = at >= w.mRaise && at <= end ? sm(ph / 0.18) * (1 - sm((ph - 0.18) / 0.4)) : 0;
+      armP = w.mArms * mLift;
+      torsoP = w.mKick * mShot / nTorso;
     } else if (kind === 'bite') {
       // Rear back, drive through, settle. Neck and head trail the chest slightly so the motion flows upward.
       const strike = Math.max(0.1, w.bSnap), t1 = 0.36, t2 = t1 + strike + 0.06;
@@ -7026,8 +7157,9 @@ function buildAction(kind, w) {
     }
     const parts = {};
     const tailAng = [];
+    const slide = new Map();
     for (const p of state.parts) {
-      if (stillPart(kind, p)) continue;
+      if (stillPart(kind, p) || (w.tailLock && tailBound(p))) continue;
       const s = p.side === 'R' ? 1 : -1;
       const lg = legs[p.side === 'R' ? 'R' : 'L'];
       const {world, dir} = f.info.get(p);
@@ -7059,20 +7191,29 @@ function buildAction(kind, w) {
         } else if (p.parent.parent && p.parent.parent.type !== 'arm') {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
           r = about(up, s * (w.foreIn + 30 * chest * (1 - open) - 0.5 * w.aOpen * open));
-          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow + w.aElbow * chest * (1 - 0.4 * open)));
+          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow + (kind === 'missiles' ? (w.mElbow - w.elbow) * mLift : 0) + w.aElbow * chest * (1 - 0.4 * open)));
         }
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
+      if (robotPart(w, p)) { ar = 0; roll = 0; }
       if (p.type === 'finger') {
-        const relaxed = Math.abs(w.fingers) * 0.55;
-        // The beam closes the hands on the forward lean; other attacks use their own grip timing.
-        const held = relaxed + (Math.max(relaxed, w.fist) - relaxed) * (kind === 'breath' ? open : grip);
-        r = curl(p, (w.fingers < 0 ? -1 : 1) * held);
+        if (!w.robot) {
+          const relaxed = Math.abs(w.fingers) * 0.55;
+          // The beam closes the hands on the forward lean; other attacks use their own grip timing.
+          const held = relaxed + (Math.max(relaxed, w.fist) - relaxed) * (kind === 'breath' ? open : grip);
+          r = curl(p, (w.fingers < 0 ? -1 : 1) * held);
+        }
+        if (kind === 'missiles' && mOpen > 0.001) {
+          const sp = splay.turn(p, w.mOpen * mOpen);
+          if (sp) r = r ? r.multiply(sp) : sp;
+          if (mShot > 0.001) slide.set(p, splay.push(p, w.mFire * f.H * mOpen * mShot));
+        }
       }
       if (p === mainRoot) au += yaw;
       if (!r && (au || ar || roll)) r = world.clone().invert().multiply(about(ahead, roll).multiply(about(up, au)).multiply(about(right, ar))).multiply(world);
       if (r) parts[p.key] = {q: r.toArray()};
       else if (['leg', 'foot', 'torso', 'neck', 'head', 'pelvis'].includes(p.type)) parts[p.key] = {q: [0, 0, 0, 1]};
+      if (slide.has(p)) (parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]})).p = slide.get(p);
     }
     setPose(parts);
     let y = 0;
@@ -7095,7 +7236,7 @@ function buildAction(kind, w) {
     if (w.tailFloor && tailAng.length && tailS.length) {
       liftTail(parts, y, f, tailAng, tailS, up, right, tails);
     }
-    for (const p of kind === 'bite' || kind === 'breath' ? [] : roots) {
+    for (const p of kind === 'bite' || kind === 'breath' || kind === 'missiles' ? [] : roots) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
       o.p = [right.x * shiftX + ahead.x * shiftZ, y, right.z * shiftX + ahead.z * shiftZ];
     }
@@ -7131,12 +7272,13 @@ function generate(kind, live) {
   fixSettings(state.anim.walk);
   let made;
   try {
-    made = kind === 'swim' ? buildSwim(state.anim.walk) : ['bite', 'stomp', 'whip', 'breath'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
+    made = kind === 'swim' ? buildSwim(state.anim.walk) : ['bite', 'stomp', 'whip', 'breath', 'missiles'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
   } catch (e) {
     console.error(e);
     say('Could not generate: ' + e.message + '. Try “Reset generator settings”.', 'bad');
     return;
   }
+  if (state.anim.walk.tailLock) putTailKeys(made.keys, c.tail, made.length);
   c.length = made.length;
   c.loop = made.loop !== false;
   c.gen = kind;
@@ -7341,6 +7483,8 @@ function placeKey(k, t) {
     const obj = d.walk ? state.anim.walk : state.anim.jig;
     const key = d.walk || d.jig;
     obj[key] = ev.target.type === 'checkbox' ? ev.target.checked : Number(ev.target.value);
+    if (key === 'tailLock' && obj[key] && state.parts.length && !(clip().tail && clip().tail.length)) clip().tail = tailKeysOf(clip().keys, isTailKey);
+    if (key === 'robot') syncGizmo();
     if (ev.target.type === 'range') ev.target.previousElementSibling.textContent = ev.target.value;
     later(() => {
       if (!state.parts.length) return;
@@ -7357,6 +7501,21 @@ function placeKey(k, t) {
   $('#makeStomp').addEventListener('click', () => generate('stomp'));
   $('#makeWhip').addEventListener('click', () => generate('whip'));
   $('#makeBreath').addEventListener('click', () => generate('breath'));
+  $('#makeMissiles').addEventListener('click', () => generate('missiles'));
+  $('#presetShowa').addEventListener('click', () => {
+    if (!state.anim) return;
+    Object.assign(state.anim.walk, SHOWA_MECHAGODZILLA.walk);
+    Object.assign(state.anim.jig, SHOWA_MECHAGODZILLA.jig);
+    refreshAnim();
+    syncGizmo();
+    if (clip().gen) generate(clip().gen, true);
+    say('Showa Mechagodzilla preset applied. Attacks: Space Beam (Atomic Breath button) and Finger Missiles.', 'ok');
+  });
+  $('#tailClear').addEventListener('click', () => {
+    clip().tail = [];
+    if (clip().gen) generate(clip().gen, true);
+    else say('Manual tail keys cleared.', 'ok');
+  });
   $('#genReset').addEventListener('click', () => {
     for (const [key, , , , , value] of WALK_FIELDS) state.anim.walk[key] = value;
     if (clip().gen) generate(clip().gen, true);
@@ -7402,7 +7561,7 @@ function placeKey(k, t) {
     const c = clip();
     const length = Math.max(0.2, Math.min(60, Number(ev.target.value) || c.length));
     const scale = length / c.length;
-    for (const list of [c.keys, c.base || []]) for (const k of list) k.t *= scale;
+    for (const list of [c.keys, c.base || [], c.tail || []]) for (const k of list) k.t *= scale;
     c.length = length;
     state.time = snapTime(state.time * scale);
     anim.tracks = null;
@@ -8090,7 +8249,7 @@ async function buildKaiju() {
       const times = [], poses = Object.fromEntries(parts.map(p => [names.get(p), []]));
       const kind = c.gen || c.was || '';
       // Bite and Breath leave the tail and lower body unkeyed, so in Roblox they keep their idle pose.
-      if (kind === 'bite' || kind === 'breath') for (const p of parts) if (stillPart(kind, p)) delete poses[names.get(p)];
+      if (kind === 'bite' || kind === 'breath' || kind === 'missiles') for (const p of parts) if (stillPart(kind, p) && !(state.anim.walk.tailLock && tailBound(p) && c.tail && c.tail.length)) delete poses[names.get(p)];
       for (let f = 0; f <= frames; f++) {
         const t = f / FPS;
         times.push(round(t));
