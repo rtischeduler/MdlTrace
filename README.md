@@ -64,9 +64,11 @@ Every model you open is kept in this browser (IndexedDB) with its file, settings
 
 The Animate tab holds any number of animations per model, saved with it. Keyframes sit on a timeline at 30 fps: drag them, retime them, copy and paste them, and pick Smooth, Linear or Hold easing. Pose parts by hand with Move and Rotate, or generate a walk, idle or swim and tune it. Jiggle physics is a spring simulation baked into keyframes, so everything stays editable. Each keyframe stores every part's offset from its rest pose, ready for a later Roblox export.
 
-## Dorsal highlight
+## Cut pieces and solid colours
 
-Options -> **Highlight dorsals** paints every detected dorsal magenta in the editor, with the count beside it. It is display only. Exported dorsals have no texture, just one flat colour close to their original, so they are easy to recolour.
+Dorsals, teeth and toe nails are split into their own meshes that stay on the part they came from. Mostly black areas lose their texture and become one flat colour (Options -> **Solid black areas**). None of these meshes export a texture, so they are easy to recolour in game.
+
+Options -> **Highlight cuts** shows dorsals in magenta, teeth in cyan and claws in orange. It is display only.
 
 ## Export to Roblox
 
