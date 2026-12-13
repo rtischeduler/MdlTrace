@@ -93,6 +93,7 @@ ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line
 .slider input{grid-column:1/3;accent-color:var(--accent);width:100%;touch-action:pan-y}
 #walkFields[data-kind="walk"] .slider:not([data-kinds~="walk"]){display:none}
 #walkFields[data-kind="idle"] .slider:not([data-kinds~="idle"]){display:none}
+#walkFields[data-kind="sprint"] .slider:not([data-kinds~="sprint"]){display:none}
 #walkFields[data-kind="bite"] .slider:not([data-kinds~="bite"]){display:none}
 #walkFields[data-kind="stomp"] .slider:not([data-kinds~="stomp"]){display:none}
 #walkFields[data-kind="whip"] .slider:not([data-kinds~="whip"]){display:none}
@@ -208,7 +209,7 @@ details[open]>summary{margin-bottom:8px}
         </section>
         <section class="card">
           <h2>Generators</h2>
-          <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeIdle" type="button">Generate idle</button></div>
+          <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeSprint" type="button">Sprint</button><button id="makeIdle" type="button">Generate idle</button></div>
           <div class="row"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button></div>
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
@@ -6134,13 +6135,16 @@ logCopy.addEventListener('click', async () => {
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
 
 const FPS = 30;
-const ALLK = ['walk', 'idle', 'bite', 'stomp', 'whip'];
+const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip'];
 const WALK_FIELDS = [
-  ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, true],
-  ['stride', 'Stride (hip swing °)', 0, 60, 1, 28, true],
+  ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, 'walk'],
+  ['stride', 'Stride (hip swing °)', 0, 60, 1, 28, 'walk'],
+  ['rCycle', 'Sprint cycle seconds', 0.4, 2, 0.05, 0.85, 'sprint'],
+  ['rStride', 'Sprint stride (hip swing °)', 0, 70, 1, 40, 'sprint'],
+  ['rLean', 'Sprint dash lean °', 0, 45, 1, 20, 'sprint'],
   ['thigh', 'Thigh lift °', 0, 60, 1, 18, true],
   ['knee', 'Knee bend °', 0, 90, 1, 45, true],
-  ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, ['walk', 'stomp', 'whip']],
+  ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, ['walk', 'sprint', 'stomp', 'whip']],
   ['ankle', 'Ankle roll °', 0, 40, 1, 14, true],
   ['bob', 'Extra bounce', 0, 0.05, 0.002, 0, true],
   ['sway', 'Side sway', 0, 0.06, 0.002, 0.015, true],
@@ -6159,7 +6163,7 @@ const WALK_FIELDS = [
   ['armIn', 'Arms rotated inward °', -30, 60, 1, 0, ALLK],
   ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0, ALLK],
   ['spread', 'Legs outward °', -10, 40, 1, 0, ALLK],
-  ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'whip']],
+  ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'sprint', 'whip']],
   ['look', 'Head and neck look up °', -40, 40, 1, 0],
   ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, ALLK],
   ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0, ALLK],
@@ -6187,6 +6191,7 @@ const WALK_FIELDS = [
   ['sLean', 'Lean toward stomp °', 0, 25, 1, 12, ['stomp']],
   ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
   ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip']],
+  ['sHang', 'Stomp hang time at top', 0, 0.2, 0.01, 0, ['stomp']],
   ['sImpact', 'Body dip on impact', 0, 0.03, 0.001, 0.01, ['stomp']],
   ['sOut', 'Stomp lunge outward °', 0, 45, 1, 20, ['stomp']],
   ['sLunge', 'Stomp body lunge', 0, 0.08, 0.002, 0.025, ['stomp']],
@@ -6512,7 +6517,12 @@ function buildCycle(kind, w) {
     const d = ((u - c) % 1 + 1.5) % 1 - 0.5;
     return Math.exp(-((d / width) ** 2));
   };
-  const walking = kind === 'walk';
+  const sprinting = kind === 'sprint';
+  if (sprinting) w = {...w, cycle: w.rCycle, stride: w.rStride, thigh: w.thigh * 1.3, knee: Math.min(100, w.knee * 1.3), armSwing: w.armSwing * 1.4};
+  const walking = kind === 'walk' || sprinting;
+  const dash = sprinting ? w.rLean : 0;
+  const nTorso = state.parts.filter(p => p.type === 'torso').length || 1;
+  const nNeck = state.parts.filter(p => p.type === 'neck').length || 1;
   const length = walking ? w.cycle : 3.2;
   const count = walking ? Math.round(w.keys) : 12 * Math.max(1, Math.round(w.idleTailSpeed));
   const tails = state.parts.filter(p => p.type === 'tail').length || 1;
@@ -6574,17 +6584,17 @@ function buildCycle(kind, w) {
       } else if (p.type === 'torso') {
         if (walking) {
           axisUp = 2 * w.twist * c1;
-          axisRight = -w.lean + 1.5 * c2;
+          axisRight = -w.lean - dash / nTorso + 1.5 * c2;
         } else axisRight = 2 * s1;
       } else if (p.type === 'neck') {
         if (walking) {
           axisUp = -w.twist * 0.5 * c1;
-          axisRight = w.lean * 0.5 + 0.4 * w.look;
+          axisRight = w.lean * 0.5 + 0.4 * dash / nNeck + 0.4 * w.look;
         } else axisRight = -1 * s1 + 0.4 * w.look;
       } else if (p.type === 'head') {
         if (walking) {
           axisUp = -w.twist * 0.5 * c1;
-          axisRight = w.lean * 0.5 + 0.6 * w.look + w.nod * Math.cos(4 * Math.PI * u - 0.8);
+          axisRight = w.lean * 0.5 + 0.4 * dash + 0.6 * w.look + w.nod * Math.cos(4 * Math.PI * u - 0.8);
         } else {
           axisUp = 6 * s1;
           axisRight = -1.5 * s1 + 0.6 * w.look;
@@ -6741,9 +6751,9 @@ function buildAction(kind, w) {
   for (let i = 0; i <= 200; i++) { const u = i / 200; vmax = Math.max(vmax, Math.abs(yawAt(Math.min(1, u + 0.0025)) - yawAt(Math.max(0, u - 0.0025)))); }
   const curl = fingerCurler(f);
   const keys = [];
-  for (let n = 0; n < count; n++) {
+  for (let n = 0; n <= count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
-    const u = t / length;
+    const u = Math.min(1, t / length);
     const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
     let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0;
@@ -6770,7 +6780,8 @@ function buildAction(kind, w) {
       const sideSign = side === 'R' ? 1 : -1;
       const step = (a, b) => sm((us - a) / (b - a));
       const fall = clamp01((us - 0.46) / 0.11);
-      const L = step(0.08, 0.40) * (1 - fall * fall) + 0.3 * Math.sin(Math.PI * clamp01((us - 0.72) / 0.26)) ** 2;
+      const rise = clamp01((us - 0.08) / (0.38 - w.sHang));
+      const L = rise * rise * (2 - rise) * (1 - fall * (0.35 + 0.65 * fall)) + 0.3 * Math.sin(Math.PI * clamp01((us - 0.72) / 0.26)) ** 2;
       const E = step(0.22, 0.57) * (1 - step(0.72, 0.98));
       const W = step(0, 0.22) * (1 - step(0.40, 0.58));
       const G = step(0.42, 0.60) * (1 - step(0.70, 1));
@@ -6895,8 +6906,8 @@ function buildAction(kind, w) {
     }
     keys.push({t, ease: 'smooth', parts});
   }
-  if (kind !== 'stomp') smoothHeight(keys, roots, kind !== 'whip');
-  return {keys, length, loop: kind !== 'whip'};
+  if (kind !== 'stomp') smoothHeight(keys, roots, false);
+  return {keys, length, loop: false};
 }
 
 // A second press within a few seconds confirms. Browser pop-ups can be switched off, which left buttons doing nothing.
@@ -6944,7 +6955,8 @@ function generate(kind, live) {
   anim.tracks = null;
   anim.sel = null;
   state.time = Math.min(state.time, snapTime(c.length));
-  if (!live) {
+  if (!c.loop && (!live || state.time >= snapTime(c.length))) state.time = 0;
+  if (!live || !c.loop) {
     state.playing = true;
     anim.clock = performance.now();
   }
@@ -7107,7 +7119,7 @@ function placeKey(k, t) {
     for (const [key, label, min, max, step, , walkOnly] of fields) {
       const wrap = document.createElement('div');
       wrap.className = 'slider';
-      wrap.dataset.kinds = (Array.isArray(walkOnly) ? walkOnly : walkOnly === true ? ['walk'] : walkOnly === 'idle' ? ['idle'] : ['walk', 'idle']).join(' ');
+      wrap.dataset.kinds = (Array.isArray(walkOnly) ? walkOnly : walkOnly === true ? ['walk', 'sprint'] : walkOnly ? [walkOnly] : ['walk', 'sprint', 'idle']).join(' ');
       wrap.innerHTML = '<label>' + label + '</label><output></output>';
       const input = document.createElement('input');
       Object.assign(input, {type: 'range', min, max, step});
@@ -7143,6 +7155,7 @@ function placeKey(k, t) {
     });
   });
   $('#makeWalk').addEventListener('click', () => generate('walk'));
+  $('#makeSprint').addEventListener('click', () => generate('sprint'));
   $('#makeIdle').addEventListener('click', () => generate('idle'));
   $('#makeBite').addEventListener('click', () => generate('bite'));
   $('#makeStomp').addEventListener('click', () => generate('stomp'));
