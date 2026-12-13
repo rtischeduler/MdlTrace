@@ -94,6 +94,7 @@ ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line
 #walkFields[data-kind="walk"] .slider:not([data-kinds~="walk"]){display:none}
 #walkFields[data-kind="idle"] .slider:not([data-kinds~="idle"]){display:none}
 #walkFields[data-kind="sprint"] .slider:not([data-kinds~="sprint"]){display:none}
+#walkFields[data-kind="breath"] .slider:not([data-kinds~="breath"]){display:none}
 #walkFields[data-kind="bite"] .slider:not([data-kinds~="bite"]){display:none}
 #walkFields[data-kind="stomp"] .slider:not([data-kinds~="stomp"]){display:none}
 #walkFields[data-kind="whip"] .slider:not([data-kinds~="whip"]){display:none}
@@ -210,7 +211,7 @@ details[open]>summary{margin-bottom:8px}
         <section class="card">
           <h2>Generators</h2>
           <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeSprint" type="button">Sprint</button><button id="makeIdle" type="button">Generate idle</button></div>
-          <div class="row"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button></div>
+          <div class="row" style="flex-wrap:wrap"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button><button id="makeBreath" type="button">Atomic Breath</button></div>
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
           <label class="check"><input type="checkbox" data-walk="tailFloor"> Keep tail off the floor</label>
@@ -6135,8 +6136,8 @@ logCopy.addEventListener('click', async () => {
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
 
 const FPS = 30;
-const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip'];
-const LEGK = ALLK.filter(k => k !== 'bite');
+const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip', 'breath'];
+const LEGK = ALLK.filter(k => k !== 'bite' && k !== 'breath');
 const TAILK = LEGK.filter(k => k !== 'stomp');
 const WALK_FIELDS = [
   ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, 'walk'],
@@ -6184,6 +6185,15 @@ const WALK_FIELDS = [
   ['bNeck', 'Neck lean share', 0, 1.5, 0.05, 0.8, ['bite']],
   ['bSnap', 'Bite strike time (smaller = faster)', 0.1, 0.35, 0.01, 0.2, ['bite']],
   ['bJaw', 'Jaw opening °', 5, 60, 1, 35, ['bite']],
+  ['aCharge', 'Lean back seconds', 0.1, 8, 0.1, 2, ['breath']],
+  ['aStrike', 'Lean forward seconds', 0.15, 1, 0.05, 0.35, ['breath']],
+  ['aHold', 'Breath seconds', 0.5, 8, 0.1, 2.5, ['breath']],
+  ['aBack', 'Breath lean back °', 0, 40, 1, 18, ['breath']],
+  ['aFwd', 'Breath lean forward °', 0, 40, 1, 20, ['breath']],
+  ['aNeck', 'Neck lean share while breathing', 0, 1.5, 0.05, 0.8, ['breath']],
+  ['aShake', 'Neck shake °', 0, 15, 0.5, 5, ['breath']],
+  ['aHead', 'Head shake °', 0, 5, 0.1, 1, ['breath']],
+  ['aJaw', 'Breath jaw opening °', 0, 60, 1, 35, ['breath']],
   ['sCycle', 'Seconds per stomp', 1, 4, 0.05, 2, ['stomp']],
   ['sSide', 'Stomp leg (-1 left, 0 both, 1 right)', -1, 1, 1, 0, ['stomp']],
   ['sLift', 'Thigh lift °', 10, 80, 1, 50, ['stomp']],
@@ -6191,7 +6201,7 @@ const WALK_FIELDS = [
   ['sForward', 'Stomp reach forward °', 0, 40, 1, 22, ['stomp']],
   ['sLean', 'Lean toward stomp °', 0, 25, 1, 12, ['stomp']],
   ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
-  ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip']],
+  ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip', 'breath']],
   ['sHang', 'Stomp hang time at top', 0, 0.2, 0.01, 0, ['stomp']],
   ['sImpact', 'Body dip on impact', 0, 0.03, 0.001, 0.01, ['stomp']],
   ['sOut', 'Stomp lunge outward °', 0, 45, 1, 20, ['stomp']],
@@ -6677,12 +6687,12 @@ function tailBound(p) {
 
 function stillPart(kind, p) {
   if (kind === 'stomp') return tailBound(p);
-  return kind === 'bite' && (tailBound(p) || ['leg', 'foot', 'pelvis'].includes(p.type));
+  return (kind === 'bite' || kind === 'breath') && (tailBound(p) || ['leg', 'foot', 'pelvis'].includes(p.type));
 }
 
 function jiggleKeys(c, base, cfg) {
   const types = new Set(JIGGLE_GROUPS.filter(g => cfg[g[0]]).flatMap(g => g[2]));
-  const list = orderedParts().filter(p => p.parent && types.has(p.type) && !stillPart(c.gen || c.was, p));
+  const list = orderedParts().filter(p => p.parent && types.has(p.type) && !stillPart(c.gen || c.was, p) && !((c.gen || c.was) === 'breath' && ['head', 'neck'].includes(p.type)));
   if (!list.length || !cfg.amount) return structuredClone(base);
   const tracks = buildTracks({...c, keys: base});
   const L = c.length;
@@ -6756,8 +6766,9 @@ function buildAction(kind, w) {
   const roots = state.parts.filter(p => !p.parent);
   const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
   const stomps = w.sSide === 0 ? 2 : 1;
-  const length = kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sCycle * stomps : w.wCycle;
-  const count = kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
+  const recover = 0.9;
+  const length = kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sCycle * stomps : w.wCycle;
+  const count = kind === 'breath' ? Math.round(length * FPS) : kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
   const T0 = 0.14, T1 = 0.84;
   const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
   let vmax = 1e-6;
@@ -6769,8 +6780,24 @@ function buildAction(kind, w) {
     const u = Math.min(1, t / length);
     const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
-    let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0;
-    if (kind === 'bite') {
+    let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0, neckY = 0, headY = 0;
+    if (kind === 'breath') {
+      const at = u * length, hit = w.aCharge + w.aStrike, end = hit + w.aHold;
+      const lean = at < w.aCharge ? -w.aBack * sm(at / w.aCharge) : at < hit ? -w.aBack + (w.aBack + w.aFwd) * sm5((at - w.aCharge) / w.aStrike) : w.aFwd * (1 - sm5((at - end) / recover));
+      const power = sm((at - w.aCharge - 0.6 * w.aStrike) / 0.25) * (1 - sm((at - end + 0.15) / 0.4));
+      const buzz = (a, b) => power * (0.7 * Math.sin(2 * Math.PI * a * at) + 0.3 * Math.sin(2 * Math.PI * b * at + 1.7));
+      const side = buzz(7.3, 11.1), nodding = buzz(8.9, 5.7);
+      torsoP = -lean / nTorso;
+      neckP = (-lean * w.aNeck + 0.5 * w.aShake * nodding) / nNeck;
+      neckR = 0.5 * w.aShake * side / nNeck;
+      const counter = state.parts.some(p => p.type === 'neck') ? w.aShake : 0;
+      headP = lean * (lean > 0 ? 0.6 * w.aNeck : 0.25) - 0.5 * counter * nodding + w.aHead * buzz(10.3, 6.1);
+      headR = -0.5 * counter * side + w.aHead * buzz(9.1, 12.7);
+      neckY = w.aShake * side / nNeck;
+      headY = -counter * side + w.aHead * buzz(6.7, 10.9);
+      jaw = w.aJaw * sm((at - 0.6 * w.aCharge) / (0.4 * w.aCharge + 0.5 * w.aStrike)) * (1 - sm((at - end) / (0.6 * recover)));
+      grip = sm5(at / Math.min(0.5, w.aCharge + w.aStrike)) * (1 - sm5((at - end) / recover));
+    } else if (kind === 'bite') {
       // Rear back, drive through, settle. Neck and head trail the chest slightly so the motion flows upward.
       const strike = Math.max(0.1, w.bSnap), t1 = 0.36, t2 = t1 + strike + 0.06;
       grip = sm5((u - 0.06) / 0.32) * (1 - sm5((u - 0.68) / 0.3));
@@ -6858,8 +6885,8 @@ function buildAction(kind, w) {
         roll = s * lg.out;
       } else if (p.type === 'torso') {
         ar = torsoP; au = -twist / nTorso; roll = torsoR;
-      } else if (p.type === 'neck') { ar = neckP; roll = neckR; }
-      else if (p.type === 'head') { ar = headP; roll = headR; }
+      } else if (p.type === 'neck') { ar = neckP; roll = neckR; au = neckY; }
+      else if (p.type === 'head') { ar = headP; roll = headR; au = headY; }
       else if (p.type === 'jaw_lower') ar = -jaw;
       else if (p.type === 'tail') {
         const i = Math.max(1, p.idx);
@@ -6909,7 +6936,7 @@ function buildAction(kind, w) {
     if (w.tailFloor && tailAng.length && tailS.length) {
       liftTail(parts, y, f, tailAng, tailS, up, right, tails);
     }
-    for (const p of kind === 'bite' ? [] : roots) {
+    for (const p of kind === 'bite' || kind === 'breath' ? [] : roots) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
       o.p = [right.x * shiftX + ahead.x * shiftZ, y, right.z * shiftX + ahead.z * shiftZ];
     }
@@ -6945,7 +6972,7 @@ function generate(kind, live) {
   fixSettings(state.anim.walk);
   let made;
   try {
-    made = ['bite', 'stomp', 'whip'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
+    made = ['bite', 'stomp', 'whip', 'breath'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
   } catch (e) {
     console.error(e);
     say('Could not generate: ' + e.message + '. Try “Reset generator settings”.', 'bad');
@@ -7169,6 +7196,7 @@ function placeKey(k, t) {
   $('#makeBite').addEventListener('click', () => generate('bite'));
   $('#makeStomp').addEventListener('click', () => generate('stomp'));
   $('#makeWhip').addEventListener('click', () => generate('whip'));
+  $('#makeBreath').addEventListener('click', () => generate('breath'));
   $('#genReset').addEventListener('click', () => {
     for (const [key, , , , , value] of WALK_FIELDS) state.anim.walk[key] = value;
     if (clip().gen) generate(clip().gen, true);
