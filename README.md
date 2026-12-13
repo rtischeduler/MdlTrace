@@ -67,3 +67,5 @@ The Animate tab holds any number of animations per model, saved with it. Keyfram
 ## Export to Roblox
 
 The Export tab sends the open model to `rtischeduler/KO-Rescript` under `Kaijus/<Name>/`: one `.glb` per mesh, the textures as shown in the viewer, and every animation baked at 30 fps. It needs a GitHub token belonging to the repository owner with contents write access to KO-Rescript. The token is never part of the code; it is only kept in this browser if you tick "Remember on this device". Then run the "Convert Kaiju" workflow in KO-Rescript.
+
+Tick "Has a beam" on the Export tab if the kaiju fires a beam. Pick the part the beam starts on (the head is chosen for you) and set the start position in studs from the middle of that part: Right, Up and Forward. An orange dot in the viewer shows the spot and follows the part during animations. The beam color and width are sent too. The position goes into `kaiju.json` as `beam`, and the converter builds the `BeamStart`/`BeamEnd` attachments and beams from it, so the game's beam attack uses the real beam.
