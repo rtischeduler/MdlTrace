@@ -406,6 +406,7 @@ const MapCore = (() => {
         isl.city = world.cities.length;
       }
     });
+    addShapes(world);
     const clear = (x, z, pad) => world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.45 + pad);
     const spot = pad => {
       let x = 0, z = 0;
@@ -463,6 +464,38 @@ const MapCore = (() => {
     addTrees(world, cfg);
     return world;
   };
+  // Curved islands follow a spine of [x, z, half width] points, kept inside the island's radius.
+  // City and volcanic islands stay round, as do some of the others.
+  const addShapes = world => {
+    const r = rng(world.seed * 23 + 5);
+    for (const isl of world.islands) {
+      if (isl.city || isl.type === "volcanic" || r() < 0.2) continue;
+      const kind = Math.floor(r() * 3), turn = r() * Math.PI * 2, cos = Math.cos(turn), sin = Math.sin(turn);
+      const flip = r() < 0.5 ? -1 : 1, sweep = kind ? 1.7 : 3.4 + r() * 1.1, spine = [];
+      for (let k = 0; k <= 12; k++) {
+        const u = k / 6 - 1, a = u * sweep / 2;
+        let x, z, w;
+        if (kind === 0) { x = Math.sin(a) * 0.66; z = Math.cos(a) * 0.66; w = 0.3; }           // crescent
+        else if (kind === 1) { x = Math.sin(a) * 1.05; z = Math.cos(a) * 1.05 - 0.87; w = 0.32; }  // bent
+        else { x = u * 0.74; z = Math.sin(u * Math.PI) * 0.34; w = 0.26; }                         // S
+        z *= flip;
+        spine.push([round((x * cos - z * sin) * isl.r), round((x * sin + z * cos) * isl.r), round(w * (1 - 0.4 * u * u) * isl.r)]);
+      }
+      isl.spine = spine;
+      isl.peak *= 0.75;
+    }
+  };
+  // Distance from an island's middle line, as a fraction of its width there.
+  const reach = (s, dx, dz) => {
+    if (!s.spine) return Math.sqrt(dx * dx + dz * dz) / s.r;
+    let best = Infinity;
+    for (let k = 0; k < s.spine.length - 1; k++) {
+      const [ax, az, aw] = s.spine[k], [bx, bz, bw] = s.spine[k + 1], ex = bx - ax, ez = bz - az;
+      const t = Math.max(0, Math.min(1, ((dx - ax) * ex + (dz - az) * ez) / (ex * ex + ez * ez || 1)));
+      best = Math.min(best, Math.hypot(dx - ax - ex * t, dz - az - ez * t) / (aw + (bw - aw) * t));
+    }
+    return best;
+  };
   const sampler = world => {
     const N = noise(world.seed), D = world.depth;
     const column = (x, z) => {
@@ -484,7 +517,7 @@ const MapCore = (() => {
         const s = world.islands[i], dx = x - s.x, dz = z - s.z, lim = s.r * 1.9;
         if (dx > lim || dx < -lim || dz > lim || dz < -lim) continue;
         const scale = s.r * 0.45;
-        const q = Math.sqrt(dx * dx + dz * dz) / (s.r * (1 + N.fbm(x / scale + i * 17.3, z / scale) * 0.5));
+        const q = reach(s, dx, dz) / (1 + N.fbm(x / scale + i * 17.3, z / scale) * 0.5);
         let y;
         if (q >= 1.5) continue;
         if (q >= 1) y = base * sm((q - 1) / 0.5);
@@ -566,7 +599,7 @@ const MapCore = (() => {
       build,
       styles: STYLES,
       cities: world.cities.map(c => build ? c : { ...c, parts: [] }),
-      islands: world.islands.map(i => ({ x: i.x, z: i.z, r: i.r, peak: i.peak, type: i.type, spawns: build ? i.spawns : [], buildings: build ? i.buildings : [] }))
+      islands: world.islands.map(i => ({ x: i.x, z: i.z, r: i.r, peak: i.peak, type: i.type, ...(i.spine && { spine: i.spine }), spawns: build ? i.spawns : [], buildings: build ? i.buildings : [] }))
     };
     return runtime.trim().replace("__DATA__", () => lua(data)) + "\n";
   };
@@ -644,6 +677,21 @@ end
 
 local D = W.depth
 
+local function reach(s, dx, dz)
+	if not s.spine then return sqrt(dx * dx + dz * dz) / s.r end
+	local best = math.huge
+	for k = 1, #s.spine - 1 do
+		local a, b = s.spine[k], s.spine[k + 1]
+		local ex, ez = b[1] - a[1], b[2] - a[2]
+		local l = ex * ex + ez * ez
+		local t = 0
+		if l > 0 then t = max(0, min(1, ((dx - a[1]) * ex + (dz - a[2]) * ez) / l)) end
+		local px, pz = dx - a[1] - ex * t, dz - a[2] - ez * t
+		best = min(best, sqrt(px * px + pz * pz) / (a[3] + (b[3] - a[3]) * t))
+	end
+	return best
+end
+
 local function column(x, z)
 	local base = -D + fbm(x / 700, z / 700) * 30
 	local cut = 0
@@ -665,7 +713,7 @@ local function column(x, z)
 		local dx, dz, lim = x - s.x, z - s.z, s.r * 1.9
 		if dx > lim or dx < -lim or dz > lim or dz < -lim then continue end
 		local scale = s.r * 0.45
-		local q = sqrt(dx * dx + dz * dz) / (s.r * (1 + fbm(x / scale + (i - 1) * 17.3, z / scale) * 0.5))
+		local q = reach(s, dx, dz) / (1 + fbm(x / scale + (i - 1) * 17.3, z / scale) * 0.5)
 		if q >= 1.5 then continue end
 		local y
 		if q >= 1 then
