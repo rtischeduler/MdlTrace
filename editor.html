@@ -3419,7 +3419,9 @@ function analyze(D, P, fwdOpt) {
     }
   }
 
-  if (dorsalGroups.length) {
+  // Shape guesses cut the wrong places on painted fins, so only fins the model names itself become parts here.
+  // Everything else is cut by colour (see splitDorsals).
+  if (hasNamedDorsal && dorsalGroups.length) {
     dorsalGroups.sort((a, b) => b.cf - a.cf);
     let groups = dorsalGroups;
     if (groups.length > MAX_DORSALS) {
@@ -4731,6 +4733,37 @@ function pickDorsals(faces, back, pick, reach = 1) {
     f.lab = finLab(f.rgb);
   }
   for (const f of faces) { const b = boxes.get(f.part); f.up = (f.c[1] - (b.lo + b.hi) / 2) / ((b.hi - b.lo) / 2 || 1); }
+  const grouped = (hit, least) => {
+    const root = hit.map((_, i) => i), at = new Map();
+    const find = i => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+    hit.forEach((f, i) => { for (const k of f.v) { if (at.has(k)) root[find(i)] = find(at.get(k)); else at.set(k, i); } });
+    const count = new Map();
+    hit.forEach((_, i) => count.set(find(i), (count.get(find(i)) || 0) + 1));
+    return new Set(hit.filter((_, i) => count.get(find(i)) >= least));
+  };
+  // Rare tints (tan or brown on a grey body) are found by hue, however little of them there is.
+  const median = d => faces.map(f => f.lab[d]).sort((a, b) => a - b)[faces.length >> 1];
+  const ma = median(1), mb = median(2), tint = l => Math.hypot(l[1] - ma, l[2] - mb);
+  const want = pick && finLab(pick), d0 = want ? tint(want) : 0;
+  if (!pick || d0 > 4) {
+    const match = want
+      ? l => tint(l) > d0 * 0.35 / reach && Math.hypot(l[1] - want[1], l[2] - want[2]) < d0 * 0.75 * reach
+      : l => l[0] > 8 && tint(l) > 7 / reach;
+    const hit = [];
+    for (const f of faces) {
+      if (f.up <= -0.3) continue;
+      const all = f.samples || [f.rgb], on = all.filter(c => match(finLab(c)));
+      if (on.length < Math.min(reach > 1.2 ? 1 : 2, all.length)) continue;
+      f.tinted = [0, 1, 2].map(d => on.reduce((x, c) => x + c[d], 0) / on.length);
+      hit.push(f);
+    }
+    const share = hit.reduce((x, f) => x + f.area, 0) / (faces.reduce((x, f) => x + f.area, 0) || 1);
+    if (hit.length && share < 0.45) {
+      const found = grouped(hit, 2);
+      for (const f of found) f.rgb = f.tinted;
+      if (found.size) return found;
+    }
+  }
   // Group the model's colours; the biggest group is the skin.
   const centres = [faces[0].lab];
   while (centres.length < 6) {
@@ -4757,7 +4790,6 @@ function pickDorsals(faces, back, pick, reach = 1) {
   if (!others.length) return new Set();
   let target;
   if (pick) {
-    const want = finLab(pick);
     target = centres[others.reduce((m, i) => gap(centres[i], want) < gap(centres[m], want) ? i : m)];
   } else {
     // Fin edges sit high on the body and look duller (less saturated) than a painted marking.
@@ -4765,12 +4797,7 @@ function pickDorsals(faces, back, pick, reach = 1) {
     target = centres[others.reduce((m, i) => score(i) > score(m) ? i : m)];
   }
   const hit = faces.filter(f => f.up > -0.15 && gap(f.lab, base) > 6 && gap(f.lab, target) < gap(f.lab, base) * reach);
-  const root = hit.map((_, i) => i), at = new Map();
-  const find = i => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
-  hit.forEach((f, i) => { for (const k of f.v) { if (at.has(k)) root[find(i)] = find(at.get(k)); else at.set(k, i); } });
-  const count = new Map();
-  hit.forEach((_, i) => count.set(find(i), (count.get(find(i)) || 0) + 1));
-  return new Set(hit.filter((_, i) => count.get(find(i)) >= 3));
+  return grouped(hit, 3);
 }
 
 // Numbers the fins from the tail tip (1) up to the head, setting f.fin on each face.
@@ -4812,8 +4839,18 @@ function splitDorsals(parts, H) {
         else c.copy(fallback);
         c.getRGB(out, THREE.SRGBColorSpace);
         const rgb = [out.r, out.g, out.b];
+        // Corners and edges too, so a thin painted edge isn't missed.
+        const samples = [rgb];
+        if (orig.map && uv && !(col && orig.vertexColors)) for (const w of [[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.46, 0.46, 0.08], [0.08, 0.46, 0.46], [0.46, 0.08, 0.46]]) {
+          const x = texelAt(orig.map, w.reduce((n, k, i) => n + k * uv.getX(ids[i]), 0), w.reduce((n, k, i) => n + k * uv.getY(ids[i]), 0));
+          if (!x) continue;
+          c.setRGB(x[0] / 255, x[1] / 255, x[2] / 255, THREE.SRGBColorSpace);
+          if (orig.color) c.multiply(orig.color);
+          c.getRGB(out, THREE.SRGBColorSpace);
+          samples.push([out.r, out.g, out.b]);
+        }
         const centre = [0, 1, 2].map(d => (pt[0][d] + pt[1][d] + pt[2][d]) / 3 + p.pivot.getComponent(d));
-        const face = {part: p, c: centre, rgb, area, t, v: pt.map(q => q.map((x, d) => Math.round((x + p.pivot.getComponent(d)) / (H * 2e-4))).join())};
+        const face = {part: p, c: centre, rgb, samples, area, t, v: pt.map(q => q.map((x, d) => Math.round((x + p.pivot.getComponent(d)) / (H * 2e-4))).join())};
         host.faces.push(face);
         face.near = pt.map(q => q.map((x, d) => Math.round((x + p.pivot.getComponent(d)) / (H * 0.012))).join());
         faces.push(face);
