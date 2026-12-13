@@ -4614,208 +4614,96 @@ function buildParts(an, D) {
   return parts;
 }
 
-// ---- Roblox remodel: a new design built on the same rig ----
-// Each part is re-sculpted as its own ridged, faceted form with jagged scale rows cut into the surface.
-// Only the original's rough size, joints and colours are reused. Eyes and teeth are kept as they were.
-function remodelShape(pts, o) {
-  // pts: [x, y, z] surface points (joint at the origin). Returns {pos, idx, along} for one closed form.
-  const n = pts.length, mean = [0, 1, 2].map(d => pts.reduce((s, p) => s + p[d], 0) / n);
-  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-  const unit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
-  const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  let a = [1, 0.37, 0.21];
-  for (let k = 0; k < 30; k++) {
-    const m = [0, 0, 0];
-    for (const p of pts) { const r = [p[0] - mean[0], p[1] - mean[1], p[2] - mean[2]], s = dot(r, a); for (let d = 0; d < 3; d++) m[d] += r[d] * s; }
-    a = unit(m);
+// ---- Roblox remodel: the original mesh, with fins, dorsals and spikes shifted very slightly ----
+function remodelNudge(pos, tris, o) {
+  // pos: flat xyz (joint at the origin). Returns new positions and smooth normals, same vertex order.
+  const n = pos.length / 3, id = new Int32Array(n), seen = new Map(), W = [];
+  for (let i = 0; i < n; i++) {
+    const key = [0, 1, 2].map(d => Math.round(pos[i * 3 + d] / o.weld)).join();
+    let v = seen.get(key);
+    if (v === undefined) { v = W.length; seen.set(key, v); W.push([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]); }
+    id[i] = v;
   }
-  if (dot(a, mean) < 0) a = a.map(x => -x);
-  // b is "up" for level parts and "back" for hanging or standing ones, so the keel sits on the spine side.
-  const ref = Math.abs(a[1]) < 0.75 ? [0, 1, 0] : o.back;
-  const b = unit(ref.map((x, d) => x - dot(ref, a) * a[d])), c = cross(a, b);
-  const L = pts.map(p => [dot(p, a), dot(p, b), dot(p, c)]);
-  const ts = L.map(p => p[0]).sort((x, y) => x - y), t0 = ts[Math.floor(n * 0.01)], t1 = ts[Math.floor(n * 0.99)], len = Math.max(t1 - t0, 1e-6);
-  const S = 7, M = 16, slices = [];
-  for (let k = 0; k <= S; k++) {
-    const t = t0 + len * k / S, near = L.filter(p => Math.abs(p[0] - t) <= len / S);
-    if (near.length < 3) { slices.push(null); continue; }
-    const mid = d => { const v = near.map(p => p[d]).sort((x, y) => x - y); return (v[Math.floor(v.length * 0.03)] + v[Math.floor(v.length * 0.97)]) / 2; };
-    const size = d => { const v = near.map(p => p[d]).sort((x, y) => x - y); return Math.max((v[Math.floor(v.length * 0.94)] - v[Math.floor(v.length * 0.06)]) / 2, len * 0.02); };
-    slices.push({u: mid(1), v: mid(2), hu: size(1), hv: size(2)});
+  const near = W.map(() => new Set()), edge = new Map(), lock = new Set();
+  for (let t = 0; t + 2 < tris.length; t += 3) for (let k = 0; k < 3; k++) {
+    const a = id[tris[t + k]], b = id[tris[t + (k + 1) % 3]];
+    if (a === b) continue;
+    near[a].add(b); near[b].add(a);
+    const key = a < b ? a * W.length + b : b * W.length + a;
+    edge.set(key, (edge.get(key) || 0) + 1);
   }
-  for (let k = 0; k <= S; k++) if (!slices[k]) for (let d = 1; d <= S && !slices[k]; d++) slices[k] = slices[k - d] || slices[k + d] || null;
-  if (!slices[0]) return null;
-  const at = (key, s) => { const x = s * S, i = Math.min(S - 1, Math.floor(x)), f = x - i; return slices[i][key] * (1 - f) + slices[i + 1][key] * f; };
-  const R = 20, pos = [], along = [], idx = [];
-  const put = (t, u, v) => { pos.push(...[0, 1, 2].map(d => a[d] * t + b[d] * u + c[d] * v)); };
-  const limb = o.type === 'arm' || o.type === 'leg';
-  for (let i = 0; i <= R; i++) {
-    const s = i / R;
-    // Smoothed sizes, then this design's own silhouette.
-    const avg = key => (at(key, Math.max(0, s - 0.12)) + at(key, s) * 2 + at(key, Math.min(1, s + 0.12))) / 4;
-    let shape = limb ? 1.12 + 0.3 * Math.sin(Math.PI * Math.min(1, s * 1.7)) - 0.45 * Math.sin(Math.PI * Math.max(0, s - 0.45) / 0.55)
-      : o.type === 'torso' || o.type === 'neck' ? 0.92 + 0.22 * Math.sin(Math.PI * s) : 1;
-    if (o.point) shape *= Math.pow(1 - s, 0.8) * 1.15;
-    else shape *= s < 0.1 ? 0.75 + 2.5 * s : s > 0.9 ? 1 - 2.5 * (s - 0.9) : 1;
-    for (let j = 0; j < M; j++) {
-      const th = j / M * 2 * Math.PI, co = Math.cos(th), si = Math.sin(th);
-      // Angular eight-sided section with a tall keel and two flank ridges.
-      let f = j % 2 ? 0.9 : 1.04;
-      if (j === 0) f = o.type === 'jaw_lower' ? 1 : 1.34;
-      if (j === 4 || j === 12) f = 1.16;
-      // Rows of small overlapping scale points, staggered ring by ring.
-      const tooth = i > 0 && i < R && (i + j) % 2 === 0 && j !== 8;
-      if (tooth) f *= 1.11;
-      const shift = tooth ? len / R * 0.55 : 0;
-      put(t0 + len * s + shift, avg('u') + co * avg('hu') * shape * f, avg('v') + si * avg('hv') * shape * f);
-      along.push(s);
+  // Cut borders stay put so no gaps open.
+  for (const [key, count] of edge) if (count === 1) lock.add(Math.floor(key / W.length)).add(key % W.length);
+  for (let i = 0; i < n; i++) if (o.keep && o.keep(i)) lock.add(id[i]);
+  const far = W.reduce((m, p) => Math.max(m, Math.hypot(...p)), 0) || 1;
+  const out = W.map((p, v) => {
+    if (lock.has(v) || !near[v].size) return p;
+    if (o.fin) {
+      // Fins and plates: a slight sweep back and height change, growing from nothing at the base.
+      const w = (Math.hypot(...p) / far) ** 2;
+      return p.map((x, d) => x * (1 + o.grow * w) + o.back[d] * far * 0.07 * w);
     }
+    // Elsewhere only pointed bits (spikes, horns) move: pulled out a little and tipped back.
+    const avg = [0, 0, 0];
+    let step = 0;
+    for (const u of near[v]) { for (let d = 0; d < 3; d++) avg[d] += W[u][d] / near[v].size; step += Math.hypot(...p.map((x, d) => x - W[u][d])) / near[v].size; }
+    const tip = p.map((x, d) => x - avg[d]), h = Math.hypot(...tip);
+    if (h < 0.45 * step) return p;
+    return p.map((x, d) => x + tip[d] * 0.2 + o.back[d] * h * 0.12);
+  });
+  const N = W.map(() => [0, 0, 0]);
+  for (let t = 0; t + 2 < tris.length; t += 3) {
+    const f = [id[tris[t]], id[tris[t + 1]], id[tris[t + 2]]], [a, b, c] = f.map(v => out[v]);
+    const u = b.map((x, d) => x - a[d]), w = c.map((x, d) => x - a[d]);
+    const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    for (const v of f) for (let d = 0; d < 3; d++) N[v][d] += x[d];
   }
-  for (let i = 0; i < R; i++) for (let j = 0; j < M; j++) {
-    const p = i * M + j, q = i * M + (j + 1) % M;
-    idx.push(p, q, p + M, q, q + M, p + M);
-  }
-  for (const [ring, s, out] of [[0, 0, -1], [R, 1, 1]]) {
-    const centre = pos.length / 3;
-    put(t0 + len * s + out * len * (o.point && s ? 0.06 : 0.04), at('u', s), at('v', s));
-    along.push(s);
-    for (let j = 0; j < M; j++) { const p = ring * M + j, q = ring * M + (j + 1) % M; idx.push(...(out > 0 ? [p, q, centre] : [q, p, centre])); }
-  }
-  return {pos, idx, along};
+  return {pos: Float32Array.from(Array.from(id, v => out[v]).flat()), nor: Float32Array.from(Array.from(id, v => { const l = Math.hypot(...N[v]) || 1; return N[v].map(x => x / l); }).flat())};
 }
 
-// A curved, sharp horn or back blade.
-function remodelBlade(base, dir, bend, length, wide, thin) {
-  const unit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
-  const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  const d = unit(dir);
-  let w = bend.map((x, k) => x - d[k] * (bend[0] * d[0] + bend[1] * d[1] + bend[2] * d[2]));
-  if (Math.hypot(...w) < 1e-6) w = Math.abs(d[0]) < 0.9 ? cross(d, [1, 0, 0]) : cross(d, [0, 0, 1]);
-  w = unit(w);
-  const t = cross(d, w), R = 6, pos = [], idx = [];
-  for (let i = 0; i < R; i++) {
-    const s = i / R, r = (1 - s) * (i % 2 ? 1.25 : 1);
-    const c = base.map((x, k) => x + d[k] * length * s + w[k] * length * 0.45 * s * s);
-    for (const [u, v] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) pos.push(...c.map((x, k) => x + w[k] * u * wide * r + t[k] * v * thin * r));
-  }
-  pos.push(...base.map((x, k) => x + d[k] * length + w[k] * length * 0.45));
-  for (let i = 0; i < R - 1; i++) for (let j = 0; j < 4; j++) { const p = i * 4 + j, q = i * 4 + (j + 1) % 4; idx.push(p, q, p + 4, q, q + 4, p + 4); }
-  for (let j = 0; j < 4; j++) idx.push((R - 1) * 4 + j, (R - 1) * 4 + (j + 1) % 4, R * 4);
-  idx.push(0, 2, 1, 0, 3, 2);
-  return {pos, idx};
-}
-
-const remodelMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.75, metalness: 0, side: THREE.DoubleSide, flatShading: true});
 function remodelParts(parts, H) {
   const tail = parts.find(p => p.type === 'tail'), torso = parts.find(p => p.type === 'torso');
   let back = tail && torso ? [tail.pivot.x - torso.pivot.x, 0, tail.pivot.z - torso.pivot.z] : [0, 0, -1];
   const bl = Math.hypot(...back) || 1;
   back = back.map(x => x / bl);
+  let plate = 0;
   for (const p of parts) {
-    if (p.type === 'eye' || p.type === 'tongue') continue;
-    const pts = [], cols = [], kept = [], meshes = [];
+    // Eyes, teeth, tongue and jaw are left exactly as they were.
+    if (p.type === 'eye' || p.type === 'tongue' || p.type === 'jaw_lower') continue;
+    const fin = p.type === 'dorsal' || p.type === 'wing';
+    const grow = fin && plate++ % 2 ? -0.05 : 0.09;
     for (const m of p.meshes) {
-      if (m.userData.ball) continue;
-      const g = m.geometry, at = g.attributes.position, orig = m.userData.orig;
-      const uv = (orig.map && orig.map.channel && g.attributes['uv' + orig.map.channel]) || g.attributes.uv, col = g.attributes.color;
-      const fallback = materialColor(orig), c = new THREE.Color(), mine = [];
-      for (let i = 0; i < at.count; i++) {
-        if (col && orig.vertexColors) c.setRGB(col.getX(i), col.getY(i), col.getZ(i));
-        else {
-          const t = orig.map && uv ? texelAt(orig.map, uv.getX(i), uv.getY(i)) : null;
-          if (t) { c.setRGB(t[0] / 255, t[1] / 255, t[2] / 255, THREE.SRGBColorSpace); if (orig.color) c.multiply(orig.color); } else c.copy(fallback);
+      const orig = m.userData.orig;
+      if (m.userData.ball || /eye|teeth|tooth|fang/i.test(m.name + ' ' + (orig.name || ''))) continue;
+      const g = m.geometry, at = g.attributes.position, pos = [];
+      for (let i = 0; i < at.count; i++) pos.push(at.getX(i), at.getY(i), at.getZ(i));
+      const tris = g.index ? g.index.array : Array.from({length: at.count}, (_, i) => i);
+      let keep = null;
+      if (p.type === 'head') {
+        // Teeth and eyes built into the head are much paler or brighter than the skin around them.
+        const uv = (orig.map && orig.map.channel && g.attributes['uv' + orig.map.channel]) || g.attributes.uv, col = g.attributes.color;
+        const fallback = materialColor(orig), c = new THREE.Color(), lum = [];
+        for (let i = 0; i < at.count; i++) {
+          if (col && orig.vertexColors) c.setRGB(col.getX(i), col.getY(i), col.getZ(i));
+          else {
+            const t = orig.map && uv ? texelAt(orig.map, uv.getX(i), uv.getY(i)) : null;
+            if (t) c.setRGB(t[0] / 255, t[1] / 255, t[2] / 255, THREE.SRGBColorSpace); else c.copy(fallback);
+          }
+          lum.push(0.3 * c.r + 0.6 * c.g + 0.1 * c.b);
         }
-        mine.push([at.getX(i), at.getY(i), at.getZ(i), c.r, c.g, c.b]);
+        const mid = lum.slice().sort((a, b) => a - b)[lum.length >> 1];
+        keep = i => lum[i] > mid * 1.6 + 0.06;
       }
-      meshes.push({mine, tris: g.index ? g.index.array : mine.map((_, i) => i), named: /eye|teeth|tooth|fang/i.test(m.name + ' ' + (orig.name || ''))});
+      const res = remodelNudge(pos, tris, {weld: Math.max(H * 2e-5, 1e-9), back, fin, grow, keep});
+      const geo = g.clone();
+      geo.setAttribute('position', new THREE.BufferAttribute(res.pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(res.nor, 3));
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      m.geometry = geo;
+      if (m.userData.overlay) m.userData.overlay.geometry = geo;
+      g.dispose();
     }
-    const all = meshes.flatMap(m => m.mine);
-    if (all.length < 12) continue;
-    const lum = v => 0.3 * v[3] + 0.6 * v[4] + 0.1 * v[5], sat = v => Math.max(v[3], v[4], v[5]) - Math.min(v[3], v[4], v[5]);
-    const mid = f => all.map(f).sort((x, y) => x - y)[all.length >> 1], ml = mid(lum), ms = mid(sat);
-    const bright = v => lum(v) > ml * 1.8 + 0.08 || sat(v) > ms * 1.8 + 0.2;
-    const face = p.type === 'head' || p.type === 'jaw_lower';
-    // If much of the face is "bright" it is skin colouring, not teeth and eyes.
-    const usable = face && all.filter(bright).length < 0.3 * all.length;
-    const step = Math.max(1, Math.floor(all.length / 3000));
-    for (const m of meshes) {
-      for (let t = 0; t + 2 < m.tris.length; t += 3) {
-        const f = [m.mine[m.tris[t]], m.mine[m.tris[t + 1]], m.mine[m.tris[t + 2]]];
-        if (m.named || (usable && f.every(bright))) kept.push(...f);
-        else if (t % (3 * step) === 0) { pts.push([0, 1, 2].map(d => (f[0][d] + f[1][d] + f[2][d]) / 3)); cols.push(f[0]); }
-      }
-    }
-    if (pts.length < 12) continue;
-    const point = ['tail', 'finger', 'toe'].includes(p.type) && !p.children.some(c => c.type === p.type);
-    const shape = p.type === 'dorsal' ? null : remodelShape(pts, {type: p.type, point, back});
-    const pos = [], col = [];
-    const colourAt = q => {
-      let best = 0, bd = Infinity;
-      for (let i = 0; i < pts.length; i++) { const e = (pts[i][0] - q[0]) ** 2 + (pts[i][1] - q[1]) ** 2 + (pts[i][2] - q[2]) ** 2; if (e < bd) { bd = e; best = i; } }
-      return cols[best].slice(3);
-    };
-    const add = (s, shade) => {
-      for (let t = 0; t < s.idx.length; t += 3) {
-        const f = [0, 1, 2].map(k => s.pos.slice(s.idx[t + k] * 3, s.idx[t + k] * 3 + 3));
-        const base = colourAt([0, 1, 2].map(d => (f[0][d] + f[1][d] + f[2][d]) / 3));
-        for (const q of f) { pos.push(...q); col.push(...base.map(x => x * shade)); }
-      }
-    };
-    const span = d => { const v = pts.map(q => q[d]).sort((x, y) => x - y); return [v[Math.floor(v.length * 0.02)], v[Math.floor(v.length * 0.98)]]; };
-    const box = [span(0), span(1), span(2)], size = box.map(v => v[1] - v[0]), big = Math.max(...size);
-    // Pull the new surface in around eyes and teeth so it doesn't bury them.
-    if (shape && p.type === 'head') {
-      const seen = kept.filter((_, i) => i % 3 === 0);
-      for (const e of p.children.filter(c => c.type === 'eye')) for (const m of e.meshes) {
-        const at = m.geometry.attributes.position;
-        for (let i = 0; i < at.count; i += 7) seen.push([at.getX(i) + e.pivot.x - p.pivot.x, at.getY(i) + e.pivot.y - p.pivot.y, at.getZ(i) + e.pivot.z - p.pivot.z]);
-      }
-      const centre = [0, 1, 2].map(d => pts.reduce((x, q) => x + q[d], 0) / pts.length);
-      for (let i = 0; i < shape.pos.length; i += 3) {
-        const v = [0, 1, 2].map(d => shape.pos[i + d] - centre[d]), r = Math.hypot(...v) || 1;
-        for (const q of seen) {
-          const w = [0, 1, 2].map(d => q[d] - centre[d]), h = Math.hypot(...w) || 1;
-          const cos = (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / (r * h);
-          const now = Math.hypot(shape.pos[i] - centre[0], shape.pos[i + 1] - centre[1], shape.pos[i + 2] - centre[2]);
-          if (cos > 0.95 && now > h * 0.9) for (let d = 0; d < 3; d++) shape.pos[i + d] = centre[d] + v[d] / r * h * 0.9;
-        }
-      }
-    }
-    if (shape) add(shape, 1);
-    else {
-      // Plates become swept-back jagged blades.
-      const far = pts.reduce((x, y) => Math.hypot(...y) > Math.hypot(...x) ? y : x), h = Math.hypot(...far);
-      add(remodelBlade([0, 0, 0], far, back, h * 1.15, h * 0.32, h * 0.08), 0.85);
-    }
-    if (p.type === 'head') {
-      const mx = (box[0][0] + box[0][1]) / 2, mz = (box[2][0] + box[2][1]) / 2;
-      const side = [-back[2], 0, back[0]];
-      for (const k of [-1, 1]) {
-        const base = [mx + side[0] * k * big * 0.22 + back[0] * big * 0.12, box[1][1] - size[1] * 0.2, mz + side[2] * k * big * 0.22 + back[2] * big * 0.12];
-        add(remodelBlade(base, [back[0] + side[0] * k * 0.4, 0.75, back[2] + side[2] * k * 0.4], back, big * 0.5, big * 0.08, big * 0.06), 0.7);
-      }
-    }
-    for (const v of kept) { pos.push(v[0], v[1], v[2]); col.push(v[3], v[4], v[5]); }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    geo.setIndex(Array.from({length: pos.length / 3}, (_, i) => i));
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    for (const m of p.meshes) { p.body.remove(m); m.geometry.dispose(); }
-    p.meshes = [];
-    const mesh = new THREE.Mesh(geo, remodelMat);
-    mesh.userData.part = p;
-    mesh.userData.orig = remodelMat;
-    mesh.userData.remodel = true;
-    const overlay = new THREE.Mesh(geo, p.overlayMat);
-    overlay.raycast = () => {};
-    overlay.renderOrder = 2;
-    overlay.visible = false;
-    mesh.add(overlay);
-    mesh.userData.overlay = overlay;
-    p.body.add(mesh);
-    p.meshes.push(mesh);
   }
 }
 
