@@ -98,6 +98,7 @@ ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line
 #walkFields[data-kind="bite"] .slider:not([data-kinds~="bite"]){display:none}
 #walkFields[data-kind="stomp"] .slider:not([data-kinds~="stomp"]){display:none}
 #walkFields[data-kind="whip"] .slider:not([data-kinds~="whip"]){display:none}
+#walkFields[data-kind="swim"] .slider:not([data-kinds~="swim"]){display:none}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
@@ -211,7 +212,7 @@ details[open]>summary{margin-bottom:8px}
         </section>
         <section class="card">
           <h2>Generators</h2>
-          <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeSprint" type="button">Sprint</button><button id="makeIdle" type="button">Generate idle</button></div>
+          <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeSprint" type="button">Sprint</button><button id="makeIdle" type="button">Generate idle</button><button id="makeSwim" type="button">Swim</button></div>
           <div class="row" style="flex-wrap:wrap"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button><button id="makeBreath" type="button">Atomic Breath</button></div>
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
@@ -6256,7 +6257,23 @@ const WALK_FIELDS = [
   ['wSteps', 'Foot steps per turn', 2, 12, 1, 6, ['whip']],
   ['wLift', 'Step thigh lift °', 5, 60, 1, 28, ['whip']],
   ['wKnee', 'Step knee bend °', 0, 90, 1, 50, ['whip']],
-  ['wOut', 'Step outward °', 0, 40, 1, 12, ['whip']]
+  ['wOut', 'Step outward °', 0, 40, 1, 12, ['whip']],
+  ['swCycle', 'Swim cycle seconds', 0.8, 5, 0.05, 2, ['swim']],
+  ['swPitch', 'Belly-down tilt °', 60, 100, 1, 88, ['swim']],
+  ['swSnake', 'Body snake °', 0, 30, 1, 9, ['swim']],
+  ['swWaves', 'Waves along the body', 0.3, 2, 0.05, 0.9, ['swim']],
+  ['swArms', 'Arms swept back (0 = as modelled)', 0, 1, 0.05, 0.85, ['swim']],
+  ['swArmOut', 'Arms out from body °', 0, 60, 1, 18, ['swim']],
+  ['swElbow', 'Elbow bend °', 0, 90, 1, 20, ['swim']],
+  ['swPaddle', 'Arm paddle °', 0, 40, 1, 8, ['swim']],
+  ['swLegs', 'Legs trailing back °', -20, 60, 1, 14, ['swim']],
+  ['swKick', 'Leg kick °', 0, 45, 1, 16, ['swim']],
+  ['swKnee', 'Kick knee bend °', 0, 90, 1, 30, ['swim']],
+  ['swKicks', 'Kicks per cycle', 1, 4, 1, 2, ['swim']],
+  ['swToes', 'Pointed toes °', 0, 80, 1, 45, ['swim']],
+  ['swTail', 'Tail lift °', -30, 45, 1, 4, ['swim']],
+  ['swLook', 'Head look up °', -30, 40, 1, 0, ['swim']],
+  ['swHeight', 'Swim height offset', -0.4, 0.4, 0.01, 0, ['swim']]
 ];
 const JIGGLE_FIELDS = [
   ['freq', 'Stiffness', 0.8, 6, 0.1, 2.4],
@@ -6722,6 +6739,96 @@ function buildCycle(kind, w) {
   return {keys, length};
 }
 
+// Every part gets an absolute turn in the upright body's frame; the whole body is then tipped onto its belly
+// at the root, so "down" in that frame trails behind the swimmer and turning about "ahead" snakes it sideways.
+function buildSwim(w) {
+  const f = motionFrame();
+  const {up, ahead, right} = f;
+  const down = up.clone().negate();
+  const about = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+  const toward = (from, to) => new THREE.Quaternion().setFromUnitVectors(from, to);
+  const length = w.swCycle;
+  const count = 24;
+  const curl = fingerCurler(f);
+  const list = orderedParts();
+  const spot = new Map(list.map(p => [p, p.group.getWorldPosition(new THREE.Vector3())]));
+  const head = list.find(p => p.type === 'head');
+  const top = head ? spot.get(head).y : Math.max(...[...spot.values()].map(v => v.y));
+  const hips = list.find(p => p.type === 'pelvis') || list.find(p => !p.parent);
+  const along = new Map();
+  for (const p of list) {
+    if (p.type === 'tail') {
+      const up1 = p.parent;
+      along.set(p, up1 && up1.type === 'tail' ? along.get(up1) + spot.get(p).distanceTo(spot.get(up1)) / f.H : Math.max(0, top - spot.get(hips).y) / f.H);
+    } else along.set(p, Math.max(0, top - spot.get(p).y) / f.H);
+  }
+  const nNeck = list.filter(p => p.type === 'neck').length;
+  const keys = [];
+  for (let n = 0; n < count; n++) {
+    const t = Math.round(n / count * length * FPS) / FPS;
+    const u = t / length;
+    const wave = s => w.swSnake * Math.min(1.8, 0.3 + s) * Math.sin(2 * Math.PI * (u - w.swWaves * s));
+    const turns = new Map();
+    const parts = {};
+    let neckAt = 0;
+    for (const p of list) {
+      const inherited = p.parent ? turns.get(p.parent) : new THREE.Quaternion();
+      const side = p.side === 'R' ? 1 : -1;
+      const kick = 2 * Math.PI * w.swKicks * u + (p.side === 'R' ? Math.PI : 0);
+      const {dir, world} = f.info.get(p);
+      const s = along.get(p);
+      let turn = null;
+      if (p.type === 'pelvis' || p.type === 'torso') {
+        turn = about(ahead, wave(s));
+      } else if (p.type === 'neck') {
+        neckAt++;
+        const k = neckAt / (nNeck + 1);
+        turn = about(ahead, wave(s) * (1 - k)).multiply(about(right, (w.swPitch + w.swLook) * k));
+      } else if (p.type === 'head') {
+        turn = about(right, w.swPitch + w.swLook);
+      } else if (p.type === 'tail') {
+        const lift = w.swTail * Math.PI / 180;
+        const aim = down.clone().multiplyScalar(Math.cos(lift)).addScaledVector(ahead, -Math.sin(lift));
+        turn = about(ahead, wave(s)).multiply(toward(dir, aim));
+      } else if (p.type === 'leg') {
+        const order = legOrder(p);
+        if (order === 0) turn = inherited.clone().multiply(about(ahead, -side * 4)).multiply(about(right, -w.swLegs + w.swKick * Math.sin(kick)));
+        else if (order === 1) turn = inherited.clone().multiply(about(right, -w.swKnee * (0.5 + 0.5 * Math.sin(kick - 1.2))));
+      } else if (p.type === 'foot') {
+        turn = inherited.clone().multiply(about(right, -w.swToes + 0.3 * w.swKick * Math.sin(kick - 2)));
+      } else if (p.type === 'arm') {
+        const depth = (() => { let d = 0; for (let q = p.parent; q && q.type === 'arm'; q = q.parent) d++; return d; })();
+        if (depth === 0) {
+          const out = right.clone().multiplyScalar(Math.sign(spot.get(p).clone().sub(spot.get(hips)).dot(right)) || side);
+          const a = w.swArmOut * Math.PI / 180;
+          const aim = down.clone().multiplyScalar(Math.cos(a)).addScaledVector(out, Math.sin(a));
+          const sweep = new THREE.Quaternion().slerp(toward(dir, aim), w.swArms);
+          turn = inherited.clone().multiply(about(right, w.swPaddle * Math.sin(2 * Math.PI * u + (p.side === 'R' ? Math.PI : 0)))).multiply(sweep);
+        } else if (depth === 1) {
+          const axis = new THREE.Vector3().crossVectors(dir, ahead);
+          if (axis.lengthSq() > 1e-6) turn = inherited.clone().multiply(about(axis.normalize(), w.swElbow));
+        }
+      }
+      let local = turn ? inherited.clone().invert().multiply(turn) : new THREE.Quaternion();
+      turns.set(p, turn || inherited);
+      if (!p.parent) {
+        local = about(right, -w.swPitch).multiply(local);
+      }
+      if (p.type === 'finger') {
+        const bent = curl(p, 12);
+        parts[p.key] = {q: (bent || new THREE.Quaternion()).toArray()};
+      } else parts[p.key] = {q: world.clone().invert().multiply(local).multiply(world).toArray()};
+      if (!p.parent) {
+        const y = (w.swHeight + 0.006 * Math.sin(4 * Math.PI * u)) * f.H;
+        parts[p.key].p = [0, y, 0];
+      }
+    }
+    keys.push({t, ease: 'smooth', parts});
+  }
+  setPose({});
+  return {keys, length};
+}
+
 function tailBound(p) {
   return !!p && (p.type === 'tail' || tailBound(p.parent));
 }
@@ -7024,7 +7131,7 @@ function generate(kind, live) {
   fixSettings(state.anim.walk);
   let made;
   try {
-    made = ['bite', 'stomp', 'whip', 'breath'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
+    made = kind === 'swim' ? buildSwim(state.anim.walk) : ['bite', 'stomp', 'whip', 'breath'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
   } catch (e) {
     console.error(e);
     say('Could not generate: ' + e.message + '. Try “Reset generator settings”.', 'bad');
@@ -7245,6 +7352,7 @@ function placeKey(k, t) {
   $('#makeWalk').addEventListener('click', () => generate('walk'));
   $('#makeSprint').addEventListener('click', () => generate('sprint'));
   $('#makeIdle').addEventListener('click', () => generate('idle'));
+  $('#makeSwim').addEventListener('click', () => generate('swim'));
   $('#makeBite').addEventListener('click', () => generate('bite'));
   $('#makeStomp').addEventListener('click', () => generate('stomp'));
   $('#makeWhip').addEventListener('click', () => generate('whip'));

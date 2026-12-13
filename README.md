@@ -62,7 +62,7 @@ Every model you open is kept in this browser (IndexedDB) with its file, settings
 
 ## Animate
 
-The Animate tab holds any number of animations per model, saved with it. Keyframes sit on a timeline at 30 fps: drag them, retime them, copy and paste them, and pick Smooth, Linear or Hold easing. Pose parts by hand with Move and Rotate, or generate a walk or idle and tune it. Jiggle physics is a spring simulation baked into keyframes, so everything stays editable. Each keyframe stores every part's offset from its rest pose, ready for a later Roblox export.
+The Animate tab holds any number of animations per model, saved with it. Keyframes sit on a timeline at 30 fps: drag them, retime them, copy and paste them, and pick Smooth, Linear or Hold easing. Pose parts by hand with Move and Rotate, or generate a walk, idle or swim and tune it. Jiggle physics is a spring simulation baked into keyframes, so everything stays editable. Each keyframe stores every part's offset from its rest pose, ready for a later Roblox export.
 
 ## Export to Roblox
 
