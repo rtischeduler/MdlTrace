@@ -4614,552 +4614,193 @@ function buildParts(an, D) {
   return parts;
 }
 
-// ---- Roblox remodel: rebuilds every part from spheres, boxes and spikes, keeping the same rig ----
-// Works in each part's own local space (origin = its joint), so parents, pivots and poses stay as they were.
-function remodelFit(P, C, type, hasKid, H) {
-  // P: Float32Array xyz (local), C: Float32Array rgb (linear). Returns primitives or null.
-  const n = P.length / 3;
-  if (n < 12) return null;
-  const mean = [0, 0, 0];
-  for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) mean[d] += P[i * 3 + d] / n;
-  const cov = [0, 0, 0, 0, 0, 0];
+// ---- Roblox remodel: keeps the real shape, smooths away the busy detail and adds light, small spiky scales ----
+// Teeth, eyes, claws and other small or bright details are locked, as are cut borders and pointed ends.
+function remodelSmooth(pos, cols, tris, H, pointed) {
+  // pos/cols: flat xyz and rgb per vertex, tris: vertex indices, joint at the local origin.
+  const n = pos.length / 3, q = Math.max(H * 2e-5, 1e-9);
+  const id = new Int32Array(n), seen = new Map(), W = [], C = [];
   for (let i = 0; i < n; i++) {
-    const x = P[i * 3] - mean[0], y = P[i * 3 + 1] - mean[1], z = P[i * 3 + 2] - mean[2];
-    cov[0] += x * x; cov[1] += x * y; cov[2] += x * z; cov[3] += y * y; cov[4] += y * z; cov[5] += z * z;
+    const key = Math.round(pos[i * 3] / q) + ',' + Math.round(pos[i * 3 + 1] / q) + ',' + Math.round(pos[i * 3 + 2] / q);
+    let v = seen.get(key);
+    if (v === undefined) { v = W.length / 3; seen.set(key, v); W.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); C.push(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2]); }
+    id[i] = v;
   }
-  const mul = (v) => [cov[0] * v[0] + cov[1] * v[1] + cov[2] * v[2], cov[1] * v[0] + cov[3] * v[1] + cov[4] * v[2], cov[2] * v[0] + cov[4] * v[1] + cov[5] * v[2]];
-  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  let a = norm([1, 0.37, 0.21]);
-  for (let k = 0; k < 40; k++) a = norm(mul(a));
-  let b = norm(cross(a, Math.abs(a[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
-  for (let k = 0; k < 40; k++) { const m = mul(b); const s = dot(m, a); b = norm([m[0] - s * a[0], m[1] - s * a[1], m[2] - s * a[2]]); }
-  let c = cross(a, b);
-  // Point the long axis away from the joint (the local origin).
-  if (dot(a, mean) < 0) { a = a.map(v => -v); c = cross(a, b); }
-  const A = new Float32Array(n), B = new Float32Array(n), Cc = new Float32Array(n);
-  let amin, amax;
-  for (let i = 0; i < n; i++) {
-    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
-    A[i] = x * a[0] + y * a[1] + z * a[2];
-    B[i] = x * b[0] + y * b[1] + z * b[2];
-    Cc[i] = x * c[0] + y * c[1] + z * c[2];
-  }
-  const sorted = Array.from(A).sort((p, q) => p - q);
-  const q = f => sorted[Math.min(n - 1, Math.max(0, Math.floor(f * (n - 1))))];
-  amin = q(0.005); amax = q(0.995);
-  const L = Math.max(1e-6, amax - amin);
-  const pct = (arr, f) => { const s = arr.slice().sort((p, q2) => p - q2); return s[Math.min(s.length - 1, Math.max(0, Math.floor(f * (s.length - 1))))]; };
-  // Square-ish parts: turn the two cross-section axes to the angle that wraps the points most tightly.
-  {
-    let bestA = 0, bestArea = Infinity;
-    const tmpB = new Float32Array(n), tmpC = new Float32Array(n);
-    for (let deg = 0; deg < 90; deg += 5) {
-      const co = Math.cos(deg * Math.PI / 180), si = Math.sin(deg * Math.PI / 180);
-      for (let i = 0; i < n; i++) { tmpB[i] = B[i] * co + Cc[i] * si; tmpC[i] = -B[i] * si + Cc[i] * co; }
-      const area = (pct(Array.from(tmpB), 0.98) - pct(Array.from(tmpB), 0.02)) * (pct(Array.from(tmpC), 0.98) - pct(Array.from(tmpC), 0.02));
-      if (area < bestArea * 0.97) { bestArea = area; bestA = deg; }
-    }
-    if (bestA) {
-      const co = Math.cos(bestA * Math.PI / 180), si = Math.sin(bestA * Math.PI / 180);
-      for (let i = 0; i < n; i++) { const x = B[i], y = Cc[i]; B[i] = x * co + y * si; Cc[i] = -x * si + y * co; }
-      const nb2 = b.map((v, j) => v * co + c[j] * si), nc2 = b.map((v, j) => -v * si + c[j] * co);
-      b = nb2; c = nc2;
+  const nv = W.length / 3, near = Array.from({length: nv}, () => new Set()), edge = new Map(), lock = new Uint8Array(nv);
+  const root = Int32Array.from({length: nv}, (_, i) => i);
+  const find = i => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  for (let t = 0; t + 2 < tris.length; t += 3) {
+    const f = [id[tris[t]], id[tris[t + 1]], id[tris[t + 2]]];
+    for (let k = 0; k < 3; k++) {
+      const a = f[k], b = f[(k + 1) % 3];
+      if (a === b) continue;
+      near[a].add(b); near[b].add(a);
+      const key = a < b ? a * nv + b : b * nv + a;
+      edge.set(key, (edge.get(key) || 0) + 1);
+      root[find(a)] = find(b);
     }
   }
-  // Typical cross-section size decides how many slices to cut.
-  const allB = Array.from(B), allC = Array.from(Cc);
-  const rTyp = Math.max(1e-5, (pct(allB, 0.98) - pct(allB, 0.02) + pct(allC, 0.98) - pct(allC, 0.02)) / 4);
-  const W = (t, u, v) => [a[0] * t + b[0] * u + c[0] * v, a[1] * t + b[1] * u + c[1] * v, a[2] * t + b[2] * u + c[2] * v];
-  const remodelLayout = nb => {
-  const prims = [];
-  const bins = [];
-  for (let k = 0; k < nb; k++) {
-    const t0 = amin + L * k / nb, t1 = amin + L * (k + 1) / nb, pad = (t1 - t0) * 0.2;
-    const bs = [], cs = [], ids = [];
-    for (let i = 0; i < n; i++) if (A[i] >= t0 - pad && A[i] <= t1 + pad) { bs.push(B[i]); cs.push(Cc[i]); ids.push(i); }
-    if (bs.length < 4) { bins.push(null); continue; }
-    const b0 = pct(bs, 0.02), b1 = pct(bs, 0.98), c0 = pct(cs, 0.02), c1 = pct(cs, 0.98);
-    const bin = {t0, t1, cb: (b0 + b1) / 2, cc: (c0 + c1) / 2, hb: Math.max(1e-5, (b1 - b0) / 2), hc: Math.max(1e-5, (c1 - c0) / 2), ids};
-    let corner = 0;
-    for (const i of ids) { const u = (B[i] - bin.cb) / bin.hb, v = (Cc[i] - bin.cc) / bin.hc; if (u * u + v * v > 1.3) corner++; }
-    bin.boxy = corner / ids.length > 0.22;
-    bins.push(bin);
-  }
-  // Fill empty slices from their neighbours, then smooth the sizes so the chain reads as one body.
-  for (let k = 0; k < bins.length; k++) if (!bins[k]) {
-    let l = k - 1, r = k + 1;
-    while (l >= 0 && !bins[l]) l--;
-    while (r < bins.length && !bins[r]) r++;
-    const s = bins[l] || bins[r];
-    if (!s) return {};
-    bins[k] = {...s, t0: amin + L * k / nb, t1: amin + L * (k + 1) / nb, ids: [], filled: true};
-  }
-  const flatNow = bins.map(g => Math.min(g.hb, g.hc) < 0.2 * Math.max(g.hb, g.hc)), boxNow = bins.map(g => g.boxy);
-  const vote = (arr, k) => { const w = [arr[k - 1], arr[k], arr[k + 1]].filter(x => x !== undefined); return w.filter(Boolean).length * 2 > w.length; };
-  bins.forEach((g, k) => { g.flat = vote(flatNow, k); g.boxy = vote(boxNow, k); });
-  if (!hasKid && (type === 'tail' || type === 'finger' || type === 'toe' || type === 'tongue') && bins.length > 2) {
-    const e1 = bins[bins.length - 1], e2 = bins[bins.length - 2];
-    e1.hb *= 0.55; e1.hc *= 0.55; e2.hb *= 0.8; e2.hc *= 0.8;
-  }
-  const sm = key => { const o = bins.map(x => x[key]); for (let k = 0; k < bins.length; k++) { const l = o[Math.max(0, k - 1)], r = o[Math.min(bins.length - 1, k + 1)]; bins[k][key] = bins.length > 2 ? (l * 0.25 + o[k] * 0.5 + r * 0.25) : o[k]; } };
-  for (const key of ['hb', 'hc', 'cb', 'cc']) sm(key);
-  const flatPart = type === 'wing' || type === 'dorsal';
-  const own = [];
-  for (let k = 0; k < bins.length; k++) {
-    const g = bins[k], tm = (g.t0 + g.t1) / 2, len = g.t1 - g.t0;
-    const hmin = Math.min(g.hb, g.hc), hmax = Math.max(g.hb, g.hc);
-    if (g.boxy) {
-      // Neighbouring slices of one blocky section become a single box.
-      const prev = own[own.length - 1];
-      if (prev && prev.kind === 'box' && prev.bin === k - 1 && Math.abs(prev.s[1] - g.hb * 2) < 0.12 * prev.s[1] && Math.abs(prev.s[2] - g.hc * 2) < 0.12 * prev.s[2]) {
-        const lo = prev.lo, hi = g.t1;
-        prev.lo = lo; prev.bin = k;
-        prev.s[0] = (hi - lo) * 1.04;
-        prev.c = W((lo + hi) / 2, (prev.c0 + g.cb) / 2, (prev.c1 + g.cc) / 2);
-        continue;
-      }
-      const prim = {kind: 'box', c: W(tm, g.cb, g.cc), s: [len * 1.04, g.hb * 2, g.hc * 2], ax: [a, b, c], bin: k, lo: g.t0, c0: g.cb, c1: g.cc};
-      prims.push(prim); own.push(prim);
-      continue;
-    }
-    const r = Math.min(hmin * 0.98, L * 0.5);
-    const wideIsB = g.hb >= g.hc;
-    const m = Math.max(1, Math.min(8, Math.ceil(hmax / (r * 0.8))));
-    const ns = Math.max(1, Math.min(3, Math.ceil(len / (1.6 * r))));
-    for (let j = 0; j < ns; j++) {
-      let t = ns === 1 ? tm : g.t0 + len * (j + 0.5) / ns;
-      if (amax - amin > 2 * r) t = Math.min(amax - r, Math.max(amin + r, t));
-      for (let w = 0; w < m; w++) {
-        const off = m === 1 ? 0 : (-1 + 2 * w / (m - 1)) * (hmax - r);
-        const prim = {kind: 'sphere', c: W(t, g.cb + (wideIsB ? off : 0), g.cc + (wideIsB ? 0 : off)), r};
-        prims.push(prim); own.push(prim);
-      }
-    }
-  }
-    return {prims, bins, own};
-  };
-  if (type === 'dorsal') {
-    // Dorsal plates become one sharp spike standing on the back.
-    const lowB = [], lowC = [];
-    for (let i = 0; i < n; i++) if (A[i] < amin + 0.35 * L) { lowB.push(B[i]); lowC.push(Cc[i]); }
-    const lb = lowB.length > 3 ? lowB : allB, lc = lowC.length > 3 ? lowC : allC;
-    const hb = (pct(lb, 0.98) - pct(lb, 0.02)) / 2, hc = (pct(lc, 0.98) - pct(lc, 0.02)) / 2;
-    const base = W(amin, (pct(lb, 0.98) + pct(lb, 0.02)) / 2, (pct(lc, 0.98) + pct(lc, 0.02)) / 2);
-    const prim = {kind: 'cone', base, dir: a, length: L * 1.3, r: Math.max(hb, hc, rTyp * 0.3) * 0.95};
-    return {prims: [prim], axis: {a, b, c}, rTyp, bins: [], own: [prim]};
-  }
-  let nb = Math.max(1, Math.min(22, Math.round(L / (0.5 * rTyp)), Math.floor(n / 25)));
-  let prims, bins, own;
-  for (let attempt = 0; attempt < 6; attempt++) {
-    ({prims, bins, own} = remodelLayout(nb));
-    if (!prims || prims.length <= 70 || nb <= 2) break;
-    nb = Math.max(2, Math.floor(nb * 0.7));
-  }
-  if (!prims) return null;
-  // Spikes: whatever stuck out past the fitted body (teeth, claws, horns, rough edges) becomes a pointed cone.
-  const hbig = new Map();
-  const cell = Math.max(rTyp * 0.7, 1e-4);
-  for (const g of bins) {
-    for (const i of g.ids) {
-      const u = (B[i] - g.cb) / g.hb, v = (Cc[i] - g.cc) / g.hc;
-      const rho = g.boxy ? Math.max(Math.abs(u), Math.abs(v)) : Math.hypot(u, v);
-      if (rho < 1.22 || g.filled) continue;
-      if (A[i] < g.t0 || A[i] > g.t1) continue;
-      const key = Math.floor(P[i * 3] / cell) + ',' + Math.floor(P[i * 3 + 1] / cell) + ',' + Math.floor(P[i * 3 + 2] / cell);
-      let h = hbig.get(key);
-      if (!h) hbig.set(key, h = {pts: [], g});
-      h.pts.push(i);
-    }
-  }
-  // Join neighbouring cells into one spike.
-  const seen = new Set(), spikes = [];
-  for (const [key, h0] of hbig) {
-    if (seen.has(key)) continue;
-    const stack = [key], comp = [];
-    seen.add(key);
-    while (stack.length) {
-      const kk = stack.pop(), h = hbig.get(kk);
-      comp.push(h);
-      const [x, y, z] = kk.split(',').map(Number);
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-        const nk = (x + dx) + ',' + (y + dy) + ',' + (z + dz);
-        if (!seen.has(nk) && hbig.has(nk)) { seen.add(nk); stack.push(nk); }
-      }
-    }
-    const ids = comp.flatMap(h => h.pts);
-    if (ids.length < 3) continue;
-    // Tip is the point reaching furthest out of the body; base sits just inside the body surface below it.
-    let best = -1, bs = -1;
-    for (const i of ids) {
-      const ax = A[i];
-      const gg = bins.find(x => ax >= x.t0 && ax <= x.t1) || comp[0].g;
-      const score = Math.hypot(B[i] - gg.cb, Cc[i] - gg.cc);
-      if (score > bs) { bs = score; best = i; }
-    }
-    const gg = bins.find(x => A[best] >= x.t0 && A[best] <= x.t1) || bins[0];
-    const tip = [P[best * 3], P[best * 3 + 1], P[best * 3 + 2]];
-    const core = W(A[best], gg.cb, gg.cc);
-    let dir = [tip[0] - core[0], tip[1] - core[1], tip[2] - core[2]];
-    const dl = Math.hypot(...dir);
-    if (dl < 1e-6) continue;
-    dir = dir.map(x => x / dl);
-    const rb = Math.min(gg.hb, gg.hc);
-    // base: where the ray leaves the fitted body (about 0.8 of the way out), pushed slightly inside.
-    const surf = Math.max(0.0, Math.min(dl * 0.8, rb * 0.9));
-    const base = [core[0] + dir[0] * surf * 0.9, core[1] + dir[1] * surf * 0.9, core[2] + dir[2] * surf * 0.9];
-    // Width from how widely the spike's own points spread sideways.
-    let spread = 0;
-    for (const i of ids) {
-      const rx = P[i * 3] - core[0], ry = P[i * 3 + 1] - core[1], rz = P[i * 3 + 2] - core[2];
-      const along = rx * dir[0] + ry * dir[1] + rz * dir[2];
-      const side = Math.hypot(rx - along * dir[0], ry - along * dir[1], rz - along * dir[2]);
-      if (side > spread) spread = side;
-    }
-    const length = Math.hypot(tip[0] - base[0], tip[1] - base[1], tip[2] - base[2]) * 1.25;
-    const rad = Math.max(rTyp * 0.12, Math.min(spread, rb * 0.5, length * 0.6));
-    spikes.push({score: dl - rb, kind: 'cone', base, dir, length, r: rad, tipAt: tip});
-  }
-  spikes.sort((x, y) => y.score - x.score);
-  for (const s of spikes.slice(0, 28)) prims.push(s);
-  // Dorsal plates and the ends of tails, fingers and toes finish in a point.
-  const last = bins[bins.length - 1];
-  const endPoint = g => {
-    const r = Math.max(Math.min(g.hb, g.hc), rTyp * 0.2);
-    prims.push({kind: 'cone', base: W(amax - 1.4 * r, g.cb, g.cc), dir: a, length: r * 3, r: r * 1.05});
-  };
-  if (!hasKid && (type === 'tail' || type === 'finger' || type === 'toe' || type === 'tongue' || type === 'foot')) endPoint(last);
-  return {prims, axis: {a, b, c}, rTyp, bins, own};
-}
-
-// Distance from point q to a sphere or box primitive's surface (negative inside).
-function remodelGap(prim, q) {
-  const d = [q[0] - prim.c[0], q[1] - prim.c[1], q[2] - prim.c[2]];
-  if (prim.kind === 'sphere') return Math.hypot(d[0], d[1], d[2]) - prim.r;
-  let out = 0, inner = -Infinity;
-  for (let k = 0; k < 3; k++) {
-    const ax = prim.ax[k];
-    const e = Math.abs(d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2]) - prim.s[k] / 2;
-    out += Math.max(e, 0) ** 2;
-    inner = Math.max(inner, e);
-  }
-  return out > 0 ? Math.sqrt(out) : inner;
-}
-
-function remodelSize(prim) { return prim.kind === 'sphere' ? prim.r : Math.min(prim.s[0], prim.s[1], prim.s[2]) * 0.5; }
-
-// A short chain of spheres from inside a primitive out to a point, so the two are one solid.
-function remodelBridge(prims, from, q, rho, col) {
-  const d = [q[0] - from.c[0], q[1] - from.c[1], q[2] - from.c[2]];
-  const len = Math.hypot(d[0], d[1], d[2]) || 1e-9;
-  const gap = Math.max(0, remodelGap(from, q));
-  const back = Math.min(len, gap + 0.6 * rho);
-  const s0 = [q[0] - d[0] / len * back, q[1] - d[1] / len * back, q[2] - d[2] / len * back];
-  const run = Math.hypot(q[0] - s0[0], q[1] - s0[1], q[2] - s0[2]);
-  const steps = Math.max(1, Math.ceil(run / (rho * 0.7)));
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    prims.push({kind: 'sphere', c: [s0[0] + (q[0] - s0[0]) * t, s0[1] + (q[1] - s0[1]) * t, s0[2] + (q[2] - s0[2]) * t], r: rho, col});
-  }
-}
-
-// Colour of the original surface nearest to a point: the average of its closest samples.
-function remodelColor(P, C, q, k = 10) {
-  const n = P.length / 3, best = [];
-  for (let i = 0; i < n; i++) {
-    const e = (P[i * 3] - q[0]) ** 2 + (P[i * 3 + 1] - q[1]) ** 2 + (P[i * 3 + 2] - q[2]) ** 2;
-    if (best.length < k || e < best[best.length - 1][0]) {
-      let j = best.length;
-      while (j > 0 && best[j - 1][0] > e) j--;
-      best.splice(j, 0, [e, i]);
-      if (best.length > k) best.pop();
-    }
-  }
-  const out = [0, 0, 0];
-  for (const [, i] of best) for (let d = 0; d < 3; d++) out[d] += C[i * 3 + d] / best.length;
-  return out;
-}
-
-function remodelBuild(THREE, prims) {
-  const sphere = new THREE.SphereGeometry(1, 12, 8), box = new THREE.BoxGeometry(1, 1, 1), cone = new THREE.ConeGeometry(1, 1, 6, 1, false);
-  const pos = [], nor = [], col = [], idx = [];
-  const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3(), n = new THREE.Vector3();
-  for (const p of prims) {
-    let g;
-    if (p.kind === 'sphere') {
-      g = sphere;
-      m.makeScale(p.r, p.r, p.r).setPosition(p.c[0], p.c[1], p.c[2]);
-    } else if (p.kind === 'box') {
-      g = box;
-      m.makeBasis(new THREE.Vector3(...p.ax[0]).multiplyScalar(p.s[0]), new THREE.Vector3(...p.ax[1]).multiplyScalar(p.s[1]), new THREE.Vector3(...p.ax[2]).multiplyScalar(p.s[2])).setPosition(p.c[0], p.c[1], p.c[2]);
-    } else {
-      g = cone;
-      const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(...p.dir).normalize();
-      const q = new THREE.Quaternion().setFromUnitVectors(up, d);
-      const mid = new THREE.Vector3(...p.base).addScaledVector(d, p.length / 2);
-      m.compose(mid, q, new THREE.Vector3(p.r, p.length, p.r));
-    }
-    nm.getNormalMatrix(m);
-    const base = pos.length / 3;
-    const at = g.attributes.position, an = g.attributes.normal, ix = g.index;
-    for (let i = 0; i < at.count; i++) {
-      v.fromBufferAttribute(at, i).applyMatrix4(m);
-      n.fromBufferAttribute(an, i).applyMatrix3(nm).normalize();
-      pos.push(v.x, v.y, v.z);
-      nor.push(n.x, n.y, n.z);
-      col.push(p.col[0], p.col[1], p.col[2]);
-    }
-    for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i));
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(pos.length / 3 < 65536 ? new THREE.Uint16BufferAttribute(idx, 1) : new THREE.Uint32BufferAttribute(idx, 1));
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-// samples: Map part -> {P, C}. Returns Map part -> primitives, every part joined to its joint and to its parent.
-function remodelPlan(parts, samples, H) {
-  const plan = new Map();
-  for (const p of parts) {
-    const s = samples.get(p);
-    if (!s) continue;
-    const kid = p.children.some(c => c.type === p.type || (p.type === 'foot' && c.type === 'toe'));
-    const fit = remodelFit(s.P, s.C, p.type, kid, H);
-    if (!fit) continue;
-    for (const pr of fit.prims) pr.col = remodelColor(s.P, s.C, pr.kind === 'cone' ? (pr.tipAt || pr.base) : pr.c);
-    fit.prims.rTyp = fit.rTyp;
-    plan.set(p, fit.prims);
-  }
-  const solid = prims => prims.filter(q => q.kind !== 'cone');
-  const jointR = new Map();
-  // Each part reaches its own joint ...
-  for (const [p, prims] of plan) {
-    let best = null, bd = Infinity;
-    for (const q of solid(prims)) { const d = remodelGap(q, [0, 0, 0]); if (d < bd) { bd = d; best = q; } }
-    if (!best) continue;
-    const rho = remodelSize(best) * 0.92;
-    jointR.set(p, rho);
-    if (bd > 0.02 * rho) remodelBridge(prims, best, [0, 0, 0], rho, best.col);
-  }
-  // ... and the parent reaches that joint, so the two stay one solid wherever the rig bends.
-  for (const [p] of plan) {
-    if (!p.parent || !plan.has(p.parent) || !jointR.has(p)) continue;
-    const pp = plan.get(p.parent), q = [p.pivot.x - p.parent.pivot.x, p.pivot.y - p.parent.pivot.y, p.pivot.z - p.parent.pivot.z];
-    let best = null, bd = Infinity;
-    for (const o of solid(pp)) { const d = remodelGap(o, q); if (d < bd) { bd = d; best = o; } }
-    if (!best) continue;
-    const rho = Math.min(jointR.get(p), remodelSize(best));
-    if (bd > 0.1 * rho) remodelBridge(pp, best, q, rho, best.col);
-  }
-  return plan;
-}
-
-
-// Smooth surface: the primitives are fused into one soft solid (like a union that was then smoothed) and
-// re-meshed with surface nets. Returns null if there is nothing to mesh.
-function remodelSurface(THREE, prims, rTyp) {
-  const K = Math.max(1e-5, rTyp * 0.25);
-  const S = prims.map(p => {
-    if (p.kind === 'sphere') return {t: 0, c: p.c, r: p.r, col: p.col};
-    if (p.kind === 'box') {
-      const h = [p.s[0] / 2, p.s[1] / 2, p.s[2] / 2], rr = 0.12 * Math.min(h[0], h[1], h[2]);
-      return {t: 1, c: p.c, ax: p.ax, h: h.map(v => v - rr), rr, col: p.col};
-    }
-    const d = p.dir, len = Math.hypot(d[0], d[1], d[2]) || 1;
-    const B = [p.base[0] + d[0] / len * p.length, p.base[1] + d[1] / len * p.length, p.base[2] + d[2] / len * p.length];
-    const ba = [B[0] - p.base[0], B[1] - p.base[1], B[2] - p.base[2]];
-    return {t: 2, A: p.base, ba, bb: ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2] || 1e-9, r0: p.r, r1: p.r * 0.03, col: p.col};
-  });
-  const one = (o, x, y, z) => {
-    if (o.t === 0) return Math.hypot(x - o.c[0], y - o.c[1], z - o.c[2]) - o.r;
-    if (o.t === 1) {
-      const dx = x - o.c[0], dy = y - o.c[1], dz = z - o.c[2];
-      let out = 0, inner = -Infinity;
-      for (let k = 0; k < 3; k++) {
-        const ax = o.ax[k], e = Math.abs(dx * ax[0] + dy * ax[1] + dz * ax[2]) - o.h[k];
-        if (e > 0) out += e * e;
-        if (e > inner) inner = e;
-      }
-      return (out > 0 ? Math.sqrt(out) : Math.min(inner, 0)) - o.rr;
-    }
-    const px = x - o.A[0], py = y - o.A[1], pz = z - o.A[2];
-    const t = Math.max(0, Math.min(1, (px * o.ba[0] + py * o.ba[1] + pz * o.ba[2]) / o.bb));
-    return Math.hypot(px - o.ba[0] * t, py - o.ba[1] * t, pz - o.ba[2] * t) - (o.r0 + (o.r1 - o.r0) * t);
-  };
-  const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
-  const sdf = (x, y, z) => {
-    let d = Infinity;
-    for (const o of S) { const v = one(o, x, y, z); d = d === Infinity ? v : smin(d, v, o.t === 2 ? K * 0.3 : K); }
-    return d;
-  };
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  const grow = (p, r) => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k] - r); hi[k] = Math.max(hi[k], p[k] + r); } };
-  for (const o of S) {
-    if (o.t === 0) grow(o.c, o.r);
-    else if (o.t === 1) grow(o.c, Math.hypot(...o.h) + o.rr);
-    else { grow(o.A, o.r0); grow(o.A.map((v, k) => v + o.ba[k]), o.r0); }
-  }
-  if (!isFinite(lo[0])) return null;
-  const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-  const cell = Math.max(rTyp * 0.28, Math.max(...size) / 40, 1e-6);
-  const pad = 2;
-  const n = size.map(v => Math.ceil(v / cell) + 2 * pad + 1);
-  const org = lo.map(v => v - pad * cell);
-  const NX = n[0], NY = n[1], NZ = n[2];
-  const at = (i, j, k) => (k * NY + j) * NX + i;
-  const F = new Float32Array(NX * NY * NZ);
-  for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) F[at(i, j, k)] = sdf(org[0] + i * cell, org[1] + j * cell, org[2] + k * cell);
-  const vid = new Int32Array(NX * NY * NZ).fill(-1);
-  const V = [];
-  const edges = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-  for (let k = 0; k < NZ - 1; k++) for (let j = 0; j < NY - 1; j++) for (let i = 0; i < NX - 1; i++) {
-    const f = [], neg = [];
-    let mask = 0;
-    for (let c = 0; c < 8; c++) { const v = F[at(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1))]; f.push(v); if (v < 0) mask |= 1 << c; }
-    if (mask === 0 || mask === 255) continue;
-    let sx = 0, sy = 0, sz = 0, cnt = 0;
-    for (const [a, b] of edges) {
-      if ((f[a] < 0) === (f[b] < 0)) continue;
-      const t = f[a] / (f[a] - f[b]);
-      sx += (a & 1) + (((b & 1) - (a & 1)) * t); sy += ((a >> 1) & 1) + ((((b >> 1) & 1) - ((a >> 1) & 1)) * t); sz += ((a >> 2) & 1) + ((((b >> 2) & 1) - ((a >> 2) & 1)) * t);
-      cnt++;
-    }
-    vid[at(i, j, k)] = V.length / 3;
-    V.push(org[0] + (i + sx / cnt) * cell, org[1] + (j + sy / cnt) * cell, org[2] + (k + sz / cnt) * cell);
-  }
-  const nv = V.length / 3;
-  if (nv < 8) return null;
-  // Settle each vertex onto the true surface and read its smooth normal from the field.
-  const NOR = new Float32Array(nv * 3), e = cell * 0.5;
+  // Open borders are where parts were cut: moving them would open gaps.
+  for (const [key, count] of edge) if (count === 1) { lock[Math.floor(key / nv)] = 1; lock[key % nv] = 1; }
+  // Small separate pieces (teeth, eyeballs, claws) stay exactly as they were.
+  const keep = new Uint8Array(nv), box = new Map();
   for (let v = 0; v < nv; v++) {
-    let x = V[v * 3], y = V[v * 3 + 1], z = V[v * 3 + 2];
-    let gx = 0, gy = 0, gz = 0;
-    for (let it = 0; it < 1; it++) {
-      const d = sdf(x, y, z);
-      gx = sdf(x + e, y, z) - sdf(x - e, y, z); gy = sdf(x, y + e, z) - sdf(x, y - e, z); gz = sdf(x, y, z + e) - sdf(x, y, z - e);
-      const gl = Math.hypot(gx, gy, gz) || 1;
-      const step = Math.max(-cell, Math.min(cell, d));
-      x -= gx / gl * step; y -= gy / gl * step; z -= gz / gl * step;
+    const r = find(v);
+    let b = box.get(r);
+    if (!b) box.set(r, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+    for (let d = 0; d < 3; d++) { b[d] = Math.min(b[d], W[v * 3 + d]); b[d + 3] = Math.max(b[d + 3], W[v * 3 + d]); }
+  }
+  for (let v = 0; v < nv; v++) { const b = box.get(find(v)); if (Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) < 0.07 * H) keep[v] = 1; }
+  // So do spots much paler or more vivid than the rest of the part (teeth and eyes fused into the head).
+  const lum = v => 0.3 * C[v * 3] + 0.6 * C[v * 3 + 1] + 0.1 * C[v * 3 + 2];
+  const sat = v => Math.max(C[v * 3], C[v * 3 + 1], C[v * 3 + 2]) - Math.min(C[v * 3], C[v * 3 + 1], C[v * 3 + 2]);
+  const mid = f => Array.from({length: nv}, (_, v) => f(v)).sort((a, b) => a - b)[nv >> 1];
+  const ml = mid(lum), ms = mid(sat);
+  const bright = [];
+  for (let v = 0; v < nv; v++) if (lum(v) > ml * 2.2 + 0.12 || sat(v) > ms * 2 + 0.25) bright.push(v);
+  for (const v of bright) { keep[v] = 1; for (const o of near[v]) keep[o] = 1; }
+  // Tails, fingers, toes and plates keep their points.
+  if (pointed) {
+    let far = 0;
+    const dist = v => Math.hypot(W[v * 3], W[v * 3 + 1], W[v * 3 + 2]);
+    for (let v = 0; v < nv; v++) far = Math.max(far, dist(v));
+    for (let v = 0; v < nv; v++) if (dist(v) > 0.85 * far) keep[v] = 1;
+  }
+  for (let v = 0; v < nv; v++) if (keep[v]) lock[v] = 1;
+  // Taubin smoothing: a smoothing pass then a slight inflate, so the part doesn't shrink or go round.
+  const P = Float32Array.from(W), next = new Float32Array(nv * 3);
+  for (let it = 0; it < 16; it++) {
+    const step = it % 2 ? -0.53 : 0.5;
+    next.set(P);
+    for (let v = 0; v < nv; v++) {
+      if (lock[v] || !near[v].size) continue;
+      for (let d = 0; d < 3; d++) {
+        let s = 0;
+        for (const o of near[v]) s += P[o * 3 + d];
+        next[v * 3 + d] = P[v * 3 + d] + step * (s / near[v].size - P[v * 3 + d]);
+      }
     }
-    const gl = Math.hypot(gx, gy, gz) || 1;
-    V[v * 3] = x; V[v * 3 + 1] = y; V[v * 3 + 2] = z;
-    NOR[v * 3] = gx / gl; NOR[v * 3 + 1] = gy / gl; NOR[v * 3 + 2] = gz / gl;
+    P.set(next);
   }
-  const idx = [];
-  const quad = (a, b, c, d, flip) => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return;
-    const q = flip ? [a, d, c, b] : [a, b, c, d];
-    idx.push(q[0], q[1], q[2], q[0], q[2], q[3]);
-  };
-  for (let k = 1; k < NZ - 1; k++) for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
-    const f0 = F[at(i, j, k)];
-    const fx = F[at(i + 1, j, k)], fy = F[at(i, j + 1, k)], fz = F[at(i, j, k + 1)];
-    if ((f0 < 0) !== (fx < 0)) quad(vid[at(i, j - 1, k - 1)], vid[at(i, j, k - 1)], vid[at(i, j, k)], vid[at(i, j - 1, k)], f0 < 0);
-    if ((f0 < 0) !== (fy < 0)) quad(vid[at(i - 1, j, k - 1)], vid[at(i - 1, j, k)], vid[at(i, j, k)], vid[at(i, j, k - 1)], f0 < 0);
-    if ((f0 < 0) !== (fz < 0)) quad(vid[at(i - 1, j - 1, k)], vid[at(i, j - 1, k)], vid[at(i, j, k)], vid[at(i - 1, j, k)], f0 < 0);
+  const N = new Float32Array(nv * 3), faces = [];
+  let area = 0;
+  for (let t = 0; t + 2 < tris.length; t += 3) {
+    const f = [id[tris[t]], id[tris[t + 1]], id[tris[t + 2]]];
+    const [a, b, c] = f.map(v => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const len = Math.hypot(...x);
+    for (const v of f) for (let d = 0; d < 3; d++) N[v * 3 + d] += x[d];
+    if (len > 0) { area += len / 2; faces.push({f, p: [a, b, c], nor: x.map(e => e / len), area: len / 2}); }
   }
-  // Make every triangle face the way its smooth normals point.
-  for (let t = 0; t < idx.length; t += 3) {
-    const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
-    const ux = V[b * 3] - V[a * 3], uy = V[b * 3 + 1] - V[a * 3 + 1], uz = V[b * 3 + 2] - V[a * 3 + 2];
-    const wx = V[c * 3] - V[a * 3], wy = V[c * 3 + 1] - V[a * 3 + 1], wz = V[c * 3 + 2] - V[a * 3 + 2];
-    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-    const m = [0, 1, 2].map(d => NOR[a * 3 + d] + NOR[b * 3 + d] + NOR[c * 3 + d]);
-    if (nx * m[0] + ny * m[1] + nz * m[2] < 0) { idx[t + 1] = c; idx[t + 2] = b; }
+  const out = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const v = id[i], l = Math.hypot(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]) || 1;
+    for (let d = 0; d < 3; d++) { out[i * 3 + d] = P[v * 3 + d]; nor[i * 3 + d] = N[v * 3 + d] / l; }
   }
-  // Colour blends between the nearest pieces so the look flows across the join.
-  const COL = new Float32Array(nv * 3), soft = rTyp * 0.35;
-  for (let v = 0; v < nv; v++) {
-    const x = V[v * 3], y = V[v * 3 + 1], z = V[v * 3 + 2];
-    const ds = S.map(o => one(o, x, y, z));
-    const dm = Math.min(...ds);
-    let wsum = 0, r = 0, g = 0, b = 0;
-    for (let q = 0; q < S.length; q++) {
-      const w = Math.exp(-(ds[q] - dm) / soft);
-      if (w < 0.02) continue;
-      wsum += w; r += S[q].col[0] * w; g += S[q].col[1] * w; b += S[q].col[2] * w;
-    }
-    COL[v * 3] = r / wsum; COL[v * 3 + 1] = g / wsum; COL[v * 3 + 2] = b / wsum;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(V, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(NOR, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(COL, 3));
-  geo.setIndex(nv < 65536 ? new THREE.Uint16BufferAttribute(idx, 1) : new THREE.Uint32BufferAttribute(idx, 1));
-  geo.computeBoundingSphere();
-  return geo;
+  return {pos: out, nor, faces, area, keep, C};
 }
 
-// Smooth body plus crisp spikes in one geometry.
-function remodelMesh(THREE, prims) {
-  const solid = prims.filter(q => q.kind !== 'cone'), cones = prims.filter(q => q.kind === 'cone');
-  let body = null;
-  if (solid.length) body = remodelSurface(THREE, solid, prims.rTyp);
-  if (!body) return remodelBuild(THREE, prims);
-  if (!cones.length) return body;
-  const sp = remodelBuild(THREE, cones);
-  const nb = body.attributes.position.count, ns = sp.attributes.position.count;
-  const cat = (name, size) => { const o = new Float32Array((nb + ns) * size); o.set(body.attributes[name].array, 0); o.set(sp.attributes[name].array, nb * size); return new THREE.BufferAttribute(o, size); };
-  const idx = new Uint32Array(body.index.count + sp.index.count);
-  idx.set(body.index.array, 0);
-  for (let i = 0; i < sp.index.count; i++) idx[body.index.count + i] = sp.index.array[i] + nb;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', cat('position', 3));
-  geo.setAttribute('normal', cat('normal', 3));
-  geo.setAttribute('color', cat('color', 3));
-  geo.setIndex(nb + ns < 65536 ? new THREE.Uint16BufferAttribute(Uint16Array.from(idx), 1) : new THREE.BufferAttribute(idx, 1));
-  geo.computeBoundingSphere();
-  return geo;
+// Small three-sided spikes scattered evenly over the surface, leaning along `lean`. At most about `cap` per part.
+function remodelScales(sm, H, lean, cap = 450) {
+  const gap = Math.max(H * 0.022, Math.sqrt(sm.area / cap));
+  const grid = new Map(), pos = [], col = [];
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const {f, p, nor, area} of sm.faces) {
+    if (f.some(v => sm.keep[v])) continue;
+    const tries = area / (gap * gap) * 3;
+    for (let k = Math.floor(tries) + (rnd() < tries % 1 ? 1 : 0); k > 0; k--) {
+      let u = rnd(), w = rnd();
+      if (u + w > 1) { u = 1 - u; w = 1 - w; }
+      const c = [0, 1, 2].map(d => p[0][d] + (p[1][d] - p[0][d]) * u + (p[2][d] - p[0][d]) * w);
+      const cell = c.map(x => Math.floor(x / gap));
+      let close = false;
+      for (let x = -1; x <= 1 && !close; x++) for (let y = -1; y <= 1 && !close; y++) for (let z = -1; z <= 1 && !close; z++)
+        close = (grid.get((cell[0] + x) + ',' + (cell[1] + y) + ',' + (cell[2] + z)) || []).some(o => Math.hypot(o[0] - c[0], o[1] - c[1], o[2] - c[2]) < gap);
+      if (close) continue;
+      const key = cell.join(',');
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(c);
+      const along = lean[0] * nor[0] + lean[1] * nor[1] + lean[2] * nor[2];
+      let t = lean.map((x, d) => x - along * nor[d]);
+      if (Math.hypot(...t) < 0.1) t = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+      const tl = Math.hypot(...t) || 1;
+      t = t.map(x => x / tl);
+      const s = [nor[1] * t[2] - nor[2] * t[1], nor[2] * t[0] - nor[0] * t[2], nor[0] * t[1] - nor[1] * t[0]];
+      const size = gap * (0.45 + 0.2 * rnd());
+      const at = (a, b, h) => [0, 1, 2].map(d => c[d] + t[d] * a * size + s[d] * b * size + nor[d] * h * size);
+      const tip = at(0.9, 0, 0.6), base = [at(-0.6, 0.65, -0.1), at(-0.6, -0.65, -0.1), at(0.6, 0, -0.1)];
+      for (let j = 0; j < 3; j++) {
+        pos.push(...base[j], ...base[(j + 1) % 3], ...tip);
+        for (let m = 0; m < 3; m++) for (let d = 0; d < 3; d++) col.push(sm.C[f[0] * 3 + d]);
+      }
+    }
+  }
+  return {pos, col};
 }
 
-// Applies the remodel to a built rig: every part keeps its joint, parent and pose, only its surface is rebuilt.
-const remodelMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide});
+// Applies the remodel to a built rig: every part keeps its joint, parent, pose, UVs and textures.
+const remodelMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide, flatShading: true});
 function remodelParts(parts, H) {
-  const samples = new Map();
   for (const p of parts) {
-    const P = [], C = [];
-    for (const m of p.meshes) {
+    if (p.type === 'eye' || p.type === 'tongue') continue;
+    const pointed = ['tail', 'finger', 'toe', 'foot', 'dorsal'].includes(p.type) && !p.children.some(c => c.type === p.type || c.type === 'toe');
+    for (const m of p.meshes.slice()) {
       if (m.userData.ball) continue;
       const g = m.geometry, at = g.attributes.position, orig = m.userData.orig;
       const uv = (orig.map && orig.map.channel && g.attributes['uv' + orig.map.channel]) || g.attributes.uv, col = g.attributes.color;
-      const fallback = materialColor(orig), step = Math.max(1, Math.floor(at.count / 2500)), c = new THREE.Color();
-      for (let i = 0; i < at.count; i += step) {
-        P.push(at.getX(i), at.getY(i), at.getZ(i));
+      const fallback = materialColor(orig), c = new THREE.Color(), pos = [], cols = [];
+      for (let i = 0; i < at.count; i++) {
+        pos.push(at.getX(i), at.getY(i), at.getZ(i));
         if (col && orig.vertexColors) c.setRGB(col.getX(i), col.getY(i), col.getZ(i));
         else {
           const t = orig.map && uv ? texelAt(orig.map, uv.getX(i), uv.getY(i)) : null;
           if (t) { c.setRGB(t[0] / 255, t[1] / 255, t[2] / 255, THREE.SRGBColorSpace); if (orig.color) c.multiply(orig.color); } else c.copy(fallback);
         }
-        C.push(c.r, c.g, c.b);
+        cols.push(c.r, c.g, c.b);
       }
+      const tris = g.index ? g.index.array : Array.from({length: at.count}, (_, i) => i);
+      const sm = remodelSmooth(pos, cols, tris, H, pointed);
+      const geo = g.clone();
+      geo.setAttribute('position', new THREE.BufferAttribute(sm.pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(sm.nor, 3));
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      m.geometry = geo;
+      if (m.userData.overlay) m.userData.overlay.geometry = geo;
+      g.dispose();
+      // Plates and jaws stay clean so their points and teeth read clearly.
+      if (p.type === 'dorsal' || p.type === 'jaw_lower') continue;
+      const tl = Math.hypot(p.pivot.x, p.pivot.y, p.pivot.z);
+      let lean = [0, -1, 0];
+      if (p.type === 'tail' && tl > 0) {
+        const mean = [0, 0, 0];
+        for (let i = 0; i < sm.pos.length; i++) mean[i % 3] += sm.pos[i];
+        const ml = Math.hypot(...mean) || 1;
+        lean = mean.map(x => x / ml);
+      }
+      const sc = remodelScales(sm, H, lean);
+      if (!sc.pos.length) continue;
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.Float32BufferAttribute(sc.pos, 3));
+      sg.setAttribute('color', new THREE.Float32BufferAttribute(sc.col, 3));
+      sg.setIndex(Array.from({length: sc.pos.length / 3}, (_, i) => i));
+      sg.computeVertexNormals();
+      const mesh = new THREE.Mesh(sg, remodelMat);
+      mesh.userData.part = p;
+      mesh.userData.orig = remodelMat;
+      mesh.userData.remodel = true;
+      const overlay = new THREE.Mesh(sg, p.overlayMat);
+      overlay.raycast = () => {};
+      overlay.renderOrder = 2;
+      overlay.visible = false;
+      mesh.add(overlay);
+      mesh.userData.overlay = overlay;
+      p.body.add(mesh);
+      p.meshes.push(mesh);
     }
-    if (P.length >= 36) samples.set(p, {P: Float32Array.from(P), C: Float32Array.from(C)});
   }
-  const plan = remodelPlan(parts, samples, H);
-  for (const [p, prims] of plan) {
-    let geo = null;
-    try { geo = remodelMesh(THREE, prims); } catch (e) { console.warn('Smooth surface skipped', e); }
-    if (!geo) geo = remodelBuild(THREE, prims);
-    for (const m of p.meshes) { p.body.remove(m); m.geometry.dispose(); }
-    p.meshes = [];
-    const mesh = new THREE.Mesh(geo, remodelMat);
-    mesh.userData.part = p;
-    mesh.userData.orig = remodelMat;
-    mesh.userData.remodel = true;
-    const overlay = new THREE.Mesh(geo, p.overlayMat);
-    overlay.raycast = () => {};
-    overlay.renderOrder = 2;
-    overlay.visible = false;
-    mesh.add(overlay);
-    mesh.userData.overlay = overlay;
-    p.body.add(mesh);
-    p.meshes.push(mesh);
-  }
-  return plan.size;
 }
 
 // Lowers the displayed triangle count. Only the index list changes, so UVs and colours stay put and 100% restores
