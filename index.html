@@ -347,6 +347,11 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
+THREE.InterleavedBufferAttribute.prototype.getComponent ||= function (index, component) {
+  const value = this.data.array[index * this.data.stride + this.offset + component];
+  return this.normalized ? THREE.MathUtils.denormalize(value, this.data.array) : value;
+};
+
 const logLines = [];
 for (const kind of ['log', 'info', 'warn', 'error']) {
   const original = console[kind].bind(console);
