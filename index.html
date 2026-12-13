@@ -7978,11 +7978,11 @@ async function buildKaiju() {
       exportState('Baking animation ' + clipName + '…');
       await new Promise(r => setTimeout(r));
       const tracks = buildTracks(c);
+      const frames = Math.max(1, Math.round(c.length * FPS));
+      const times = [], poses = Object.fromEntries(parts.map(p => [names.get(p), []]));
       const kind = c.gen || c.was || '';
       // Bite and Breath leave the tail and lower body unkeyed, so in Roblox they keep their idle pose.
       if (kind === 'bite' || kind === 'breath') for (const p of parts) if (stillPart(kind, p)) delete poses[names.get(p)];
-      const frames = Math.max(1, Math.round(c.length * FPS));
-      const times = [], poses = Object.fromEntries(parts.map(p => [names.get(p), []]));
       for (let f = 0; f <= frames; f++) {
         const t = f / FPS;
         times.push(round(t));
