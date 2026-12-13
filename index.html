@@ -255,9 +255,10 @@ details[open]>summary{margin-bottom:8px}
           <div class="row"><input id="ghToken" type="password" autocomplete="off" spellcheck="false"><button id="ghShow" type="button">Show</button></div>
           <label class="check"><input id="ghRemember" type="checkbox"> Remember on this device</label>
           <button id="rbxSend" class="primary" type="button">Export to KO-Rescript</button>
+          <button id="rbxAnims" type="button">Export animations only</button>
           <button id="rbxZip" type="button">Download as zip</button>
           <div id="rbxState" class="pill" aria-live="polite"></div>
-          <p class="hint">Meshes, textures and every animation with keyframes are sent to Kaijus. Then run "Convert Kaiju" in GitHub Actions to get the .rbxm and the asset IDs.</p>
+          <p class="hint">Meshes, textures and every animation with keyframes are sent to Kaijus. "Convert Kaiju" then runs on its own to make the .rbxm and asset IDs. Animations only keeps the meshes and textures already there, and replaces clips with the same names.</p>
         </section>
       </div>
 
@@ -6728,7 +6729,8 @@ function tailBound(p) {
 
 function stillPart(kind, p) {
   if (kind === 'stomp') return tailBound(p);
-  return (kind === 'bite' || kind === 'breath') && (tailBound(p) || ['leg', 'foot', 'pelvis'].includes(p.type));
+  const low = q => !!q && (q.type === 'leg' || q.type === 'foot' || low(q.parent));
+  return (kind === 'bite' || kind === 'breath') && (tailBound(p) || low(p) || p.type === 'pelvis');
 }
 
 function jiggleKeys(c, base, cfg) {
@@ -7627,7 +7629,7 @@ const GH_STORE = 'mdltrace.github';
 const MESH_TRIS = 18000;
 const MAP_SIZE = 1024;
 const ex = {
-  token: $('#ghToken'), show: $('#ghShow'), remember: $('#ghRemember'), name: $('#rbxName'), height: $('#rbxHeight'),
+  token: $('#ghToken'), anims: $('#rbxAnims'), show: $('#ghShow'), remember: $('#ghRemember'), name: $('#rbxName'), height: $('#rbxHeight'),
   send: $('#rbxSend'), zip: $('#rbxZip'), state: $('#rbxState')
 };
 
@@ -8051,7 +8053,7 @@ async function authorize() {
   return repo.default_branch;
 }
 
-async function pushKaiju(branch, {name, files}) {
+async function pushKaiju(branch, {name, files}, animationsOnly) {
   const repo = '/repos/' + RBX_REPO;
   const prefix = 'Kaijus/' + name + '/';
   const tree = [];
@@ -8065,12 +8067,12 @@ async function pushKaiju(branch, {name, files}) {
     const head = (await github(repo + '/git/ref/heads/' + branch)).object.sha;
     const commit = await github(repo + '/git/commits/' + head);
     const stale = [];
-    for (const folder of ['meshes', 'textures']) {
+    for (const folder of animationsOnly ? [] : ['meshes', 'textures']) {
       const listed = await github(repo + '/contents/' + encodeURI(prefix + folder) + '?ref=' + head, 'GET', null, true);
       for (const item of listed || []) if (!files.has(folder + '/' + item.name)) stale.push({path: item.path, mode: '100644', type: 'blob', sha: null});
     }
     const made = await github(repo + '/git/trees', 'POST', {base_tree: commit.tree.sha, tree: [...tree, ...stale]});
-    const next = await github(repo + '/git/commits', 'POST', {message: 'Export ' + name + ' from MdlTrace', tree: made.sha, parents: [head]});
+    const next = await github(repo + '/git/commits', 'POST', {message: 'Export ' + name + (animationsOnly ? ' animations' : '') + ' from MdlTrace', tree: made.sha, parents: [head]});
     try {
       await github(repo + '/git/refs/heads/' + branch, 'PATCH', {sha: next.sha});
       return;
@@ -8082,14 +8084,14 @@ async function pushKaiju(branch, {name, files}) {
 
 async function runExport(action) {
   if (ex.send.disabled) return;
-  ex.send.disabled = ex.zip.disabled = true;
+  ex.send.disabled = ex.zip.disabled = ex.anims.disabled = true;
   try {
     await action();
   } catch (e) {
     console.error(e);
     exportState(e.message || String(e), 'bad');
   } finally {
-    ex.send.disabled = ex.zip.disabled = false;
+    ex.send.disabled = ex.zip.disabled = ex.anims.disabled = false;
   }
 }
 
@@ -8099,6 +8101,29 @@ ex.send.addEventListener('click', () => runExport(async () => {
   const kaiju = await buildKaiju();
   await pushKaiju(branch, kaiju);
   exportState('Sent to Kaijus/' + kaiju.name + '. Now run "Convert Kaiju" in GitHub Actions.', 'ok');
+}));
+
+// Swaps clips into the kaiju already in the repo, matched by name, and leaves its model alone.
+async function mergeAnimations(branch, {name, files}) {
+  const repo = '/repos/' + RBX_REPO;
+  const made = JSON.parse(new TextDecoder().decode(files.get('kaiju.json')));
+  if (!made.animations.length) throw new Error('There are no animations with keyframes to export.');
+  const listed = await github(repo + '/contents/' + encodeURI('Kaijus/' + name) + '?ref=' + branch, 'GET', null, true);
+  const item = (listed || []).find(i => i.name === 'kaiju.json');
+  if (!item) throw new Error(name + ' is not in the repo yet. Use Export to KO-Rescript first.');
+  const blob = await github(repo + '/git/blobs/' + item.sha);
+  const old = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(blob.content.replace(/\s/g, '')), c => c.charCodeAt(0))));
+  const bones = spec => JSON.stringify(spec.bones.map(b => [b.name, b.parent]).sort());
+  if (bones(old) !== bones(made) || old.height !== made.height) throw new Error('The parts or height differ from the exported model. Use Export to KO-Rescript instead.');
+  old.animations = [...new Map([...(old.animations || []), ...made.animations].map(c => [c.name, c])).values()];
+  return {name, files: new Map([['kaiju.json', new TextEncoder().encode(JSON.stringify(old))]])};
+}
+
+ex.anims.addEventListener('click', () => runExport(async () => {
+  exportState('Checking token…');
+  const branch = await authorize();
+  await pushKaiju(branch, await mergeAnimations(branch, await buildKaiju()), true);
+  exportState('Animations sent. Convert Kaiju is now uploading them to Roblox.', 'good');
 }));
 
 ex.zip.addEventListener('click', () => runExport(async () => {
