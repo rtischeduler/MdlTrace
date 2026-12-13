@@ -409,6 +409,9 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
           <label class="check"><input id="tpose" type="checkbox" checked> T-pose rigs</label>
           <label class="check"><input id="remodel" type="checkbox" checked> Roblox remodel</label>
+          <label class="check"><input id="finPick" type="checkbox"> Pick fin colour</label>
+          <input id="finColor" type="color" value="#9a8f80" title="Colour of the fin edges (use the eyedropper)">
+          <label class="check">Fin reach <input id="finReach" type="range" min="0.5" max="2" step="0.1" value="1" title="Higher takes more of the edge"></label>
           <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
           <button id="logOpen" type="button">Console</button>
         </div>
@@ -4592,6 +4595,7 @@ function buildParts(an, D) {
       }
     } catch (e) { console.warn('Remodel skipped', e); }
   }
+  try { splitDorsals(parts, H); } catch (e) { console.warn('Dorsal split skipped', e); }
   state.world = world;
   state.parts = parts;
   applyHeadTurn();
@@ -4704,6 +4708,160 @@ function remodelParts(parts, H) {
       if (m.userData.overlay) m.userData.overlay.geometry = geo;
       g.dispose();
     }
+  }
+}
+
+// ---- Dorsal fins built into the torso or tail: found by colour and split into their own recolourable meshes ----
+function finLab(rgb) {
+  const [r, g, b] = rgb.map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+function pickDorsals(faces, back, pick, reach = 1) {
+  // faces: {part, c: centre, rgb: sRGB 0-1, area, v: vertex keys}. pick: sRGB of the fin edge colour, or null for auto.
+  if (!faces.length) return new Set();
+  const gap = (p, q) => Math.hypot((p[0] - q[0]) * 0.8, p[1] - q[1], p[2] - q[2]);
+  const boxes = new Map();
+  for (const f of faces) {
+    let b = boxes.get(f.part);
+    if (!b) boxes.set(f.part, b = {lo: f.c[1], hi: f.c[1]});
+    b.lo = Math.min(b.lo, f.c[1]); b.hi = Math.max(b.hi, f.c[1]);
+    f.lab = finLab(f.rgb);
+  }
+  for (const f of faces) { const b = boxes.get(f.part); f.up = (f.c[1] - (b.lo + b.hi) / 2) / ((b.hi - b.lo) / 2 || 1); }
+  // Group the model's colours; the biggest group is the skin.
+  const centres = [faces[0].lab];
+  while (centres.length < 6) {
+    let far = null, fd = 4;
+    for (const f of faces) { const d = Math.min(...centres.map(c => gap(f.lab, c))); if (d > fd) { fd = d; far = f.lab; } }
+    if (!far) break;
+    centres.push(far);
+  }
+  let groups;
+  for (let it = 0; it < 8; it++) {
+    groups = centres.map(() => ({sum: [0, 0, 0], area: 0, up: 0}));
+    for (const f of faces) {
+      let best = 0;
+      for (let i = 1; i < centres.length; i++) if (gap(f.lab, centres[i]) < gap(f.lab, centres[best])) best = i;
+      const g = groups[best], w = f.area || 1e-9;
+      g.area += w; g.up += f.up * w;
+      for (let d = 0; d < 3; d++) g.sum[d] += f.lab[d] * w;
+    }
+    groups.forEach((g, i) => { if (g.area) centres[i] = g.sum.map(x => x / g.area); });
+  }
+  const skin = groups.reduce((m, g, i) => g.area > groups[m].area ? i : m, 0), base = centres[skin];
+  const chroma = c => Math.hypot(c[1], c[2]);
+  const others = centres.map((c, i) => i).filter(i => i !== skin && groups[i].area && gap(centres[i], base) > 6);
+  if (!others.length) return new Set();
+  let target;
+  if (pick) {
+    const want = finLab(pick);
+    target = centres[others.reduce((m, i) => gap(centres[i], want) < gap(centres[m], want) ? i : m)];
+  } else {
+    // Fin edges sit high on the body and look duller (less saturated) than a painted marking.
+    const score = i => Math.min(gap(centres[i], base), 30) * Math.max(0.05, 0.4 + groups[i].up / groups[i].area) * (chroma(centres[i]) <= chroma(base) + 8 ? 1.5 : 1);
+    target = centres[others.reduce((m, i) => score(i) > score(m) ? i : m)];
+  }
+  const hit = faces.filter(f => f.up > -0.15 && gap(f.lab, base) > 6 && gap(f.lab, target) < gap(f.lab, base) * reach);
+  const root = hit.map((_, i) => i), at = new Map();
+  const find = i => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  hit.forEach((f, i) => { for (const k of f.v) { if (at.has(k)) root[find(i)] = find(at.get(k)); else at.set(k, i); } });
+  const count = new Map();
+  hit.forEach((_, i) => count.set(find(i), (count.get(find(i)) || 0) + 1));
+  return new Set(hit.filter((_, i) => count.get(find(i)) >= 3));
+}
+
+// Numbers the fins from the tail tip (1) up to the head, setting f.fin on each face.
+function numberDorsals(fins, back) {
+  const list = [...fins], root = list.map((_, i) => i), at = new Map();
+  const find = i => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  list.forEach((f, i) => { for (const k of f.near || f.v) { if (at.has(k)) root[find(i)] = find(at.get(k)); else at.set(k, i); } });
+  const plates = new Map();
+  list.forEach((f, i) => { const k = find(i); if (!plates.has(k)) plates.set(k, []); plates.get(k).push(f); });
+  const along = g => g.reduce((s, f) => s + f.c[0] * back[0] + f.c[2] * back[2] - 0.6 * f.c[1], 0) / g.length;
+  [...plates.values()].sort((a, b) => along(b) - along(a)).forEach((g, n) => { for (const f of g) f.fin = n + 1; });
+  return plates.size;
+}
+
+function splitDorsals(parts, H) {
+  const tail = parts.find(p => p.type === 'tail'), torso = parts.find(p => p.type === 'torso');
+  let back = tail && torso ? [tail.pivot.x - torso.pivot.x, 0, tail.pivot.z - torso.pivot.z] : [0, 0, -1];
+  const bl = Math.hypot(...back) || 1;
+  back = back.map(x => x / bl);
+  const hosts = [], faces = [], sum = [0, 0, 0];
+  let total = 0;
+  for (const p of parts) {
+    if (!['torso', 'pelvis', 'neck', 'tail', 'dorsal'].includes(p.type)) continue;
+    for (const m of p.meshes) {
+      if (m.userData.ball) continue;
+      const g = m.geometry, at = g.attributes.position, orig = m.userData.orig, col = g.attributes.color;
+      const uv = (orig.map && orig.map.channel && g.attributes['uv' + orig.map.channel]) || g.attributes.uv;
+      const tris = g.index ? g.index.array : Array.from({length: at.count}, (_, i) => i);
+      const fallback = materialColor(orig), c = new THREE.Color(), out = {};
+      const host = {p, m, tris, faces: []};
+      for (let t = 0; t + 2 < tris.length; t += 3) {
+        const ids = [tris[t], tris[t + 1], tris[t + 2]];
+        const pt = ids.map(i => [at.getX(i), at.getY(i), at.getZ(i)]);
+        const u = pt[1].map((x, d) => x - pt[0][d]), w = pt[2].map((x, d) => x - pt[0][d]);
+        const area = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+        const tex = orig.map && uv && !(col && orig.vertexColors) ? texelAt(orig.map, (uv.getX(ids[0]) + uv.getX(ids[1]) + uv.getX(ids[2])) / 3, (uv.getY(ids[0]) + uv.getY(ids[1]) + uv.getY(ids[2])) / 3) : null;
+        if (tex) { c.setRGB(tex[0] / 255, tex[1] / 255, tex[2] / 255, THREE.SRGBColorSpace); if (orig.color) c.multiply(orig.color); }
+        else if (col && orig.vertexColors) c.setRGB(col.getX(ids[0]), col.getY(ids[0]), col.getZ(ids[0]));
+        else c.copy(fallback);
+        c.getRGB(out, THREE.SRGBColorSpace);
+        const rgb = [out.r, out.g, out.b];
+        const centre = [0, 1, 2].map(d => (pt[0][d] + pt[1][d] + pt[2][d]) / 3 + p.pivot.getComponent(d));
+        const face = {part: p, c: centre, rgb, area, t, v: pt.map(q => q.map((x, d) => Math.round((x + p.pivot.getComponent(d)) / (H * 2e-4))).join())};
+        host.faces.push(face);
+        face.near = pt.map(q => q.map((x, d) => Math.round((x + p.pivot.getComponent(d)) / (H * 0.012))).join());
+        faces.push(face);
+      }
+      hosts.push(host);
+    }
+  }
+  const hex = $('#finPick').checked ? $('#finColor').value : null;
+  const pick = hex && [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const fins = pickDorsals(faces, back, pick, Number($('#finReach').value));
+  if (!fins.size) return;
+  numberDorsals(fins, back);
+  for (const f of fins) { const c = new THREE.Color().setRGB(...f.rgb, THREE.SRGBColorSpace); sum[0] += c.r * f.area; sum[1] += c.g * f.area; sum[2] += c.b * f.area; total += f.area; }
+  // One flat material for every fin, so they recolour together (for a beam charge, say).
+  const mat = new THREE.MeshStandardMaterial({color: new THREE.Color(...sum.map(x => x / (total || 1))), roughness: 0.6, metalness: 0, side: THREE.DoubleSide});
+  mat.name = 'Dorsals';
+  mat.userData.dorsal = true;
+  for (const {p, m, tris, faces: own} of hosts) {
+    const rest = [], byFin = new Map();
+    for (const f of own) {
+      let into = rest;
+      if (fins.has(f)) { if (!byFin.has(f.fin)) byFin.set(f.fin, []); into = byFin.get(f.fin); }
+      into.push(tris[f.t], tris[f.t + 1], tris[f.t + 2]);
+    }
+    if (!byFin.size) continue;
+    // Every piece uses the same vertex positions and stays on the part it came from.
+    const g = m.geometry;
+    for (const [fin, index] of byFin) {
+      const geo = g.clone();
+      geo.setIndex(index);
+      const mesh = new THREE.Mesh(geo, mat);
+      Object.assign(mesh.userData, {part: p, orig: mat, dorsal: fin});
+      const overlay = new THREE.Mesh(geo, p.overlayMat);
+      overlay.raycast = () => {};
+      overlay.renderOrder = 2;
+      overlay.visible = false;
+      mesh.add(overlay);
+      mesh.userData.overlay = overlay;
+      p.body.add(mesh);
+      p.meshes.push(mesh);
+    }
+    if (rest.length) {
+      const body = g.clone();
+      body.setIndex(rest);
+      m.geometry = body;
+      if (m.userData.overlay) m.userData.overlay.geometry = body;
+    } else { p.body.remove(m); p.meshes.splice(p.meshes.indexOf(m), 1); }
+    g.dispose();
   }
 }
 
@@ -5405,6 +5563,7 @@ function autoBuild() {
 const pickOf = i => ({color: hexOf(auto.palette[i].rgb), material: 'SmoothPlastic', ...state.tex.picks[i]});
 
 function autoMaterial(orig) {
+  if (orig.userData.dorsal) return orig;
   if (orig.vertexColors) return orig;
   const key = autoKey(orig);
   let mat = auto.made.get(key);
@@ -5550,6 +5709,8 @@ function fixChanged(key, value) {
 el.joints.addEventListener('change', applyJointVisibility);
 $('#tpose').addEventListener('change', scheduleDetect);
 $('#remodel').addEventListener('change', scheduleDetect);
+for (const id of ['#finPick', '#finReach']) $(id).addEventListener('change', scheduleDetect);
+$('#finColor').addEventListener('change', () => { $('#finPick').checked = true; scheduleDetect(); });
 el.resetPose.addEventListener('click', () => {
   resetPoses();
   state.playing = false;
@@ -8257,8 +8418,8 @@ async function buildKaiju() {
     const jobs = new Map();
     const boneBox = new Map(parts.map(p => [p, new THREE.Box3()]));
     for (const r of raw) {
-      const key = names.get(r.p) + '|' + r.mat.uuid + '|' + (r.m.geometry.attributes.color && r.mat.vertexColors ? 'v' : '');
-      if (!jobs.has(key)) jobs.set(key, {p: r.p, mat: r.mat, items: []});
+      const key = names.get(r.p) + '|' + r.mat.uuid + '|' + (r.m.geometry.attributes.color && r.mat.vertexColors ? 'v' : '') + (r.m.userData.dorsal ? '|dorsal' + r.m.userData.dorsal : '');
+      if (!jobs.has(key)) jobs.set(key, {p: r.p, mat: r.mat, dorsal: r.m.userData.dorsal || 0, items: []});
       jobs.get(key).items.push(r);
     }
 
@@ -8358,13 +8519,15 @@ async function buildKaiju() {
           index.push(id);
         }
         const bone = names.get(job.p);
-        const number = (perBone.get(bone) || 0) + 1;
-        perBone.set(bone, number);
-        const meshName = bone + ' mesh ' + number;
+        const slot = job.dorsal ? 'Dorsals ' + String(job.dorsal).padStart(2, '0') : bone;
+        const number = (perBone.get(slot) || 0) + 1;
+        perBone.set(slot, number);
+        // A fin split across two parts (or a very big one) gets a letter: Dorsals 03, Dorsals 03b.
+        const meshName = job.dorsal ? slot + (number > 1 ? String.fromCharCode(96 + number) : '') : bone + ' mesh ' + number;
         const file = 'meshes/' + meshName.replace(/ /g, '_') + '.glb';
         files.set(file, glbBytes(meshName, new Float32Array(position), new Float32Array(normal), new Float32Array(coords), new Uint32Array(index)));
         meshes.push({
-          name: meshName, file, bone, center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
+          name: meshName, file, bone, ...(job.dorsal ? {dorsal: job.dorsal, folder: 'Dorsals'} : {}), center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
           textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: tex.transparency, alpha: tex.alpha
         });
       }
