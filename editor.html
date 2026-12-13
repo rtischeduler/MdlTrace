@@ -6256,7 +6256,9 @@ const WALK_FIELDS = [
   ['armRaise', 'Arms raised forward °', -30, 60, 1, 0, ALLK],
   ['armIn', 'Arms rotated inward °', -30, 60, 1, 0, ALLK],
   ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0, ALLK],
-  ['spread', 'Legs outward °', -10, 40, 1, 0, LEGK],
+  ['spread', 'Legs outward °', -10, 60, 1, 0, LEGK],
+  ['legAngL', 'Left leg angle (+ forward, - back) °', -45, 45, 1, 0, LEGK],
+  ['legAngR', 'Right leg angle (+ forward, - back) °', -45, 45, 1, 0, LEGK],
   ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'sprint', 'whip']],
   ['look', 'Head and neck look up °', -40, 40, 1, 0],
   ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, TAILK],
@@ -6797,7 +6799,7 @@ function buildCycle(kind, w) {
       let axisUp = 0, axisRight = 0, axisRoll = 0;
       const wk = walking ? 1 : 0;
       const sag = walking ? 0 : w.idleLeg * (0.5 + 0.5 * Math.sin(2 * Math.PI * u));
-      const thighA = wk * hip + w.bend + sag;
+      const thighA = wk * hip + w.bend + (p.side === 'R' ? w.legAngR : p.side === 'L' ? w.legAngL : 0) + sag;
       const shinA = wk * flex + w.kneeHold + sag * (1 + (legRatio.get(p.side) || 1.1));
       if (p.type === 'leg') {
         axisRight = legOrder(p) === 0 ? thighA : legOrder(p) === 1 ? -shinA : 0;
@@ -7090,7 +7092,7 @@ function buildAction(kind, w) {
   for (let n = 0; n <= count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
     const u = Math.min(1, t / length);
-    const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
+    const legs = {L: {thigh: w.bend + w.legAngL, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend + w.legAngR, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
     let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0, neckY = 0, headY = 0, chest = 0, open = 0;
     let mLift = 0, mOpen = 0, mShot = 0;
