@@ -3778,6 +3778,54 @@ function autoFix(V, N, T, wd, H, strength) {
   return {V: outV, N: outN, wd: {...wd, ids}};
 }
 
+// ---- Fill texturing: every fill triangle borrows the UVs of a real surface triangle beside it. ----
+const texelCache = new WeakMap();
+function texelAt(map, u, v) {
+  const img = map && map.image;
+  if (!img || !img.width) return null;
+  let c = texelCache.get(img);
+  if (!c) {
+    const scale = Math.min(1, 512 / Math.max(img.width, img.height));
+    const W = Math.max(1, Math.round(img.width * scale)), H = Math.max(1, Math.round(img.height * scale));
+    const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true});
+    g.drawImage(img, 0, 0, W, H);
+    texelCache.set(img, c = {W, H, data: g.getImageData(0, 0, W, H).data});
+  }
+  map.updateMatrix();
+  const q = new THREE.Vector2(u, v).applyMatrix3(map.matrix);
+  const x = Math.min(c.W - 1, Math.floor((q.x - Math.floor(q.x)) * c.W));
+  let y = q.y - Math.floor(q.y);
+  if (map.flipY) y = 1 - y;
+  const i = (Math.min(c.H - 1, Math.floor(y * c.H)) * c.W + x) * 4;
+  return [c.data[i], c.data[i + 1], c.data[i + 2]];
+}
+
+// donors: [{p: centre, rgb}]. Drops the ones unlike the rest (white gaps, specks), so only the dominant look repeats.
+function likeMost(donors) {
+  const known = donors.filter(d => d.rgb);
+  if (known.length < 4) return donors;
+  const mid = [0, 1, 2].map(a => known.map(d => d.rgb[a]).sort((x, y) => x - y)[known.length >> 1]);
+  const gap = d => d.rgb ? Math.hypot(d.rgb[0] - mid[0], d.rgb[1] - mid[1], d.rgb[2] - mid[2]) : 0;
+  const kept = donors.filter(d => gap(d) < 60);
+  return kept.length >= 4 ? kept : [...donors].sort((a, b) => gap(a) - gap(b)).slice(0, Math.max(4, donors.length >> 2));
+}
+
+// For each fill triangle (centre points), one of its few nearest donors, varied so the copy does not look stamped.
+function pickDonors(centres, donors) {
+  return centres.map((c, n) => {
+    const best = [];
+    for (const d of donors) {
+      const e = (d.p[0] - c[0]) ** 2 + (d.p[1] - c[1]) ** 2 + (d.p[2] - c[2]) ** 2;
+      if (best.length < 4 || e < best[best.length - 1].e) {
+        best.push({e, d});
+        best.sort((a, b) => a.e - b.e);
+        if (best.length > 4) best.pop();
+      }
+    }
+    return best[(n * 7) % best.length].d;
+  });
+}
+
 function buildParts(an, D) {
   capturePoses();
   disposePartsGroup();
@@ -4317,26 +4365,53 @@ function buildParts(an, D) {
     }
 
     for (const bl of balls) {
-      const patch = bl.patch;
-      const cgeo = new THREE.BufferGeometry();
+      let cgeo = new THREE.BufferGeometry();
       cgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bl.pos), 3));
       cgeo.setIndex(bl.idx);
-      let srcMat = p.capSource && p.capSource.mat;
-      if (patch) {
-        const t = patch.t, src = meshes[tMesh[t]];
-        srcMat = Array.isArray(src.material) ? src.material[tMat[t]] || src.material[0] : src.material;
-        const tiled = new THREE.BufferAttribute(new Float32Array(bl.uv || tileUV(bl, patch, bl.plane.rho)), 2);
-        for (const name of ['uv', 'uv1', 'uv2', 'uv3']) cgeo.setAttribute(name, tiled);
-      }
-      if (srcMat && srcMat.vertexColors) {
-        const gv = patch ? patch.gv : T[p.tris[0] * 3];
-        let m = vOffset.length - 1;
-        while (vOffset[m] > gv) m--;
-        const col = meshes[m].geometry.attributes.color;
-        const c = col ? [0, 1, 2].map(a => col.getComponent(gv - vOffset[m], a)) : [1, 1, 1];
-        cgeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bl.pos.length).map((_, i) => c[i % 3]), 3));
-      }
       cgeo.computeVertexNormals();
+      cgeo = cgeo.toNonIndexed();
+
+      // Donors: the part's own triangles closest to this fill, using whichever material most of them share.
+      const at = cgeo.attributes.position, off = [p.pivot.x, p.pivot.y, p.pivot.z];
+      const every = Math.max(1, Math.floor(at.count / 32)), probes = [];
+      for (let i = 0; i < at.count; i += every) probes.push([at.getX(i) + off[0], at.getY(i) + off[1], at.getZ(i) + off[2]]);
+      const near = p.tris.map(t => {
+        const c = [0, 1, 2].map(d => (V[T[t * 3] * 3 + d] + V[T[t * 3 + 1] * 3 + d] + V[T[t * 3 + 2] * 3 + d]) / 3);
+        let e = Infinity;
+        for (const q of probes) e = Math.min(e, (c[0] - q[0]) ** 2 + (c[1] - q[1]) ** 2 + (c[2] - q[2]) ** 2);
+        return {t, c, e};
+      }).sort((x, y) => x.e - y.e).slice(0, 240);
+      const matOf = t => { const m = meshes[tMesh[t]].material; return Array.isArray(m) ? m[tMat[t]] || m[0] : m; };
+      const votes = new Map();
+      for (const x of near) votes.set(matOf(x.t), (votes.get(matOf(x.t)) || 0) + 1);
+      let srcMat = [...votes].sort((x, y) => y[1] - x[1]).map(x => x[0])[0] || (p.capSource && p.capSource.mat);
+      const map = srcMat && (srcMat.map || srcMat.emissiveMap);
+      const uvName = map && map.channel ? 'uv' + map.channel : 'uv';
+      let donors = [];
+      for (const x of near) {
+        if (matOf(x.t) !== srcMat) continue;
+        const geom = meshes[tMesh[x.t]].geometry, uv = geom.attributes[uvName] || geom.attributes.uv;
+        const lv = [0, 1, 2].map(k => T[x.t * 3 + k] - vOffset[tMesh[x.t]]);
+        const uvs = uv ? lv.map(i => [uv.getX(i), uv.getY(i)]) : null;
+        const rgb = uvs && map ? texelAt(map, (uvs[0][0] + uvs[1][0] + uvs[2][0]) / 3, (uvs[0][1] + uvs[1][1] + uvs[2][1]) / 3) : null;
+        donors.push({p: x.c.map((v, d) => v - off[d]), rgb, uvs, lv, col: geom.attributes.color});
+      }
+      donors = likeMost(donors);
+      if (donors.length) {
+        const centres = [];
+        for (let i = 0; i < at.count; i += 3) centres.push([0, 1, 2].map(d => (at.getComponent(i, d) + at.getComponent(i + 1, d) + at.getComponent(i + 2, d)) / 3));
+        const chosen = pickDonors(centres, donors);
+        const tex = new Float32Array(at.count * 2), col = new Float32Array(at.count * 3).fill(1);
+        chosen.forEach((d, n) => {
+          for (let k = 0; k < 3; k++) {
+            if (d.uvs) tex.set(d.uvs[k], (n * 3 + k) * 2);
+            if (d.col) for (let c = 0; c < 3; c++) col[(n * 3 + k) * 3 + c] = d.col.getComponent(d.lv[k], c);
+          }
+        });
+        const attr = new THREE.BufferAttribute(tex, 2);
+        for (const name of ['uv', 'uv1', 'uv2', 'uv3']) cgeo.setAttribute(name, attr);
+        if (srcMat && srcMat.vertexColors) cgeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      }
       cgeo.computeBoundingSphere();
       const mat = srcMat && srcMat.clone ? srcMat.clone() : new THREE.MeshStandardMaterial({color: materialColor(srcMat), roughness: 0.85, metalness: 0});
       mat.side = THREE.DoubleSide;
