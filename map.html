@@ -198,7 +198,9 @@ const MapCore = (() => {
   const addCurrents = (world, cfg) => {
     const r = rng(world.seed * 31 + 7), half = world.size / 2, width = cfg.curWidth, STEP = 160;
     const height = Math.min(90, world.depth - 16), y = -4 - height / 2;
+    const { column } = sampler(world);
     const open = (x, z) => Math.abs(x) < half - width && Math.abs(z) < half - width
+      && [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([i, j]) => column(x + i * width / 2, z + j * width / 2)[0] < y)
       && world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.35 + width / 2)
       && world.reefs.every(f => segDist(x, z, f.x1, f.z1, f.x2, f.z2) > f.r + width / 2)
       && world.currents.every(c => c.pts.every(p => Math.hypot(p[0] - x, p[2] - z) > width * 1.4));
