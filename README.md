@@ -90,3 +90,7 @@ City blocks vary in size and are cut into uneven lots, so foundations differ in 
 - **Finger Missiles** generator: lifts both arms straight forward, opens the finger missiles (each finger hinges away from the middle of the hand) and slides them out in volleys with a small recoil. The head faces forward the whole time.
 - **Robot** checkbox: neck and head only turn left/right (generators, jiggle and the rotate gizmo), and fingers never curl.
 - **Manual tail** checkbox: generators, sliders and jiggle never change the tail. Turning it on keeps the tail as it is; keys you make on tail parts are stored per clip and put back after every regeneration. "Clear manual tail keys" forgets them.
+
+## Roblox remodel
+
+Options -> **Roblox remodel** (on by default) rebuilds every detected part from Roblox-style primitives while keeping the same rig: same parts, joints, parents and poses. Round areas become unions of spheres, square or flat areas become boxes, and anything that stuck out of the old surface (teeth, claws, horns, rough edges) becomes a sharp cone. Dorsal plates become single spikes, and tails, fingers and toes end in a point. Each part also gets spheres reaching its own joint and its parent's joint, so the pieces stay one solid when the rig bends. Colours are taken from the original texture, one flat colour per primitive. Turn it off to get the traced original surface back.

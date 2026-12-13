@@ -408,6 +408,7 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input id="colors" type="checkbox" checked> Part colors</label>
           <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
           <label class="check"><input id="tpose" type="checkbox" checked> T-pose rigs</label>
+          <label class="check"><input id="remodel" type="checkbox" checked> Roblox remodel</label>
           <button id="resetPose" title="Return every part to its rest pose">Reset pose</button>
           <button id="logOpen" type="button">Console</button>
         </div>
@@ -4575,6 +4576,22 @@ function buildParts(an, D) {
     world.updateMatrixWorld(true);
   }
   straightenHeads(parts, fx, fz);
+  if ($('#remodel').checked) {
+    try {
+      remodelParts(parts, H);
+      if (an.rigUsed && $('#tpose').checked) {
+        // The new surface may sit a little differently on the floor than the old one did.
+        world.updateMatrixWorld(true);
+        let floor = Infinity;
+        for (const p of parts) if (p.type === 'leg' || p.type === 'foot' || p.type === 'toe') for (const m of p.meshes) {
+          const at = m.geometry.attributes.position, v = new THREE.Vector3();
+          for (let i = 0; i < at.count; i++) floor = Math.min(floor, v.fromBufferAttribute(at, i).applyMatrix4(m.matrixWorld).y);
+        }
+        if (isFinite(floor) && Math.abs(floor) < 0.1 * H) world.position.y -= floor;
+        world.updateMatrixWorld(true);
+      }
+    } catch (e) { console.warn('Remodel skipped', e); }
+  }
   state.world = world;
   state.parts = parts;
   applyHeadTurn();
@@ -4595,6 +4612,389 @@ function buildParts(an, D) {
   anim.tracks = null;
   refreshAnim();
   return parts;
+}
+
+// ---- Roblox remodel: rebuilds every part from spheres, boxes and spikes, keeping the same rig ----
+// Works in each part's own local space (origin = its joint), so parents, pivots and poses stay as they were.
+function remodelFit(P, C, type, hasKid, H) {
+  // P: Float32Array xyz (local), C: Float32Array rgb (linear). Returns primitives or null.
+  const n = P.length / 3;
+  if (n < 12) return null;
+  const mean = [0, 0, 0];
+  for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) mean[d] += P[i * 3 + d] / n;
+  const cov = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const x = P[i * 3] - mean[0], y = P[i * 3 + 1] - mean[1], z = P[i * 3 + 2] - mean[2];
+    cov[0] += x * x; cov[1] += x * y; cov[2] += x * z; cov[3] += y * y; cov[4] += y * z; cov[5] += z * z;
+  }
+  const mul = (v) => [cov[0] * v[0] + cov[1] * v[1] + cov[2] * v[2], cov[1] * v[0] + cov[3] * v[1] + cov[4] * v[2], cov[2] * v[0] + cov[4] * v[1] + cov[5] * v[2]];
+  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  let a = norm([1, 0.37, 0.21]);
+  for (let k = 0; k < 40; k++) a = norm(mul(a));
+  let b = norm(cross(a, Math.abs(a[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+  for (let k = 0; k < 40; k++) { const m = mul(b); const s = dot(m, a); b = norm([m[0] - s * a[0], m[1] - s * a[1], m[2] - s * a[2]]); }
+  let c = cross(a, b);
+  // Point the long axis away from the joint (the local origin).
+  if (dot(a, mean) < 0) { a = a.map(v => -v); c = cross(a, b); }
+  const A = new Float32Array(n), B = new Float32Array(n), Cc = new Float32Array(n);
+  let amin, amax;
+  for (let i = 0; i < n; i++) {
+    const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
+    A[i] = x * a[0] + y * a[1] + z * a[2];
+    B[i] = x * b[0] + y * b[1] + z * b[2];
+    Cc[i] = x * c[0] + y * c[1] + z * c[2];
+  }
+  const sorted = Array.from(A).sort((p, q) => p - q);
+  const q = f => sorted[Math.min(n - 1, Math.max(0, Math.floor(f * (n - 1))))];
+  amin = q(0.005); amax = q(0.995);
+  const L = Math.max(1e-6, amax - amin);
+  const pct = (arr, f) => { const s = arr.slice().sort((p, q2) => p - q2); return s[Math.min(s.length - 1, Math.max(0, Math.floor(f * (s.length - 1))))]; };
+  // Square-ish parts: turn the two cross-section axes to the angle that wraps the points most tightly.
+  {
+    let bestA = 0, bestArea = Infinity;
+    const tmpB = new Float32Array(n), tmpC = new Float32Array(n);
+    for (let deg = 0; deg < 90; deg += 5) {
+      const co = Math.cos(deg * Math.PI / 180), si = Math.sin(deg * Math.PI / 180);
+      for (let i = 0; i < n; i++) { tmpB[i] = B[i] * co + Cc[i] * si; tmpC[i] = -B[i] * si + Cc[i] * co; }
+      const area = (pct(Array.from(tmpB), 0.98) - pct(Array.from(tmpB), 0.02)) * (pct(Array.from(tmpC), 0.98) - pct(Array.from(tmpC), 0.02));
+      if (area < bestArea * 0.97) { bestArea = area; bestA = deg; }
+    }
+    if (bestA) {
+      const co = Math.cos(bestA * Math.PI / 180), si = Math.sin(bestA * Math.PI / 180);
+      for (let i = 0; i < n; i++) { const x = B[i], y = Cc[i]; B[i] = x * co + y * si; Cc[i] = -x * si + y * co; }
+      const nb2 = b.map((v, j) => v * co + c[j] * si), nc2 = b.map((v, j) => -v * si + c[j] * co);
+      b = nb2; c = nc2;
+    }
+  }
+  // Typical cross-section size decides how many slices to cut.
+  const allB = Array.from(B), allC = Array.from(Cc);
+  const rTyp = Math.max(1e-5, (pct(allB, 0.98) - pct(allB, 0.02) + pct(allC, 0.98) - pct(allC, 0.02)) / 4);
+  const W = (t, u, v) => [a[0] * t + b[0] * u + c[0] * v, a[1] * t + b[1] * u + c[1] * v, a[2] * t + b[2] * u + c[2] * v];
+  const remodelLayout = nb => {
+  const prims = [];
+  const bins = [];
+  for (let k = 0; k < nb; k++) {
+    const t0 = amin + L * k / nb, t1 = amin + L * (k + 1) / nb, pad = (t1 - t0) * 0.2;
+    const bs = [], cs = [], ids = [];
+    for (let i = 0; i < n; i++) if (A[i] >= t0 - pad && A[i] <= t1 + pad) { bs.push(B[i]); cs.push(Cc[i]); ids.push(i); }
+    if (bs.length < 4) { bins.push(null); continue; }
+    const b0 = pct(bs, 0.02), b1 = pct(bs, 0.98), c0 = pct(cs, 0.02), c1 = pct(cs, 0.98);
+    const bin = {t0, t1, cb: (b0 + b1) / 2, cc: (c0 + c1) / 2, hb: Math.max(1e-5, (b1 - b0) / 2), hc: Math.max(1e-5, (c1 - c0) / 2), ids};
+    let corner = 0;
+    for (const i of ids) { const u = (B[i] - bin.cb) / bin.hb, v = (Cc[i] - bin.cc) / bin.hc; if (u * u + v * v > 1.3) corner++; }
+    bin.boxy = corner / ids.length > 0.08;
+    bins.push(bin);
+  }
+  // Fill empty slices from their neighbours, then smooth the sizes so the chain reads as one body.
+  for (let k = 0; k < bins.length; k++) if (!bins[k]) {
+    let l = k - 1, r = k + 1;
+    while (l >= 0 && !bins[l]) l--;
+    while (r < bins.length && !bins[r]) r++;
+    const s = bins[l] || bins[r];
+    if (!s) return {};
+    bins[k] = {...s, t0: amin + L * k / nb, t1: amin + L * (k + 1) / nb, ids: [], filled: true};
+  }
+  const flatNow = bins.map(g => Math.min(g.hb, g.hc) < 0.2 * Math.max(g.hb, g.hc)), boxNow = bins.map(g => g.boxy);
+  const vote = (arr, k) => { const w = [arr[k - 1], arr[k], arr[k + 1]].filter(x => x !== undefined); return w.filter(Boolean).length * 2 > w.length; };
+  bins.forEach((g, k) => { g.flat = vote(flatNow, k); g.boxy = vote(boxNow, k); });
+  const sm = key => { const o = bins.map(x => x[key]); for (let k = 0; k < bins.length; k++) { const l = o[Math.max(0, k - 1)], r = o[Math.min(bins.length - 1, k + 1)]; bins[k][key] = bins.length > 2 ? (l * 0.25 + o[k] * 0.5 + r * 0.25) : o[k]; } };
+  for (const key of ['hb', 'hc', 'cb', 'cc']) sm(key);
+  const flatPart = type === 'wing' || type === 'dorsal';
+  const own = [];
+  for (let k = 0; k < bins.length; k++) {
+    const g = bins[k], tm = (g.t0 + g.t1) / 2, len = g.t1 - g.t0;
+    const hmin = Math.min(g.hb, g.hc), hmax = Math.max(g.hb, g.hc);
+    if (g.boxy || g.flat || flatPart) {
+      // Neighbouring slices of one blocky section become a single box.
+      const prev = own[own.length - 1];
+      if (prev && prev.kind === 'box' && prev.bin === k - 1 && Math.abs(prev.s[1] - g.hb * 2) < 0.12 * prev.s[1] && Math.abs(prev.s[2] - g.hc * 2) < 0.12 * prev.s[2]) {
+        const lo = prev.lo, hi = g.t1;
+        prev.lo = lo; prev.bin = k;
+        prev.s[0] = (hi - lo) * 1.04;
+        prev.c = W((lo + hi) / 2, (prev.c0 + g.cb) / 2, (prev.c1 + g.cc) / 2);
+        continue;
+      }
+      const prim = {kind: 'box', c: W(tm, g.cb, g.cc), s: [len * 1.04, g.hb * 2, g.hc * 2], ax: [a, b, c], bin: k, lo: g.t0, c0: g.cb, c1: g.cc};
+      prims.push(prim); own.push(prim);
+      continue;
+    }
+    const r = Math.min(hmin * 0.98, L * 0.5);
+    const wideIsB = g.hb >= g.hc;
+    const m = Math.max(1, Math.min(5, Math.ceil(hmax / (r * 0.8))));
+    const ns = Math.max(1, Math.min(3, Math.ceil(len / (1.6 * r))));
+    for (let j = 0; j < ns; j++) {
+      let t = ns === 1 ? tm : g.t0 + len * (j + 0.5) / ns;
+      if (amax - amin > 2 * r) t = Math.min(amax - r, Math.max(amin + r, t));
+      for (let w = 0; w < m; w++) {
+        const off = m === 1 ? 0 : (-1 + 2 * w / (m - 1)) * (hmax - r);
+        const prim = {kind: 'sphere', c: W(t, g.cb + (wideIsB ? off : 0), g.cc + (wideIsB ? 0 : off)), r};
+        prims.push(prim); own.push(prim);
+      }
+    }
+  }
+    return {prims, bins, own};
+  };
+  if (type === 'dorsal') {
+    // Dorsal plates become one sharp spike standing on the back.
+    const lowB = [], lowC = [];
+    for (let i = 0; i < n; i++) if (A[i] < amin + 0.35 * L) { lowB.push(B[i]); lowC.push(Cc[i]); }
+    const lb = lowB.length > 3 ? lowB : allB, lc = lowC.length > 3 ? lowC : allC;
+    const hb = (pct(lb, 0.98) - pct(lb, 0.02)) / 2, hc = (pct(lc, 0.98) - pct(lc, 0.02)) / 2;
+    const base = W(amin, (pct(lb, 0.98) + pct(lb, 0.02)) / 2, (pct(lc, 0.98) + pct(lc, 0.02)) / 2);
+    const prim = {kind: 'cone', base, dir: a, length: L * 1.15, r: Math.max(hb, hc, rTyp * 0.3) * 0.95};
+    return {prims: [prim], axis: {a, b, c}, rTyp, bins: [], own: [prim]};
+  }
+  let nb = Math.max(1, Math.min(22, Math.round(L / (0.5 * rTyp)), Math.floor(n / 25)));
+  let prims, bins, own;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    ({prims, bins, own} = remodelLayout(nb));
+    if (!prims || prims.length <= 70 || nb <= 2) break;
+    nb = Math.max(2, Math.floor(nb * 0.7));
+  }
+  if (!prims) return null;
+  // Spikes: whatever stuck out past the fitted body (teeth, claws, horns, rough edges) becomes a pointed cone.
+  const hbig = new Map();
+  const cell = Math.max(rTyp * 0.7, 1e-4);
+  for (const g of bins) {
+    for (const i of g.ids) {
+      const u = (B[i] - g.cb) / g.hb, v = (Cc[i] - g.cc) / g.hc;
+      const rho = g.boxy ? Math.max(Math.abs(u), Math.abs(v)) : Math.hypot(u, v);
+      if (rho < 1.22 || g.filled) continue;
+      if (A[i] < g.t0 || A[i] > g.t1) continue;
+      const key = Math.floor(P[i * 3] / cell) + ',' + Math.floor(P[i * 3 + 1] / cell) + ',' + Math.floor(P[i * 3 + 2] / cell);
+      let h = hbig.get(key);
+      if (!h) hbig.set(key, h = {pts: [], g});
+      h.pts.push(i);
+    }
+  }
+  // Join neighbouring cells into one spike.
+  const seen = new Set(), spikes = [];
+  for (const [key, h0] of hbig) {
+    if (seen.has(key)) continue;
+    const stack = [key], comp = [];
+    seen.add(key);
+    while (stack.length) {
+      const kk = stack.pop(), h = hbig.get(kk);
+      comp.push(h);
+      const [x, y, z] = kk.split(',').map(Number);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const nk = (x + dx) + ',' + (y + dy) + ',' + (z + dz);
+        if (!seen.has(nk) && hbig.has(nk)) { seen.add(nk); stack.push(nk); }
+      }
+    }
+    const ids = comp.flatMap(h => h.pts);
+    if (ids.length < 3) continue;
+    // Tip is the point reaching furthest out of the body; base sits just inside the body surface below it.
+    let best = -1, bs = -1;
+    for (const i of ids) {
+      const ax = A[i];
+      const gg = bins.find(x => ax >= x.t0 && ax <= x.t1) || comp[0].g;
+      const score = Math.hypot(B[i] - gg.cb, Cc[i] - gg.cc);
+      if (score > bs) { bs = score; best = i; }
+    }
+    const gg = bins.find(x => A[best] >= x.t0 && A[best] <= x.t1) || bins[0];
+    const tip = [P[best * 3], P[best * 3 + 1], P[best * 3 + 2]];
+    const core = W(A[best], gg.cb, gg.cc);
+    let dir = [tip[0] - core[0], tip[1] - core[1], tip[2] - core[2]];
+    const dl = Math.hypot(...dir);
+    if (dl < 1e-6) continue;
+    dir = dir.map(x => x / dl);
+    const rb = Math.min(gg.hb, gg.hc);
+    // base: where the ray leaves the fitted body (about 0.8 of the way out), pushed slightly inside.
+    const surf = Math.max(0.0, Math.min(dl * 0.8, rb * 0.9));
+    const base = [core[0] + dir[0] * surf * 0.9, core[1] + dir[1] * surf * 0.9, core[2] + dir[2] * surf * 0.9];
+    // Width from how widely the spike's own points spread sideways.
+    let spread = 0;
+    for (const i of ids) {
+      const rx = P[i * 3] - core[0], ry = P[i * 3 + 1] - core[1], rz = P[i * 3 + 2] - core[2];
+      const along = rx * dir[0] + ry * dir[1] + rz * dir[2];
+      const side = Math.hypot(rx - along * dir[0], ry - along * dir[1], rz - along * dir[2]);
+      if (side > spread) spread = side;
+    }
+    const length = Math.hypot(tip[0] - base[0], tip[1] - base[1], tip[2] - base[2]) * 1.25;
+    const rad = Math.max(rTyp * 0.12, Math.min(spread, rb * 0.5, length * 0.6));
+    spikes.push({score: dl - rb, kind: 'cone', base, dir, length, r: rad, tipAt: tip});
+  }
+  spikes.sort((x, y) => y.score - x.score);
+  for (const s of spikes.slice(0, 28)) prims.push(s);
+  // Dorsal plates and the ends of tails, fingers and toes finish in a point.
+  const last = bins[bins.length - 1];
+  const endPoint = g => {
+    const r = Math.max(Math.min(g.hb, g.hc), rTyp * 0.2);
+    prims.push({kind: 'cone', base: W(amax - 2 * r, g.cb, g.cc), dir: a, length: r * 2.3, r: r * 0.95});
+  };
+  if (!hasKid && (type === 'tail' || type === 'finger' || type === 'toe' || type === 'tongue')) endPoint(last);
+  return {prims, axis: {a, b, c}, rTyp, bins, own};
+}
+
+// Distance from point q to a sphere or box primitive's surface (negative inside).
+function remodelGap(prim, q) {
+  const d = [q[0] - prim.c[0], q[1] - prim.c[1], q[2] - prim.c[2]];
+  if (prim.kind === 'sphere') return Math.hypot(d[0], d[1], d[2]) - prim.r;
+  let out = 0, inner = -Infinity;
+  for (let k = 0; k < 3; k++) {
+    const ax = prim.ax[k];
+    const e = Math.abs(d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2]) - prim.s[k] / 2;
+    out += Math.max(e, 0) ** 2;
+    inner = Math.max(inner, e);
+  }
+  return out > 0 ? Math.sqrt(out) : inner;
+}
+
+function remodelSize(prim) { return prim.kind === 'sphere' ? prim.r : Math.min(prim.s[0], prim.s[1], prim.s[2]) * 0.5; }
+
+// A short chain of spheres from inside a primitive out to a point, so the two are one solid.
+function remodelBridge(prims, from, q, rho, col) {
+  const d = [q[0] - from.c[0], q[1] - from.c[1], q[2] - from.c[2]];
+  const len = Math.hypot(d[0], d[1], d[2]) || 1e-9;
+  const gap = Math.max(0, remodelGap(from, q));
+  const back = Math.min(len, gap + 0.6 * rho);
+  const s0 = [q[0] - d[0] / len * back, q[1] - d[1] / len * back, q[2] - d[2] / len * back];
+  const run = Math.hypot(q[0] - s0[0], q[1] - s0[1], q[2] - s0[2]);
+  const steps = Math.max(1, Math.ceil(run / (rho * 0.7)));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    prims.push({kind: 'sphere', c: [s0[0] + (q[0] - s0[0]) * t, s0[1] + (q[1] - s0[1]) * t, s0[2] + (q[2] - s0[2]) * t], r: rho, col});
+  }
+}
+
+// Colour of the original surface nearest to a point: the average of its closest samples.
+function remodelColor(P, C, q, k = 10) {
+  const n = P.length / 3, best = [];
+  for (let i = 0; i < n; i++) {
+    const e = (P[i * 3] - q[0]) ** 2 + (P[i * 3 + 1] - q[1]) ** 2 + (P[i * 3 + 2] - q[2]) ** 2;
+    if (best.length < k || e < best[best.length - 1][0]) {
+      let j = best.length;
+      while (j > 0 && best[j - 1][0] > e) j--;
+      best.splice(j, 0, [e, i]);
+      if (best.length > k) best.pop();
+    }
+  }
+  const out = [0, 0, 0];
+  for (const [, i] of best) for (let d = 0; d < 3; d++) out[d] += C[i * 3 + d] / best.length;
+  return out;
+}
+
+function remodelBuild(THREE, prims) {
+  const sphere = new THREE.SphereGeometry(1, 12, 8), box = new THREE.BoxGeometry(1, 1, 1), cone = new THREE.ConeGeometry(1, 1, 6, 1, false);
+  const pos = [], nor = [], col = [], idx = [];
+  const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), v = new THREE.Vector3(), n = new THREE.Vector3();
+  for (const p of prims) {
+    let g;
+    if (p.kind === 'sphere') {
+      g = sphere;
+      m.makeScale(p.r, p.r, p.r).setPosition(p.c[0], p.c[1], p.c[2]);
+    } else if (p.kind === 'box') {
+      g = box;
+      m.makeBasis(new THREE.Vector3(...p.ax[0]).multiplyScalar(p.s[0]), new THREE.Vector3(...p.ax[1]).multiplyScalar(p.s[1]), new THREE.Vector3(...p.ax[2]).multiplyScalar(p.s[2])).setPosition(p.c[0], p.c[1], p.c[2]);
+    } else {
+      g = cone;
+      const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(...p.dir).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(up, d);
+      const mid = new THREE.Vector3(...p.base).addScaledVector(d, p.length / 2);
+      m.compose(mid, q, new THREE.Vector3(p.r, p.length, p.r));
+    }
+    nm.getNormalMatrix(m);
+    const base = pos.length / 3;
+    const at = g.attributes.position, an = g.attributes.normal, ix = g.index;
+    for (let i = 0; i < at.count; i++) {
+      v.fromBufferAttribute(at, i).applyMatrix4(m);
+      n.fromBufferAttribute(an, i).applyMatrix3(nm).normalize();
+      pos.push(v.x, v.y, v.z);
+      nor.push(n.x, n.y, n.z);
+      col.push(p.col[0], p.col[1], p.col[2]);
+    }
+    for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(pos.length / 3 < 65536 ? new THREE.Uint16BufferAttribute(idx, 1) : new THREE.Uint32BufferAttribute(idx, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// samples: Map part -> {P, C}. Returns Map part -> primitives, every part joined to its joint and to its parent.
+function remodelPlan(parts, samples, H) {
+  const plan = new Map();
+  for (const p of parts) {
+    const s = samples.get(p);
+    if (!s) continue;
+    const kid = p.children.some(c => c.type === p.type || (p.type === 'foot' && c.type === 'toe'));
+    const fit = remodelFit(s.P, s.C, p.type, kid, H);
+    if (!fit) continue;
+    for (const pr of fit.prims) pr.col = remodelColor(s.P, s.C, pr.kind === 'cone' ? (pr.tipAt || pr.base) : pr.c);
+    plan.set(p, fit.prims);
+  }
+  const solid = prims => prims.filter(q => q.kind !== 'cone');
+  const jointR = new Map();
+  // Each part reaches its own joint ...
+  for (const [p, prims] of plan) {
+    let best = null, bd = Infinity;
+    for (const q of solid(prims)) { const d = remodelGap(q, [0, 0, 0]); if (d < bd) { bd = d; best = q; } }
+    if (!best) continue;
+    const rho = remodelSize(best) * 0.92;
+    jointR.set(p, rho);
+    if (bd > 0.02 * rho) remodelBridge(prims, best, [0, 0, 0], rho, best.col);
+  }
+  // ... and the parent reaches that joint, so the two stay one solid wherever the rig bends.
+  for (const [p] of plan) {
+    if (!p.parent || !plan.has(p.parent) || !jointR.has(p)) continue;
+    const pp = plan.get(p.parent), q = [p.pivot.x - p.parent.pivot.x, p.pivot.y - p.parent.pivot.y, p.pivot.z - p.parent.pivot.z];
+    let best = null, bd = Infinity;
+    for (const o of solid(pp)) { const d = remodelGap(o, q); if (d < bd) { bd = d; best = o; } }
+    if (!best) continue;
+    const rho = Math.min(jointR.get(p), remodelSize(best));
+    if (bd > 0.1 * rho) remodelBridge(pp, best, q, rho, best.col);
+  }
+  return plan;
+}
+
+// Applies the remodel to a built rig: every part keeps its joint, parent and pose, only its surface is rebuilt.
+const remodelMat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide});
+function remodelParts(parts, H) {
+  const samples = new Map();
+  for (const p of parts) {
+    const P = [], C = [];
+    for (const m of p.meshes) {
+      if (m.userData.ball) continue;
+      const g = m.geometry, at = g.attributes.position, orig = m.userData.orig;
+      const uv = (orig.map && orig.map.channel && g.attributes['uv' + orig.map.channel]) || g.attributes.uv, col = g.attributes.color;
+      const fallback = materialColor(orig), step = Math.max(1, Math.floor(at.count / 2500)), c = new THREE.Color();
+      for (let i = 0; i < at.count; i += step) {
+        P.push(at.getX(i), at.getY(i), at.getZ(i));
+        if (col && orig.vertexColors) c.setRGB(col.getX(i), col.getY(i), col.getZ(i));
+        else {
+          const t = orig.map && uv ? texelAt(orig.map, uv.getX(i), uv.getY(i)) : null;
+          if (t) { c.setRGB(t[0] / 255, t[1] / 255, t[2] / 255, THREE.SRGBColorSpace); if (orig.color) c.multiply(orig.color); } else c.copy(fallback);
+        }
+        C.push(c.r, c.g, c.b);
+      }
+    }
+    if (P.length >= 36) samples.set(p, {P: Float32Array.from(P), C: Float32Array.from(C)});
+  }
+  const plan = remodelPlan(parts, samples, H);
+  for (const [p, prims] of plan) {
+    const geo = remodelBuild(THREE, prims);
+    for (const m of p.meshes) { p.body.remove(m); m.geometry.dispose(); }
+    p.meshes = [];
+    const mesh = new THREE.Mesh(geo, remodelMat);
+    mesh.userData.part = p;
+    mesh.userData.orig = remodelMat;
+    mesh.userData.remodel = true;
+    const overlay = new THREE.Mesh(geo, p.overlayMat);
+    overlay.raycast = () => {};
+    overlay.renderOrder = 2;
+    overlay.visible = false;
+    mesh.add(overlay);
+    mesh.userData.overlay = overlay;
+    p.body.add(mesh);
+    p.meshes.push(mesh);
+  }
+  return plan.size;
 }
 
 // Lowers the displayed triangle count. Only the index list changes, so UVs and colours stay put and 100% restores
@@ -4618,7 +5018,7 @@ async function applyTriangles() {
   }
   let now = 0, all = 0;
   for (const p of state.parts) for (const m of p.meshes) {
-    if (m.userData.ball) continue;
+    if (m.userData.ball || m.userData.remodel) continue;
     const g = m.geometry, full = m.userData.full || (m.userData.full = g.index);
     let next = full;
     if (pct < 100) {
@@ -5295,6 +5695,7 @@ function autoBuild() {
 const pickOf = i => ({color: hexOf(auto.palette[i].rgb), material: 'SmoothPlastic', ...state.tex.picks[i]});
 
 function autoMaterial(orig) {
+  if (orig.vertexColors) return orig;
   const key = autoKey(orig);
   let mat = auto.made.get(key);
   if (mat) return mat;
@@ -5438,6 +5839,7 @@ function fixChanged(key, value) {
 }
 el.joints.addEventListener('change', applyJointVisibility);
 $('#tpose').addEventListener('change', scheduleDetect);
+$('#remodel').addEventListener('change', scheduleDetect);
 el.resetPose.addEventListener('click', () => {
   resetPoses();
   state.playing = false;
@@ -7811,7 +8213,7 @@ function readSettings() {
   return {
     up: el.up.value, fwd: el.fwd.value, perf: el.perf.value, tri: $('#triPct').value, head: $('#headTurn').value,
     params: {...state.params}, poses: state.poses,
-    colors: el.colors.checked, joints: el.joints.checked, tpose: $('#tpose').checked, snap: el.snap.checked, space: el.space.textContent,
+    colors: el.colors.checked, joints: el.joints.checked, tpose: $('#tpose').checked, remodel: $('#remodel').checked, snap: el.snap.checked, space: el.space.textContent,
     cam: {pos: camera.position.toArray(), target: orbit.target.toArray()},
     anim: state.anim, tex: state.tex, fix: state.fix
   };
@@ -7832,7 +8234,7 @@ function restoreSettings(saved) {
     input.value = state.params[key];
     out.textContent = String(state.params[key]);
   }
-  for (const [box, on] of [[el.colors, v.colors], [el.joints, v.joints], [$('#tpose'), v.tpose], [el.snap, v.snap]]) if (on != null) box.checked = on;
+  for (const [box, on] of [[el.colors, v.colors], [el.joints, v.joints], [$('#tpose'), v.tpose], [$('#remodel'), v.remodel], [el.snap, v.snap]]) if (on != null) box.checked = on;
   if (v.space) el.space.textContent = v.space;
   state.poses = v.poses ? structuredClone(v.poses) : {};
   state.tex = {mode: 'off', colors: 10, clean: 3, ...structuredClone(v.tex || {})};
