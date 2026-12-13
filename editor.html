@@ -4684,7 +4684,7 @@ function remodelFit(P, C, type, hasKid, H) {
     const bin = {t0, t1, cb: (b0 + b1) / 2, cc: (c0 + c1) / 2, hb: Math.max(1e-5, (b1 - b0) / 2), hc: Math.max(1e-5, (c1 - c0) / 2), ids};
     let corner = 0;
     for (const i of ids) { const u = (B[i] - bin.cb) / bin.hb, v = (Cc[i] - bin.cc) / bin.hc; if (u * u + v * v > 1.3) corner++; }
-    bin.boxy = corner / ids.length > 0.08;
+    bin.boxy = corner / ids.length > 0.22;
     bins.push(bin);
   }
   // Fill empty slices from their neighbours, then smooth the sizes so the chain reads as one body.
@@ -4699,6 +4699,10 @@ function remodelFit(P, C, type, hasKid, H) {
   const flatNow = bins.map(g => Math.min(g.hb, g.hc) < 0.2 * Math.max(g.hb, g.hc)), boxNow = bins.map(g => g.boxy);
   const vote = (arr, k) => { const w = [arr[k - 1], arr[k], arr[k + 1]].filter(x => x !== undefined); return w.filter(Boolean).length * 2 > w.length; };
   bins.forEach((g, k) => { g.flat = vote(flatNow, k); g.boxy = vote(boxNow, k); });
+  if (!hasKid && (type === 'tail' || type === 'finger' || type === 'toe' || type === 'tongue') && bins.length > 2) {
+    const e1 = bins[bins.length - 1], e2 = bins[bins.length - 2];
+    e1.hb *= 0.55; e1.hc *= 0.55; e2.hb *= 0.8; e2.hc *= 0.8;
+  }
   const sm = key => { const o = bins.map(x => x[key]); for (let k = 0; k < bins.length; k++) { const l = o[Math.max(0, k - 1)], r = o[Math.min(bins.length - 1, k + 1)]; bins[k][key] = bins.length > 2 ? (l * 0.25 + o[k] * 0.5 + r * 0.25) : o[k]; } };
   for (const key of ['hb', 'hc', 'cb', 'cc']) sm(key);
   const flatPart = type === 'wing' || type === 'dorsal';
@@ -4706,7 +4710,7 @@ function remodelFit(P, C, type, hasKid, H) {
   for (let k = 0; k < bins.length; k++) {
     const g = bins[k], tm = (g.t0 + g.t1) / 2, len = g.t1 - g.t0;
     const hmin = Math.min(g.hb, g.hc), hmax = Math.max(g.hb, g.hc);
-    if (g.boxy || g.flat || flatPart) {
+    if (g.boxy) {
       // Neighbouring slices of one blocky section become a single box.
       const prev = own[own.length - 1];
       if (prev && prev.kind === 'box' && prev.bin === k - 1 && Math.abs(prev.s[1] - g.hb * 2) < 0.12 * prev.s[1] && Math.abs(prev.s[2] - g.hc * 2) < 0.12 * prev.s[2]) {
@@ -4722,7 +4726,7 @@ function remodelFit(P, C, type, hasKid, H) {
     }
     const r = Math.min(hmin * 0.98, L * 0.5);
     const wideIsB = g.hb >= g.hc;
-    const m = Math.max(1, Math.min(5, Math.ceil(hmax / (r * 0.8))));
+    const m = Math.max(1, Math.min(8, Math.ceil(hmax / (r * 0.8))));
     const ns = Math.max(1, Math.min(3, Math.ceil(len / (1.6 * r))));
     for (let j = 0; j < ns; j++) {
       let t = ns === 1 ? tm : g.t0 + len * (j + 0.5) / ns;
@@ -4743,7 +4747,7 @@ function remodelFit(P, C, type, hasKid, H) {
     const lb = lowB.length > 3 ? lowB : allB, lc = lowC.length > 3 ? lowC : allC;
     const hb = (pct(lb, 0.98) - pct(lb, 0.02)) / 2, hc = (pct(lc, 0.98) - pct(lc, 0.02)) / 2;
     const base = W(amin, (pct(lb, 0.98) + pct(lb, 0.02)) / 2, (pct(lc, 0.98) + pct(lc, 0.02)) / 2);
-    const prim = {kind: 'cone', base, dir: a, length: L * 1.15, r: Math.max(hb, hc, rTyp * 0.3) * 0.95};
+    const prim = {kind: 'cone', base, dir: a, length: L * 1.3, r: Math.max(hb, hc, rTyp * 0.3) * 0.95};
     return {prims: [prim], axis: {a, b, c}, rTyp, bins: [], own: [prim]};
   }
   let nb = Math.max(1, Math.min(22, Math.round(L / (0.5 * rTyp)), Math.floor(n / 25)));
@@ -4823,9 +4827,9 @@ function remodelFit(P, C, type, hasKid, H) {
   const last = bins[bins.length - 1];
   const endPoint = g => {
     const r = Math.max(Math.min(g.hb, g.hc), rTyp * 0.2);
-    prims.push({kind: 'cone', base: W(amax - 2 * r, g.cb, g.cc), dir: a, length: r * 2.3, r: r * 0.95});
+    prims.push({kind: 'cone', base: W(amax - 1.4 * r, g.cb, g.cc), dir: a, length: r * 3, r: r * 1.05});
   };
-  if (!hasKid && (type === 'tail' || type === 'finger' || type === 'toe' || type === 'tongue')) endPoint(last);
+  if (!hasKid && (type === 'tail' || type === 'finger' || type === 'toe' || type === 'tongue' || type === 'foot')) endPoint(last);
   return {prims, axis: {a, b, c}, rTyp, bins, own};
 }
 
@@ -4927,6 +4931,7 @@ function remodelPlan(parts, samples, H) {
     const fit = remodelFit(s.P, s.C, p.type, kid, H);
     if (!fit) continue;
     for (const pr of fit.prims) pr.col = remodelColor(s.P, s.C, pr.kind === 'cone' ? (pr.tipAt || pr.base) : pr.c);
+    fit.prims.rTyp = fit.rTyp;
     plan.set(p, fit.prims);
   }
   const solid = prims => prims.filter(q => q.kind !== 'cone');
@@ -4951,6 +4956,164 @@ function remodelPlan(parts, samples, H) {
     if (bd > 0.1 * rho) remodelBridge(pp, best, q, rho, best.col);
   }
   return plan;
+}
+
+
+// Smooth surface: the primitives are fused into one soft solid (like a union that was then smoothed) and
+// re-meshed with surface nets. Returns null if there is nothing to mesh.
+function remodelSurface(THREE, prims, rTyp) {
+  const K = Math.max(1e-5, rTyp * 0.25);
+  const S = prims.map(p => {
+    if (p.kind === 'sphere') return {t: 0, c: p.c, r: p.r, col: p.col};
+    if (p.kind === 'box') {
+      const h = [p.s[0] / 2, p.s[1] / 2, p.s[2] / 2], rr = 0.12 * Math.min(h[0], h[1], h[2]);
+      return {t: 1, c: p.c, ax: p.ax, h: h.map(v => v - rr), rr, col: p.col};
+    }
+    const d = p.dir, len = Math.hypot(d[0], d[1], d[2]) || 1;
+    const B = [p.base[0] + d[0] / len * p.length, p.base[1] + d[1] / len * p.length, p.base[2] + d[2] / len * p.length];
+    const ba = [B[0] - p.base[0], B[1] - p.base[1], B[2] - p.base[2]];
+    return {t: 2, A: p.base, ba, bb: ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2] || 1e-9, r0: p.r, r1: p.r * 0.03, col: p.col};
+  });
+  const one = (o, x, y, z) => {
+    if (o.t === 0) return Math.hypot(x - o.c[0], y - o.c[1], z - o.c[2]) - o.r;
+    if (o.t === 1) {
+      const dx = x - o.c[0], dy = y - o.c[1], dz = z - o.c[2];
+      let out = 0, inner = -Infinity;
+      for (let k = 0; k < 3; k++) {
+        const ax = o.ax[k], e = Math.abs(dx * ax[0] + dy * ax[1] + dz * ax[2]) - o.h[k];
+        if (e > 0) out += e * e;
+        if (e > inner) inner = e;
+      }
+      return (out > 0 ? Math.sqrt(out) : Math.min(inner, 0)) - o.rr;
+    }
+    const px = x - o.A[0], py = y - o.A[1], pz = z - o.A[2];
+    const t = Math.max(0, Math.min(1, (px * o.ba[0] + py * o.ba[1] + pz * o.ba[2]) / o.bb));
+    return Math.hypot(px - o.ba[0] * t, py - o.ba[1] * t, pz - o.ba[2] * t) - (o.r0 + (o.r1 - o.r0) * t);
+  };
+  const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  const sdf = (x, y, z) => {
+    let d = Infinity;
+    for (const o of S) { const v = one(o, x, y, z); d = d === Infinity ? v : smin(d, v, o.t === 2 ? K * 0.3 : K); }
+    return d;
+  };
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const grow = (p, r) => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k] - r); hi[k] = Math.max(hi[k], p[k] + r); } };
+  for (const o of S) {
+    if (o.t === 0) grow(o.c, o.r);
+    else if (o.t === 1) grow(o.c, Math.hypot(...o.h) + o.rr);
+    else { grow(o.A, o.r0); grow(o.A.map((v, k) => v + o.ba[k]), o.r0); }
+  }
+  if (!isFinite(lo[0])) return null;
+  const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+  const cell = Math.max(rTyp * 0.28, Math.max(...size) / 40, 1e-6);
+  const pad = 2;
+  const n = size.map(v => Math.ceil(v / cell) + 2 * pad + 1);
+  const org = lo.map(v => v - pad * cell);
+  const NX = n[0], NY = n[1], NZ = n[2];
+  const at = (i, j, k) => (k * NY + j) * NX + i;
+  const F = new Float32Array(NX * NY * NZ);
+  for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) F[at(i, j, k)] = sdf(org[0] + i * cell, org[1] + j * cell, org[2] + k * cell);
+  const vid = new Int32Array(NX * NY * NZ).fill(-1);
+  const V = [];
+  const edges = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  for (let k = 0; k < NZ - 1; k++) for (let j = 0; j < NY - 1; j++) for (let i = 0; i < NX - 1; i++) {
+    const f = [], neg = [];
+    let mask = 0;
+    for (let c = 0; c < 8; c++) { const v = F[at(i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1))]; f.push(v); if (v < 0) mask |= 1 << c; }
+    if (mask === 0 || mask === 255) continue;
+    let sx = 0, sy = 0, sz = 0, cnt = 0;
+    for (const [a, b] of edges) {
+      if ((f[a] < 0) === (f[b] < 0)) continue;
+      const t = f[a] / (f[a] - f[b]);
+      sx += (a & 1) + (((b & 1) - (a & 1)) * t); sy += ((a >> 1) & 1) + ((((b >> 1) & 1) - ((a >> 1) & 1)) * t); sz += ((a >> 2) & 1) + ((((b >> 2) & 1) - ((a >> 2) & 1)) * t);
+      cnt++;
+    }
+    vid[at(i, j, k)] = V.length / 3;
+    V.push(org[0] + (i + sx / cnt) * cell, org[1] + (j + sy / cnt) * cell, org[2] + (k + sz / cnt) * cell);
+  }
+  const nv = V.length / 3;
+  if (nv < 8) return null;
+  // Settle each vertex onto the true surface and read its smooth normal from the field.
+  const NOR = new Float32Array(nv * 3), e = cell * 0.5;
+  for (let v = 0; v < nv; v++) {
+    let x = V[v * 3], y = V[v * 3 + 1], z = V[v * 3 + 2];
+    let gx = 0, gy = 0, gz = 0;
+    for (let it = 0; it < 1; it++) {
+      const d = sdf(x, y, z);
+      gx = sdf(x + e, y, z) - sdf(x - e, y, z); gy = sdf(x, y + e, z) - sdf(x, y - e, z); gz = sdf(x, y, z + e) - sdf(x, y, z - e);
+      const gl = Math.hypot(gx, gy, gz) || 1;
+      const step = Math.max(-cell, Math.min(cell, d));
+      x -= gx / gl * step; y -= gy / gl * step; z -= gz / gl * step;
+    }
+    const gl = Math.hypot(gx, gy, gz) || 1;
+    V[v * 3] = x; V[v * 3 + 1] = y; V[v * 3 + 2] = z;
+    NOR[v * 3] = gx / gl; NOR[v * 3 + 1] = gy / gl; NOR[v * 3 + 2] = gz / gl;
+  }
+  const idx = [];
+  const quad = (a, b, c, d, flip) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    const q = flip ? [a, d, c, b] : [a, b, c, d];
+    idx.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+  };
+  for (let k = 1; k < NZ - 1; k++) for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+    const f0 = F[at(i, j, k)];
+    const fx = F[at(i + 1, j, k)], fy = F[at(i, j + 1, k)], fz = F[at(i, j, k + 1)];
+    if ((f0 < 0) !== (fx < 0)) quad(vid[at(i, j - 1, k - 1)], vid[at(i, j, k - 1)], vid[at(i, j, k)], vid[at(i, j - 1, k)], f0 < 0);
+    if ((f0 < 0) !== (fy < 0)) quad(vid[at(i - 1, j, k - 1)], vid[at(i - 1, j, k)], vid[at(i, j, k)], vid[at(i, j, k - 1)], f0 < 0);
+    if ((f0 < 0) !== (fz < 0)) quad(vid[at(i - 1, j - 1, k)], vid[at(i, j - 1, k)], vid[at(i, j, k)], vid[at(i - 1, j, k)], f0 < 0);
+  }
+  // Make every triangle face the way its smooth normals point.
+  for (let t = 0; t < idx.length; t += 3) {
+    const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
+    const ux = V[b * 3] - V[a * 3], uy = V[b * 3 + 1] - V[a * 3 + 1], uz = V[b * 3 + 2] - V[a * 3 + 2];
+    const wx = V[c * 3] - V[a * 3], wy = V[c * 3 + 1] - V[a * 3 + 1], wz = V[c * 3 + 2] - V[a * 3 + 2];
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+    const m = [0, 1, 2].map(d => NOR[a * 3 + d] + NOR[b * 3 + d] + NOR[c * 3 + d]);
+    if (nx * m[0] + ny * m[1] + nz * m[2] < 0) { idx[t + 1] = c; idx[t + 2] = b; }
+  }
+  // Colour blends between the nearest pieces so the look flows across the join.
+  const COL = new Float32Array(nv * 3), soft = rTyp * 0.35;
+  for (let v = 0; v < nv; v++) {
+    const x = V[v * 3], y = V[v * 3 + 1], z = V[v * 3 + 2];
+    const ds = S.map(o => one(o, x, y, z));
+    const dm = Math.min(...ds);
+    let wsum = 0, r = 0, g = 0, b = 0;
+    for (let q = 0; q < S.length; q++) {
+      const w = Math.exp(-(ds[q] - dm) / soft);
+      if (w < 0.02) continue;
+      wsum += w; r += S[q].col[0] * w; g += S[q].col[1] * w; b += S[q].col[2] * w;
+    }
+    COL[v * 3] = r / wsum; COL[v * 3 + 1] = g / wsum; COL[v * 3 + 2] = b / wsum;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(V, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(NOR, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(COL, 3));
+  geo.setIndex(nv < 65536 ? new THREE.Uint16BufferAttribute(idx, 1) : new THREE.Uint32BufferAttribute(idx, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+// Smooth body plus crisp spikes in one geometry.
+function remodelMesh(THREE, prims) {
+  const solid = prims.filter(q => q.kind !== 'cone'), cones = prims.filter(q => q.kind === 'cone');
+  let body = null;
+  if (solid.length) body = remodelSurface(THREE, solid, prims.rTyp);
+  if (!body) return remodelBuild(THREE, prims);
+  if (!cones.length) return body;
+  const sp = remodelBuild(THREE, cones);
+  const nb = body.attributes.position.count, ns = sp.attributes.position.count;
+  const cat = (name, size) => { const o = new Float32Array((nb + ns) * size); o.set(body.attributes[name].array, 0); o.set(sp.attributes[name].array, nb * size); return new THREE.BufferAttribute(o, size); };
+  const idx = new Uint32Array(body.index.count + sp.index.count);
+  idx.set(body.index.array, 0);
+  for (let i = 0; i < sp.index.count; i++) idx[body.index.count + i] = sp.index.array[i] + nb;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', cat('position', 3));
+  geo.setAttribute('normal', cat('normal', 3));
+  geo.setAttribute('color', cat('color', 3));
+  geo.setIndex(nb + ns < 65536 ? new THREE.Uint16BufferAttribute(Uint16Array.from(idx), 1) : new THREE.BufferAttribute(idx, 1));
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 // Applies the remodel to a built rig: every part keeps its joint, parent and pose, only its surface is rebuilt.
@@ -4978,7 +5141,9 @@ function remodelParts(parts, H) {
   }
   const plan = remodelPlan(parts, samples, H);
   for (const [p, prims] of plan) {
-    const geo = remodelBuild(THREE, prims);
+    let geo = null;
+    try { geo = remodelMesh(THREE, prims); } catch (e) { console.warn('Smooth surface skipped', e); }
+    if (!geo) geo = remodelBuild(THREE, prims);
     for (const m of p.meshes) { p.body.remove(m); m.geometry.dispose(); }
     p.meshes = [];
     const mesh = new THREE.Mesh(geo, remodelMat);
