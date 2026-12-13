@@ -110,6 +110,49 @@ details[open]>summary{margin-bottom:8px}
   #main{order:-1}#side{border-right:0;border-top:1px solid var(--line)}
   #toolbar kbd{display:none}
 }
+
+/* ---- touch / phone layout ---- */
+#split{display:none}
+.stp{display:none}
+@media (max-width:860px),(pointer:coarse){
+  html,body{overscroll-behavior:none}
+  .stp{display:flex;gap:6px;grid-column:2/3;justify-self:end}
+  .stp button{width:40px;height:34px;padding:0;font-size:18px;line-height:1;border-radius:9px}
+  .slider{grid-template-columns:1fr auto;gap:2px 10px}
+  .slider input{grid-column:1/2}
+  .slider output{font-size:12px}
+  input[type=range]{-webkit-appearance:none;appearance:none;height:36px;margin:0;background:transparent;pointer-events:none;touch-action:pan-y}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:#2a3531}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;pointer-events:auto;width:30px;height:30px;margin-top:-12px;border-radius:50%;background:var(--accent);border:3px solid var(--panel2);box-shadow:0 0 0 1px var(--line)}
+  input[type=range]::-moz-range-track{height:6px;border-radius:6px;background:#2a3531}
+  input[type=range]::-moz-range-thumb{pointer-events:auto;width:24px;height:24px;border-radius:50%;background:var(--accent);border:3px solid var(--panel2)}
+  button{min-height:40px}
+  .row{flex-wrap:wrap}
+  .check{min-height:34px;font-size:14px}
+  .check input{width:20px;height:20px}
+  input[type=text],input[type=search],input[type=password],select{font-size:16px;padding:10px}
+}
+@media (max-width:860px){
+  html,body{height:100dvh}
+  #app{grid-template-columns:1fr;grid-template-rows:var(--viewH,40dvh) 22px minmax(0,1fr);height:100dvh}
+  #main{order:-1}
+  #split{display:flex;order:0;align-items:center;justify-content:center;background:var(--panel);border-top:1px solid var(--line);touch-action:none;cursor:row-resize}
+  #split i{width:46px;height:5px;border-radius:5px;background:#3b4b45}
+  #side{order:1;border-right:0;border-top:0}
+  .brand{padding:8px 14px 4px}
+  #tabs{position:sticky;top:0;z-index:5;margin:0 8px;overflow-x:auto;scrollbar-width:none}
+  #tabs button{min-width:74px;min-height:44px;font-size:14px}
+  .panes{padding:10px 10px calc(24px + env(safe-area-inset-bottom));overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .card{padding:12px 12px}
+  .card.fold>h2{display:flex;justify-content:space-between;align-items:center;cursor:pointer;min-height:30px;user-select:none}
+  .card.fold>h2::after{content:"\25BE";font-size:14px;transition:transform .15s}
+  .card.fold.shut>h2::after{transform:rotate(-90deg)}
+  .card.fold.shut>:not(h2){display:none}
+  #toolbar{max-width:calc(100% - 24px);overflow-x:auto;scrollbar-width:none}
+  #timeline{left:8px;right:8px;bottom:8px}
+  #tlTrack{height:38px}
+  .tlKey{top:12px}
+}
 </style>
 <script type="importmap">
 {"imports":{
@@ -121,6 +164,7 @@ details[open]>summary{margin-bottom:8px}
 </head>
 <body>
 <div id="app">
+  <div id="split" title="Drag to resize the viewer"><i></i></div>
   <aside id="side">
     <div class="brand"><span class="mark"></span><h1>MdlTrace</h1><small><a href="index.html" style="color:var(--accent);text-decoration:none">&larr; Menu</a></small></div>
     <nav id="tabs">
@@ -6427,7 +6471,7 @@ function recordKey(list) {
   const fresh = list.filter(p => !clip().keys.some(k => k.parts[p.key]));
   const k = keyAt(t);
   for (const p of list) k.parts[p.key] = offsetOf(p);
-  if (t > 0 && fresh.length && list.length === 1) {
+  if (t > 0 && fresh.length && list.length === 1 && !(state.anim.walk.tailLock && tailBound(list[0]))) {
     const first = keyAt(0);
     first.parts[list[0].key] = {q: [0, 0, 0, 1]};
   }
@@ -6436,7 +6480,6 @@ function recordKey(list) {
     c.tail = c.tail || [];
     const at = tm => c.tail.find(x => Math.abs(x.t - tm) < 0.5 / FPS) || c.tail[c.tail.push({t: tm, ease: 'smooth', parts: {}}) - 1];
     for (const p of tails) at(t).parts[p.key] = offsetOf(p);
-    if (t > 0 && fresh.length && list.length === 1 && !c.tail.some(x => x.t === 0)) at(0).parts[list[0].key] = {q: [0, 0, 0, 1]};
     c.tail.sort((a, b) => a.t - b.t);
   }
   state.time = t;
@@ -8564,6 +8607,55 @@ ex.show.addEventListener('click', () => {
   ex.token.type = show ? 'text' : 'password';
   ex.show.textContent = show ? 'Hide' : 'Show';
 });
+
+// ---- phone UI: thumb-only sliders with − / + buttons, foldable cards, draggable viewer height ----
+{
+  const mobile = window.matchMedia('(max-width:860px),(pointer:coarse)');
+  const stepper = input => {
+    if (input.dataset.stp || !input.parentElement || !input.parentElement.classList.contains('slider')) return;
+    input.dataset.stp = '1';
+    const box = document.createElement('span');
+    box.className = 'stp';
+    for (const [text, dir] of [['\u2212', -1], ['+', 1]]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.setAttribute('aria-label', dir < 0 ? 'Decrease' : 'Increase');
+      b.addEventListener('click', () => {
+        const step = Number(input.step) || 1;
+        const v = Number(input.value) + dir * step;
+        input.value = Math.max(Number(input.min), Math.min(Number(input.max), +v.toFixed(6)));
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new Event('change', {bubbles: true}));
+      });
+      box.appendChild(b);
+    }
+    input.after(box);
+  };
+  const fold = card => {
+    if (card.classList.contains('fold') || !card.querySelector(':scope>h2')) return;
+    card.classList.add('fold');
+    card.querySelector(':scope>h2').addEventListener('click', () => card.classList.toggle('shut'));
+  };
+  const enhance = root => {
+    root.querySelectorAll('.slider input[type=range]').forEach(stepper);
+    root.querySelectorAll('.card').forEach(fold);
+  };
+  enhance(document);
+  new MutationObserver(() => enhance(document)).observe(document.querySelector('.panes'), {childList: true, subtree: true});
+  const split = $('#split'), app = $('#app');
+  let drag = null;
+  split.addEventListener('pointerdown', ev => { drag = ev.pointerId; split.setPointerCapture(drag); });
+  split.addEventListener('pointermove', ev => {
+    if (drag !== ev.pointerId) return;
+    const h = Math.max(120, Math.min(window.innerHeight - 160, ev.clientY - 11));
+    app.style.setProperty('--viewH', h + 'px');
+  });
+  const end = ev => { if (drag === ev.pointerId) drag = null; };
+  split.addEventListener('pointerup', end);
+  split.addEventListener('pointercancel', end);
+  mobile.addEventListener('change', () => enhance(document));
+}
 </script>
 </body>
 </html>
