@@ -2,7 +2,7 @@
 
 HTML5 Sketchfab model search and kaiju part viewer. Enter your Sketchfab API token, search, click a model, and it detects head, lower jaw, neck, torso, pelvis, arms, legs, feet, tail segments and dorsals. Each part gets a joint with move, rotate and joint-pivot tools, and parts highlight when hovered or clicked.
 
-Open `index.html` in a browser. Use "Load demo kaiju" to try it without an API token.
+Open `index.html` in a browser and pick **Model Editor** (`editor.html`) or **Map Generator** (`map.html`). In the editor, use "Load demo kaiju" to try it without an API token.
 
 Part borders are cleaned up after detection: stray islands (such as a heel patch labeled tail or a torso patch inside an arm) are reassigned to the part they belong to, and borders snap to concave creases (tunable with the "Snap part borders to creases" slider). Where parts are separated, the cut openings are filled with caps so no part can be seen through.
 
@@ -69,3 +69,7 @@ The Animate tab holds any number of animations per model, saved with it. Keyfram
 The Export tab sends the open model to `rtischeduler/KO-Rescript` under `Kaijus/<Name>/`: one `.glb` per mesh, the textures as shown in the viewer, and every animation baked at 30 fps. It needs a GitHub token belonging to the repository owner with contents write access to KO-Rescript. The token is never part of the code; it is only kept in this browser if you tick "Remember on this device". Then run the "Convert Kaiju" workflow in KO-Rescript.
 
 Tick "Has a beam" on the Export tab if the kaiju fires a beam. Pick the part the beam starts on (the head is chosen for you) and set the start position in studs from the middle of that part: Right, Up and Forward. An orange dot in the viewer shows the spot and follows the part during animations. Drag the move arrows on the dot to place it anywhere (the numbers update as you drag), or type the numbers; the arrows show while the model is at rest. The beam color and width are sent too. The position goes into `kaiju.json` as `beam`, and the converter builds the `BeamStart`/`BeamEnd` attachments and beams from it, so the game's beam attack uses the real beam.
+
+## Map Generator
+
+Builds a large ocean map for Roblox: islands of varied size and biome, some with cities (streets, lane lines, sidewalks, paving, parks and foundations made of Parts), trenches, seabed cave systems, swim-through reefs and tunnels under islands. Terrain materials are chosen per role in the panel. Press Generate to preview, then Copy script (or Download) and run it in the Roblox Studio Command Bar. The preview is coarser than the built terrain.

@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MdlTrace Map Generator</title>
+<style>
+:root{--bg:#0a0c0c;--panel:#101413;--panel2:#161c1a;--line:#232c29;--text:#e6eee9;--muted:#8896a0;--accent:#c4ff4d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+#app{display:grid;grid-template-columns:340px minmax(0,1fr);height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px;min-height:0}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:18px}
+header a{color:var(--accent);text-decoration:none}
+section{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;flex:none}
+h2{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+label{display:grid;grid-template-columns:1fr 130px;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%;min-width:0}
+input[type=checkbox]{width:auto;justify-self:start}
+button{background:#1d2623;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.primary{background:var(--accent);color:#111a05;border-color:var(--accent);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.note{font-size:12px;color:var(--muted)}
+main{position:relative;min-width:0;min-height:0}
+canvas{display:block}
+#tools{position:absolute;top:10px;left:10px;display:flex;gap:6px;flex-wrap:wrap}
+@media (max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:60vh auto;height:auto}main{order:-1}aside{overflow:visible}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <header><h1>Map Generator</h1><a href="index.html">&larr; Menu</a></header>
+    <section>
+      <h2>World</h2>
+      <label>Seed<input id="seed" type="number" value="1337"></label>
+      <label>Map width (studs)<select id="size"><option>4096</option><option selected>8192</option><option>12288</option><option>16384</option></select></label>
+      <label>Ocean depth<input id="depth" type="number" value="96" min="64" max="240" step="4"></label>
+      <label>Islands<input id="islands" type="number" value="14" min="1" max="60"></label>
+      <label>Smallest radius<input id="minR" type="number" value="160" min="80" max="2000" step="20"></label>
+      <label>Largest radius<input id="maxR" type="number" value="1100" min="100" max="3000" step="50"></label>
+      <label>Islands with a city %<input id="cityPct" type="number" value="45" min="0" max="100" step="5"></label>
+      <label>Island biomes<select id="biome"><option value="mixed">Mixed</option><option value="tropical">Tropical</option><option value="forest">Forest</option><option value="rocky">Rocky</option><option value="volcanic">Volcanic</option><option value="snowy">Snowy</option><option value="desert">Desert</option></select></label>
+    </section>
+    <section>
+      <h2>Underwater</h2>
+      <label>Trenches<input id="trenches" type="number" value="3" min="0" max="12"></label>
+      <label>Trench depth<input id="trenchDepth" type="number" value="220" min="60" max="600" step="20"></label>
+      <label>Cave systems<input id="caves" type="number" value="10" min="0" max="60"></label>
+      <label>Swim-through reefs<input id="reefs" type="number" value="8" min="0" max="40"></label>
+      <label>Island tunnels<input id="tunnels" type="checkbox" checked></label>
+    </section>
+    <button id="generate" class="primary" type="button">Generate</button>
+    <button id="random" type="button">New random map</button>
+    <section>
+      <h2>Terrain types</h2>
+      <div id="mats" style="display:flex;flex-direction:column;gap:6px"></div>
+    </section>
+    <section>
+      <h2>Roblox export</h2>
+      <label>Clear terrain first<input id="clear" type="checkbox" checked></label>
+      <div class="row"><button id="copy" class="primary" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
+      <div class="note">Open an empty place in Roblox Studio and delete the Baseplate. Paste the script into the Command Bar and press Enter. If it is too big to paste, insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.MapBuilder)</code> in the Command Bar. Large maps take a few minutes; progress prints in Output.</div>
+      <div class="note" id="state" aria-live="polite"></div>
+    </section>
+  </aside>
+  <main id="view">
+    <div id="tools"><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button></div>
+  </main>
+</div>
+<script id="core">
+const MapCore = (() => {
+  const CITY_Y = 12, BLOCK = 88, ROAD = 32, WALK = 8;
+  const rng = seed => {
+    let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+    return () => { s = s * 48271 % 2147483647; return (s - 1) / 2147483646; };
+  };
+  const sm = t => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+  const noise = seed => {
+    const r = rng(seed * 7 + 11), P = [];
+    for (let i = 0; i < 256; i++) P[i] = i;
+    for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = P[i]; P[i] = P[j]; P[j] = t; }
+    const at = (x, z) => P[(P[x & 255] + z) & 255] / 255;
+    const vn = (x, z) => {
+      const ix = Math.floor(x), iz = Math.floor(z), sx = sm(x - ix), sz = sm(z - iz);
+      const a = at(ix, iz), b = at(ix + 1, iz), c = at(ix, iz + 1), d = at(ix + 1, iz + 1);
+      const p = a + (b - a) * sx, q = c + (d - c) * sx;
+      return p + (q - p) * sz;
+    };
+    const fbm = (x, z) => (vn(x, z) * 4 + vn(x * 2.03 + 19.1, z * 2.03 + 7.3) * 2 + vn(x * 4.11 + 3.7, z * 4.11 + 31.9)) / 7 - 0.5;
+    return { vn, fbm };
+  };
+  const segDist = (px, pz, ax, az, bx, bz) => {
+    const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz;
+    let t = l > 0 ? ((px - ax) * dx + (pz - az) * dz) / l : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const x = px - ax - dx * t, z = pz - az - dz * t;
+    return Math.sqrt(x * x + z * z);
+  };
+  const cityParts = (r, nx, nz) => {
+    const parts = [], hx = (nx * (BLOCK + ROAD) + ROAD) / 2, hz = (nz * (BLOCK + ROAD) + ROAD) / 2;
+    const add = (k, u, v, w, d, lo, hi) => parts.push([k, u, v, w, d, lo, hi]);
+    const road = (u, v, w, d) => add(1, u, v, w, d, -4, 1);
+    for (let i = 0; i <= nx; i++) road(-hx + ROAD / 2 + i * (BLOCK + ROAD), 0, ROAD, hz * 2);
+    for (let j = 0; j <= nz; j++) for (let i = 0; i < nx; i++) road(-hx + ROAD + BLOCK / 2 + i * (BLOCK + ROAD), -hz + ROAD / 2 + j * (BLOCK + ROAD), BLOCK, ROAD);
+    for (let i = 0; i <= nx; i++) for (let j = 0; j < nz; j++) {
+      const u = -hx + ROAD / 2 + i * (BLOCK + ROAD), v0 = -hz + ROAD + j * (BLOCK + ROAD);
+      for (let n = 0; n < 4; n++) add(2, u, v0 + 14 + n * 20, 1, 10, 1, 1.2);
+    }
+    for (let j = 0; j <= nz; j++) for (let i = 0; i < nx; i++) {
+      const v = -hz + ROAD / 2 + j * (BLOCK + ROAD), u0 = -hx + ROAD + i * (BLOCK + ROAD);
+      for (let n = 0; n < 4; n++) add(2, u0 + 14 + n * 20, v, 10, 1, 1, 1.2);
+    }
+    const inner = BLOCK - WALK * 2;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const u = -hx + ROAD + BLOCK / 2 + i * (BLOCK + ROAD), v = -hz + ROAD + BLOCK / 2 + j * (BLOCK + ROAD);
+      add(3, u, v - BLOCK / 2 + WALK / 2, BLOCK, WALK, -4, 2);
+      add(3, u, v + BLOCK / 2 - WALK / 2, BLOCK, WALK, -4, 2);
+      add(3, u - BLOCK / 2 + WALK / 2, v, WALK, inner, -4, 2);
+      add(3, u + BLOCK / 2 - WALK / 2, v, WALK, inner, -4, 2);
+      if (r() < 0.1) { add(5, u, v, inner, inner, -4, 1.8); continue; }
+      add(4, u, v, inner, inner, -4, 1.6);
+      const layout = Math.floor(r() * 3), nu = layout === 0 ? 1 : 2, nv = layout === 2 ? 2 : 1;
+      const w = (inner - 6 * (nu + 1)) / nu, d = (inner - 6 * (nv + 1)) / nv;
+      for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) add(6 + Math.floor(r() * 3), u - inner / 2 + 6 + w / 2 + a * (w + 6), v - inner / 2 + 6 + d / 2 + b * (d + 6), w, d, 1.6, 3.6);
+    }
+    return { parts, hx, hz };
+  };
+  const generate = cfg => {
+    const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
+    const S = cfg.size, half = S / 2, D = cfg.depth;
+    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], trenches: [], reefs: [], caves: [], cities: [], mats: cfg.mats };
+    const radii = [];
+    for (let i = 0; i < cfg.islands; i++) radii.push(cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
+    radii.sort((a, b) => b - a);
+    if (radii.length) radii[0] = Math.max(cfg.minR, cfg.maxR);
+    for (const want of radii) {
+      let rad = Math.min(want, S * 0.27), placed = null;
+      for (let attempt = 0; attempt < 400 && !placed; attempt++) {
+        if (attempt && attempt % 80 === 0) rad = Math.max(cfg.minR, rad * 0.82);
+        const lim = half - rad * 1.45;
+        if (lim <= 0) { rad *= 0.8; continue; }
+        const x = between(-lim, lim), z = between(-lim, lim);
+        if (world.islands.every(o => Math.hypot(o.x - x, o.z - z) > (o.r + rad) * 1.4 + 60)) placed = { x, z, r: rad };
+      }
+      if (placed) world.islands.push(placed);
+    }
+    const eligible = world.islands.filter(i => i.r >= 360);
+    let cityCount = cfg.cityPct > 0 ? Math.max(1, Math.round(eligible.length * cfg.cityPct / 100)) : 0;
+    cityCount = Math.min(cityCount, eligible.length);
+    if (cfg.cityPct < 100 && cityCount === world.islands.length && cityCount > 1) cityCount--;
+    const chosen = new Set();
+    if (cityCount) chosen.add(eligible[0]);
+    const pool = eligible.slice(1);
+    while (chosen.size < cityCount) chosen.add(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+    world.islands.forEach(isl => {
+      const city = chosen.has(isl);
+      const list = city ? ["tropical", "forest", "rocky", "desert"] : ["tropical", "forest", "rocky", "volcanic", "snowy", "desert"];
+      isl.type = cfg.biome === "mixed" ? list[Math.floor(r() * list.length)] : cfg.biome;
+      const range = { tropical: [30, 90], forest: [50, 120], rocky: [90, 200], volcanic: [170, 300], snowy: [130, 260], desert: [30, 100] }[isl.type];
+      isl.peak = between(range[0], range[1]) * Math.min(1, 0.35 + isl.r / 900);
+      isl.city = 0;
+      if (city) {
+        const nx = Math.max(2, Math.min(9, Math.floor((isl.r * 0.88 - ROAD) / (BLOCK + ROAD))));
+        const nz = Math.max(2, nx - Math.floor(r() * 2));
+        const layout = cityParts(r, nx, nz), angle = between(0, Math.PI);
+        world.cities.push({ x: Math.round(isl.x), z: Math.round(isl.z), angle, cos: Math.cos(angle), sin: Math.sin(angle), hx: layout.hx, hz: layout.hz, parts: layout.parts });
+        isl.city = world.cities.length;
+      }
+    });
+    const clear = (x, z, pad) => world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.45 + pad);
+    const spot = pad => {
+      let x = 0, z = 0;
+      for (let a = 0; a < 300; a++) {
+        x = between(-half + pad, half - pad); z = between(-half + pad, half - pad);
+        if (clear(x, z, pad)) return [x, z, true];
+      }
+      return [x, z, false];
+    };
+    for (let i = 0; i < cfg.trenches; i++) {
+      let [x, z] = spot(120), a = between(0, Math.PI * 2);
+      const pts = [[x, z]], step = S / 14;
+      for (let k = 0; k < 6; k++) {
+        a += between(-0.6, 0.6);
+        x = Math.max(-half, Math.min(half, x + Math.cos(a) * step));
+        z = Math.max(-half, Math.min(half, z + Math.sin(a) * step));
+        pts.push([x, z]);
+      }
+      world.trenches.push({ pts, width: between(110, 230), depth: cfg.trenchDepth * between(0.7, 1) });
+    }
+    const cap = (x1, y1, z1, x2, y2, z2, rad) => world.caves.push([x1, y1, z1, x2, y2, z2, rad].map(v => Math.round(v * 10) / 10));
+    for (let i = 0; i < cfg.reefs; i++) {
+      const [x, z, ok] = spot(260);
+      if (!ok) continue;
+      const a = between(0, Math.PI * 2), len = between(200, 420), dx = Math.cos(a), dz = Math.sin(a), width = between(60, 85);
+      world.reefs.push({ x1: x - dx * len / 2, z1: z - dz * len / 2, x2: x + dx * len / 2, z2: z + dz * len / 2, r: width, h: D - 26 });
+      const holes = 2 + Math.floor(r() * 2);
+      for (let k = 0; k < holes; k++) {
+        const t = (k + 0.5) / holes - 0.5, cx = x + dx * len * t, cz = z + dz * len * t, y = -D + between(24, 34), reach = width + 24;
+        cap(cx - dz * reach, y, cz + dx * reach, cx + dz * reach, y, cz - dx * reach, between(15, 22));
+      }
+    }
+    for (let i = 0; i < cfg.caves; i++) {
+      const [x, z, ok] = spot(300);
+      if (!ok) continue;
+      const a = between(0, Math.PI * 2), len = between(150, 300), rad = between(18, 26), low = -D - between(50, 80);
+      const ax = x - Math.cos(a) * len / 2, az = z - Math.sin(a) * len / 2, bx = x + Math.cos(a) * len / 2, bz = z + Math.sin(a) * len / 2;
+      const mx = x - Math.sin(a) * between(-70, 70), mz = z + Math.cos(a) * between(-70, 70);
+      cap(ax, -D + 30, az, ax, low, az, rad);
+      cap(bx, -D + 30, bz, bx, low, bz, rad);
+      cap(ax, low, az, mx, low, mz, rad);
+      cap(mx, low, mz, bx, low, bz, rad);
+      cap(mx - 20, low + 4, mz, mx + 20, low + 4, mz, rad * 1.7);
+    }
+    if (cfg.tunnels) for (const isl of world.islands) {
+      if (isl.r < 250) continue;
+      const a = between(0, Math.PI * 2), b = a + between(1.7, 4.5), far = isl.r * 1.35;
+      const mx = isl.x + between(-0.15, 0.15) * isl.r, mz = isl.z + between(-0.15, 0.15) * isl.r;
+      cap(isl.x + Math.cos(a) * far, -44, isl.z + Math.sin(a) * far, mx, -48, mz, between(15, 19));
+      cap(mx, -48, mz, isl.x + Math.cos(b) * far, -44, isl.z + Math.sin(b) * far, between(15, 19));
+      cap(mx - 24, -46, mz, mx + 24, -46, mz, 30);
+    }
+    return world;
+  };
+  const sampler = world => {
+    const N = noise(world.seed), D = world.depth;
+    const column = (x, z) => {
+      const base = -D + N.fbm(x / 700, z / 700) * 30;
+      let cut = 0;
+      for (const t of world.trenches) {
+        const w = t.width * (1 + N.fbm(x / 160 + 50, z / 160) * 0.8);
+        let best = w;
+        for (let k = 0; k < t.pts.length - 1; k++) best = Math.min(best, segDist(x, z, t.pts[k][0], t.pts[k][1], t.pts[k + 1][0], t.pts[k + 1][1]));
+        if (best < w) cut = Math.max(cut, t.depth * sm((1 - best / w) * 1.4));
+      }
+      let h = base - cut;
+      for (const f of world.reefs) {
+        const d = segDist(x, z, f.x1, f.z1, f.x2, f.z2);
+        if (d < f.r) h = Math.max(h, base + f.h * sm((1 - d / f.r) * 2) + N.fbm(x / 30, z / 30) * 10);
+      }
+      let island = -1;
+      for (let i = 0; i < world.islands.length; i++) {
+        const s = world.islands[i], dx = x - s.x, dz = z - s.z, lim = s.r * 1.9;
+        if (dx > lim || dx < -lim || dz > lim || dz < -lim) continue;
+        const scale = s.r * 0.45;
+        const q = Math.sqrt(dx * dx + dz * dz) / (s.r * (1 + N.fbm(x / scale + i * 17.3, z / scale) * 0.5));
+        let y;
+        if (q >= 1.5) continue;
+        if (q >= 1) y = base * sm((q - 1) / 0.5);
+        else if (q >= 0.82) y = (1 - q) / 0.18 * 6;
+        else {
+          const m = (0.82 - q) / 0.82;
+          let shape = sm(m);
+          if (s.type === "volcanic") shape = Math.pow(shape, 1.5);
+          y = 6 + s.peak * shape * (0.55 + (N.fbm(x / 240, z / 240) + 0.5) * 0.9) + N.fbm(x / 60, z / 60) * 10 * Math.min(1, m * 4);
+          if (s.type === "volcanic" && q < 0.14) y -= s.peak * 0.35 * sm(1 - q / 0.14);
+        }
+        if (q < 1.5 && y > h) { h = y; island = i; }
+      }
+      let paved = false;
+      for (const c of world.cities) {
+        const dx = x - c.x, dz = z - c.z, u = dx * c.cos - dz * c.sin, v = dx * c.sin + dz * c.cos;
+        const out = Math.max(Math.abs(u) - c.hx, Math.abs(v) - c.hz, 0);
+        if (out < 90) {
+          const w = 1 - sm((out - 12) / 78);
+          h = h * (1 - w) + CITY_Y * w;
+          if (out <= 6) paved = true;
+        }
+      }
+      return [h, island, paved];
+    };
+    const material = (x, z, h, slope, island, paved) => {
+      const M = world.mats;
+      if (paved) return M.city;
+      if (h < -D - 40) return M.trench;
+      if (h < -12) return N.fbm(x / 90, z / 90) > 0.08 ? M.seabedRock : M.seabed;
+      if (island < 0) return M.seabed;
+      const s = world.islands[island], n = N.fbm(x / 70, z / 70);
+      if (h < 7) return s.type === "volcanic" ? M.volcanic : M.beach;
+      if (s.type === "volcanic") return h > s.peak * 0.7 && n > 0.1 ? M.lava : M.volcanic;
+      if (slope > 1.15) return M.cliff;
+      if (s.type === "desert") return n > 0.08 ? M.desert : M.beach;
+      if (s.type === "snowy") return h < 20 && n < 0 ? M.dirt : M.snow;
+      if (s.type === "rocky") return h > s.peak * 0.6 || n > 0.12 ? M.cliff : n < -0.12 ? M.dirt : M.grass;
+      if (s.type === "forest") return n > -0.06 ? M.forest : M.dirt;
+      return n > 0.07 ? M.forest : M.grass;
+    };
+    return { column, material };
+  };
+  const lua = v => {
+    if (Array.isArray(v)) return "{" + v.map(lua).join(",") + "}";
+    if (typeof v === "object" && v) return "{" + Object.entries(v).map(([k, x]) => k + "=" + lua(x)).join(",") + "}";
+    if (typeof v === "string") return JSON.stringify(v);
+    return String(v);
+  };
+  const script = (world, runtime, clearFirst) => {
+    const data = { ...world, clear: clearFirst, islands: world.islands.map(i => ({ x: i.x, z: i.z, r: i.r, peak: i.peak, type: i.type })) };
+    return runtime.trim().replace("__DATA__", () => lua(data)) + "\n";
+  };
+  return { generate, sampler, script, CITY_Y };
+})();
+</script>
+<script id="runtime" type="text/plain">
+local W = __DATA__
+local CITY_Y = 12
+local Terrain = workspace.Terrain
+local floor, ceil, sqrt, abs, max, min = math.floor, math.ceil, math.sqrt, math.abs, math.max, math.min
+local band = bit32.band
+
+local function rng(seed)
+	local s = (floor(abs(seed)) % 2147483646) + 1
+	return function()
+		s = s * 48271 % 2147483647
+		return (s - 1) / 2147483646
+	end
+end
+
+local function sm(t)
+	if t < 0 then t = 0 elseif t > 1 then t = 1 end
+	return t * t * (3 - 2 * t)
+end
+
+local P = {}
+do
+	local r = rng(W.seed * 7 + 11)
+	for i = 0, 255 do P[i] = i end
+	for i = 255, 1, -1 do
+		local j = floor(r() * (i + 1))
+		P[i], P[j] = P[j], P[i]
+	end
+end
+
+local function at(x, z)
+	return P[band(P[band(x, 255)] + z, 255)] / 255
+end
+
+local function vn(x, z)
+	local ix, iz = floor(x), floor(z)
+	local sx, sz = sm(x - ix), sm(z - iz)
+	local a, b, c, d = at(ix, iz), at(ix + 1, iz), at(ix, iz + 1), at(ix + 1, iz + 1)
+	local p, q = a + (b - a) * sx, c + (d - c) * sx
+	return p + (q - p) * sz
+end
+
+local function fbm(x, z)
+	return (vn(x, z) * 4 + vn(x * 2.03 + 19.1, z * 2.03 + 7.3) * 2 + vn(x * 4.11 + 3.7, z * 4.11 + 31.9)) / 7 - 0.5
+end
+
+local function segDist(px, pz, ax, az, bx, bz)
+	local dx, dz = bx - ax, bz - az
+	local l = dx * dx + dz * dz
+	local t = 0
+	if l > 0 then t = ((px - ax) * dx + (pz - az) * dz) / l end
+	if t < 0 then t = 0 elseif t > 1 then t = 1 end
+	local x, z = px - ax - dx * t, pz - az - dz * t
+	return sqrt(x * x + z * z)
+end
+
+local D = W.depth
+
+local function column(x, z)
+	local base = -D + fbm(x / 700, z / 700) * 30
+	local cut = 0
+	for _, t in W.trenches do
+		local w = t.width * (1 + fbm(x / 160 + 50, z / 160) * 0.8)
+		local best = w
+		for k = 1, #t.pts - 1 do
+			best = min(best, segDist(x, z, t.pts[k][1], t.pts[k][2], t.pts[k + 1][1], t.pts[k + 1][2]))
+		end
+		if best < w then cut = max(cut, t.depth * sm((1 - best / w) * 1.4)) end
+	end
+	local h = base - cut
+	for _, f in W.reefs do
+		local d = segDist(x, z, f.x1, f.z1, f.x2, f.z2)
+		if d < f.r then h = max(h, base + f.h * sm((1 - d / f.r) * 2) + fbm(x / 30, z / 30) * 10) end
+	end
+	local island = 0
+	for i, s in W.islands do
+		local dx, dz, lim = x - s.x, z - s.z, s.r * 1.9
+		if dx > lim or dx < -lim or dz > lim or dz < -lim then continue end
+		local scale = s.r * 0.45
+		local q = sqrt(dx * dx + dz * dz) / (s.r * (1 + fbm(x / scale + (i - 1) * 17.3, z / scale) * 0.5))
+		if q >= 1.5 then continue end
+		local y
+		if q >= 1 then
+			y = base * sm((q - 1) / 0.5)
+		elseif q >= 0.82 then
+			y = (1 - q) / 0.18 * 6
+		else
+			local m = (0.82 - q) / 0.82
+			local shape = sm(m)
+			if s.type == "volcanic" then shape = shape ^ 1.5 end
+			y = 6 + s.peak * shape * (0.55 + (fbm(x / 240, z / 240) + 0.5) * 0.9) + fbm(x / 60, z / 60) * 10 * min(1, m * 4)
+			if s.type == "volcanic" and q < 0.14 then y -= s.peak * 0.35 * sm(1 - q / 0.14) end
+		end
+		if y > h then
+			h = y
+			island = i
+		end
+	end
+	local paved = false
+	for _, c in W.cities do
+		local dx, dz = x - c.x, z - c.z
+		local u, v = dx * c.cos - dz * c.sin, dx * c.sin + dz * c.cos
+		local out = max(abs(u) - c.hx, abs(v) - c.hz, 0)
+		if out < 90 then
+			local w = 1 - sm((out - 12) / 78)
+			h = h * (1 - w) + CITY_Y * w
+			if out <= 6 then paved = true end
+		end
+	end
+	return h, island, paved
+end
+
+local Mat = {}
+for key, name in W.mats do
+	Mat[key] = Enum.Material[name]
+end
+
+local function material(x, z, h, slope, island, paved)
+	if paved then return Mat.city end
+	if h < -D - 40 then return Mat.trench end
+	if h < -12 then
+		if fbm(x / 90, z / 90) > 0.08 then return Mat.seabedRock end
+		return Mat.seabed
+	end
+	if island == 0 then return Mat.seabed end
+	local s, n = W.islands[island], fbm(x / 70, z / 70)
+	if h < 7 then
+		if s.type == "volcanic" then return Mat.volcanic end
+		return Mat.beach
+	end
+	if s.type == "volcanic" then
+		if h > s.peak * 0.7 and n > 0.1 then return Mat.lava end
+		return Mat.volcanic
+	end
+	if slope > 1.15 then return Mat.cliff end
+	if s.type == "desert" then
+		if n > 0.08 then return Mat.desert end
+		return Mat.beach
+	end
+	if s.type == "snowy" then
+		if h < 20 and n < 0 then return Mat.dirt end
+		return Mat.snow
+	end
+	if s.type == "rocky" then
+		if h > s.peak * 0.6 or n > 0.12 then return Mat.cliff end
+		if n < -0.12 then return Mat.dirt end
+		return Mat.grass
+	end
+	if s.type == "forest" then
+		if n > -0.06 then return Mat.forest end
+		return Mat.dirt
+	end
+	if n > 0.07 then return Mat.forest end
+	return Mat.grass
+end
+
+local function box(x0, y0, z0, x1, y1, z1)
+	return Region3.new(Vector3.new(x0, y0, z0), Vector3.new(x1, y1, z1))
+end
+
+local function fill(x0, y0, z0, x1, y1, z1, mat)
+	if y1 <= y0 then return end
+	Terrain:FillBlock(CFrame.new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Vector3.new(x1 - x0, y1 - y0, z1 - z0), mat)
+end
+
+local function chunk(x0, z0, size)
+	local n = size / 4
+	local heights, islands, paveds = {}, {}, {}
+	local low, high = math.huge, -math.huge
+	for i = 0, n + 1 do
+		heights[i], islands[i], paveds[i] = {}, {}, {}
+		for k = 0, n + 1 do
+			local h, island, paved = column(x0 + i * 4 - 2, z0 + k * 4 - 2)
+			heights[i][k], islands[i][k], paveds[i][k] = h, island, paved
+			if i >= 1 and i <= n and k >= 1 and k <= n then
+				low, high = min(low, h), max(high, h)
+			end
+		end
+	end
+	local near = {}
+	local caveLow, caveHigh = math.huge, -math.huge
+	for _, c in W.caves do
+		local pad = c[7] * 1.3 + 8
+		if min(c[1], c[4]) - pad < x0 + size and max(c[1], c[4]) + pad > x0 and min(c[3], c[6]) - pad < z0 + size and max(c[3], c[6]) + pad > z0 then
+			table.insert(near, c)
+			caveLow = min(caveLow, min(c[2], c[5]) - pad)
+			caveHigh = max(caveHigh, max(c[2], c[5]) + pad)
+		end
+	end
+	local y0 = max(W.floor, floor((min(low - 12, caveLow)) / 4) * 4)
+	local y1 = ceil((high + 4) / 4) * 4
+	if #near > 0 then y1 = max(y1, min(ceil(caveHigh / 4) * 4, 0)) end
+	fill(x0, W.floor - 16, z0, x0 + size, y0, z0 + size, Mat.cliff)
+	fill(x0, y1, z0, x0 + size, 0, z0 + size, Enum.Material.Water)
+	local ny = (y1 - y0) / 4
+	local mats, solid, liquid = {}, {}, {}
+	for i = 1, n do
+		mats[i], solid[i], liquid[i] = {}, {}, {}
+		for j = 1, ny do
+			mats[i][j], solid[i][j], liquid[i][j] = {}, {}, {}
+		end
+		local x = x0 + i * 4 - 2
+		for k = 1, n do
+			local z = z0 + k * 4 - 2
+			local h = heights[i][k]
+			local slope = max(abs(heights[i + 1][k] - heights[i - 1][k]), abs(heights[i][k + 1] - heights[i][k - 1])) / 8
+			local top = material(x, z, h, slope, islands[i][k], paveds[i][k])
+			for j = 1, ny do
+				local y = y0 + j * 4 - 2
+				local occ = (h - (y - 2)) / 4
+				if occ < 0 then occ = 0 elseif occ > 1 then occ = 1 end
+				if occ > 0 then
+					for _, c in near do
+						local rad = c[7]
+						local ax, ay, az = c[1], c[2], c[3]
+						local dx, dy, dz = c[4] - ax, c[5] - ay, c[6] - az
+						local l = dx * dx + dy * dy + dz * dz
+						local t = 0
+						if l > 0 then t = ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / l end
+						if t < 0 then t = 0 elseif t > 1 then t = 1 end
+						local ex, ey, ez = x - ax - dx * t, y - ay - dy * t, z - az - dz * t
+						local d = sqrt(ex * ex + ey * ey + ez * ez)
+						if d < rad * 1.3 + 4 then
+							d -= rad * (1 + (vn(x / 24 + y / 31, z / 24 - y / 29) - 0.5) * 0.5)
+							local open = 0.5 + d / 4
+							if open < 0 then open = 0 end
+							if open < occ then occ = open end
+						end
+					end
+				end
+				local mat = Enum.Material.Air
+				if occ > 0 then
+					if y > h - 10 then mat = top else mat = Mat.cliff end
+				end
+				mats[i][j][k] = mat
+				solid[i][j][k] = occ
+				liquid[i][j][k] = (y < 0 and occ < 1) and 1 or 0
+			end
+		end
+	end
+	if ny > 0 then
+		Terrain:WriteVoxelChannels(box(x0, y0, z0, x0 + size, y1, z0 + size), 4, {
+			SolidMaterial = mats,
+			SolidOccupancy = solid,
+			LiquidOccupancy = liquid,
+		})
+	end
+end
+
+local old = workspace:FindFirstChild("GeneratedMap")
+if old then old:Destroy() end
+if W.clear then Terrain:Clear() end
+
+local folder = Instance.new("Model")
+folder.Name = "GeneratedMap"
+folder.Parent = workspace
+
+local styles = {
+	{ "Road", Enum.Material.Asphalt, Color3.fromRGB(52, 54, 58) },
+	{ "LaneLine", Enum.Material.SmoothPlastic, Color3.fromRGB(232, 194, 62) },
+	{ "Sidewalk", Enum.Material.Concrete, Color3.fromRGB(176, 175, 168) },
+	{ "Paving", Enum.Material.Pavement, Color3.fromRGB(122, 118, 112) },
+	{ "Park", Enum.Material.Grass, Color3.fromRGB(86, 138, 66) },
+	{ "Foundation", Enum.Material.Concrete, Color3.fromRGB(150, 146, 138) },
+	{ "Foundation", Enum.Material.Concrete, Color3.fromRGB(168, 150, 128) },
+	{ "Foundation", Enum.Material.Concrete, Color3.fromRGB(122, 130, 140) },
+}
+
+for index, c in W.cities do
+	local city = Instance.new("Model")
+	city.Name = "City" .. index
+	city.Parent = folder
+	local origin = CFrame.new(c.x, CITY_Y, c.z) * CFrame.Angles(0, c.angle, 0)
+	for count, p in c.parts do
+		local style = styles[p[1]]
+		local part = Instance.new("Part")
+		part.Name = style[1]
+		part.Anchored = true
+		part.Size = Vector3.new(p[4], p[7] - p[6], p[5])
+		part.CFrame = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3])
+		part.Material = style[2]
+		part.Color = style[3]
+		part.TopSurface = Enum.SurfaceType.Smooth
+		part.BottomSurface = Enum.SurfaceType.Smooth
+		part.Parent = city
+		if count % 500 == 0 then task.wait() end
+	end
+end
+
+local SIZE = 128
+local half = W.size / 2
+local total = (W.size / SIZE) ^ 2
+local done, last = 0, os.clock()
+for x0 = -half, half - SIZE, SIZE do
+	for z0 = -half, half - SIZE, SIZE do
+		chunk(x0, z0, SIZE)
+		done += 1
+		if os.clock() - last > 0.1 then
+			task.wait()
+			last = os.clock()
+		end
+		if done % ceil(total / 20) == 0 then print(string.format("Map terrain %d%%", floor(done / total * 100))) end
+	end
+end
+print("Map finished")
+return true
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
+const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
+const PART_COLORS = [0x34363a,0xe8c23e,0xb0afa8,0x7a7670,0x568a42,0x96928a,0xa89680,0x7a828c];
+const FIELDS = ['seed','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','clear'];
+const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
+const saved = store.get();
+
+for (const [key,title,def] of ROLES) {
+  const label = document.createElement('label');
+  label.textContent = title;
+  const sel = document.createElement('select');
+  sel.id = 'mat_'+key;
+  for (const name of Object.keys(MATERIALS)) sel.add(new Option(name,name));
+  sel.value = saved['mat_'+key] in MATERIALS ? saved['mat_'+key] : def;
+  sel.onchange = () => build();
+  label.append(sel);
+  $('mats').append(label);
+}
+for (const id of FIELDS) {
+  if (!(id in saved)) continue;
+  if ($(id).type === 'checkbox') $(id).checked = saved[id]; else $(id).value = saved[id];
+}
+
+const read = () => {
+  const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
+  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,mats:{}};
+  const keep = {};
+  for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
+  for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
+  store.set(keep);
+  return cfg;
+};
+
+const view = $('view');
+let renderer, scene, camera, controls, group, water, caveGroup, world, cityIndex = 0;
+try {
+  renderer = new THREE.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  view.prepend(renderer.domElement);
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9fc4dc);
+  camera = new THREE.PerspectiveCamera(50,1,2,80000);
+  controls = new OrbitControls(camera,renderer.domElement);
+  scene.add(new THREE.HemisphereLight(0xffffff,0x3a4a55,1.9));
+  const sun = new THREE.DirectionalLight(0xfff2d8,1.6);
+  sun.position.set(0.5,1,0.3);
+  scene.add(sun);
+  new ResizeObserver(() => {
+    const w = view.clientWidth, h = view.clientHeight;
+    renderer.setSize(w,h);
+    camera.aspect = w/Math.max(1,h);
+    camera.updateProjectionMatrix();
+  }).observe(view);
+  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene,camera); });
+} catch (error) {
+  $('state').textContent = 'Preview needs WebGL; export still works.';
+}
+
+const look = (x,z,dist,top) => {
+  if (!camera) return;
+  controls.target.set(x,0,z);
+  camera.position.set(x,top?dist*1.45:dist*0.75,top?z+1:z+dist*0.85);
+  controls.update();
+};
+
+const disposeTree = obj => obj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+
+const draw = () => {
+  if (!scene) return;
+  if (group) { scene.remove(group); disposeTree(group); }
+  group = new THREE.Group();
+  const S = world.size, N = 512, {column,material} = MapCore.sampler(world), step = S/N;
+  const geo = new THREE.PlaneGeometry(S,S,N,N);
+  geo.rotateX(-Math.PI/2);
+  const pos = geo.attributes.position, cols = new Float32Array(pos.count*3), data = [];
+  for (let i = 0; i < pos.count; i++) {
+    const c = column(pos.getX(i),pos.getZ(i));
+    data.push(c);
+    pos.setY(i,c[0]);
+  }
+  const color = new THREE.Color(), row = N+1;
+  for (let i = 0; i < pos.count; i++) {
+    const [h,isl,paved] = data[i], ix = i%row, iz = Math.floor(i/row);
+    const slope = Math.max(Math.abs(pos.getY(iz*row+Math.min(N,ix+1))-pos.getY(iz*row+Math.max(0,ix-1))),Math.abs(pos.getY(Math.min(N,iz+1)*row+ix)-pos.getY(Math.max(0,iz-1)*row+ix)))/(2*step);
+    color.set(MATERIALS[material(pos.getX(i),pos.getZ(i),h,slope,isl,paved)]);
+    color.toArray(cols,i*3);
+  }
+  geo.setAttribute('color',new THREE.BufferAttribute(cols,3));
+  geo.computeVertexNormals();
+  group.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true})));
+  const count = world.cities.reduce((a,c) => a+c.parts.length,0);
+  if (count) {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial(),count);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0,1,0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    let n = 0;
+    for (const c of world.cities) for (const [k,u,v,w,d,lo,hi] of c.parts) {
+      p.set(c.x+u*c.cos+v*c.sin,MapCore.CITY_Y+(lo+hi)/2,c.z-u*c.sin+v*c.cos);
+      q.setFromAxisAngle(up,c.angle);
+      mesh.setMatrixAt(n,m.compose(p,q,s.set(w,hi-lo,d)));
+      mesh.setColorAt(n,color.set(PART_COLORS[k-1]));
+      n++;
+    }
+    group.add(mesh);
+  }
+  const showWater = water ? water.visible : true, showCaves = caveGroup ? caveGroup.visible : false;
+  water = new THREE.Mesh(new THREE.PlaneGeometry(S,S).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({color:0x1f6f9c,transparent:true,opacity:0.62,depthWrite:false}));
+  water.visible = showWater;
+  group.add(water);
+  caveGroup = new THREE.Group();
+  const tube = new THREE.MeshBasicMaterial({color:0xff9d2e,transparent:true,opacity:0.55,depthTest:false});
+  for (const [x1,y1,z1,x2,y2,z2,r] of world.caves) {
+    const a = new THREE.Vector3(x1,y1,z1), b = new THREE.Vector3(x2,y2,z2), len = a.distanceTo(b);
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r,len,3,8),tube);
+    mesh.position.copy(a).lerp(b,0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),b.sub(a).normalize());
+    caveGroup.add(mesh);
+  }
+  caveGroup.visible = showCaves;
+  group.add(caveGroup);
+  scene.add(group);
+};
+
+const build = (frame) => {
+  const cfg = read();
+  world = MapCore.generate(cfg);
+  const parts = world.cities.reduce((a,c) => a+c.parts.length,0);
+  $('state').textContent = `${world.islands.length} of ${cfg.islands} islands placed, ${world.cities.length} with a city, ${parts} city parts, ${world.caves.length} cave segments.`;
+  draw();
+  if (frame) look(0,0,world.size*0.75,false);
+};
+
+const source = () => { read(); return MapCore.script(world,$('runtime').textContent,$('clear').checked); };
+const save = (name,text) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text],{type:'text/plain'}));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href),1000);
+};
+
+$('generate').onclick = () => build(true);
+$('random').onclick = () => { $('seed').value = Math.floor(Math.random()*1000000); build(true); };
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(source()); $('state').textContent = 'Script copied.'; }
+  catch { $('state').textContent = 'Copy was blocked; use Download .lua.'; }
+};
+$('dlLua').onclick = () => save(`map_${world.seed}.lua`,source());
+$('dlModel').onclick = () => save('MapBuilder.rbxmx',`<roblox version="4"><Item class="ModuleScript" referent="R0"><Properties><string name="Name">MapBuilder</string><ProtectedString name="Source"><![CDATA[${source()}]]></ProtectedString></Properties></Item></roblox>`);
+$('camAll').onclick = () => look(0,0,world.size*0.75,false);
+$('camTop').onclick = () => look(0,0,world.size*0.75,true);
+$('camCity').onclick = () => {
+  if (!world.cities.length) return;
+  const c = world.cities[cityIndex++ % world.cities.length];
+  look(c.x,c.z,Math.max(c.hx,c.hz)*2.4,false);
+};
+$('waterBtn').onclick = () => { if (water) water.visible = !water.visible; };
+$('caveBtn').onclick = () => { if (caveGroup) caveGroup.visible = !caveGroup.visible; };
+
+build(true);
+</script>
+</body>
+</html>
