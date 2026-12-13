@@ -6191,6 +6191,10 @@ const WALK_FIELDS = [
   ['aBack', 'Breath lean back °', 0, 40, 1, 18, ['breath']],
   ['aFwd', 'Breath lean forward °', 0, 40, 1, 20, ['breath']],
   ['aNeck', 'Neck lean share while breathing', 0, 1.5, 0.05, 0.8, ['breath']],
+  ['aLook', 'Head aim ° (0 = forward, + = up)', -40, 60, 1, 0, ['breath']],
+  ['aArms', 'Arms up to chest °', 0, 90, 1, 50, ['breath']],
+  ['aElbow', 'Arm bend at chest °', 0, 120, 1, 70, ['breath']],
+  ['aOpen', 'Arms open out when beaming °', 0, 90, 1, 45, ['breath']],
   ['aShake', 'Neck shake °', 0, 15, 0.5, 5, ['breath']],
   ['aHead', 'Head shake °', 0, 5, 0.1, 1, ['breath']],
   ['aJaw', 'Breath jaw opening °', 0, 60, 1, 35, ['breath']],
@@ -6780,7 +6784,7 @@ function buildAction(kind, w) {
     const u = Math.min(1, t / length);
     const legs = {L: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
-    let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0, neckY = 0, headY = 0;
+    let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0, neckY = 0, headY = 0, chest = 0, open = 0;
     if (kind === 'breath') {
       const at = u * length, hit = w.aCharge + w.aStrike, end = hit + w.aHold;
       const lean = at < w.aCharge ? -w.aBack * sm(at / w.aCharge) : at < hit ? -w.aBack + (w.aBack + w.aFwd) * sm5((at - w.aCharge) / w.aStrike) : w.aFwd * (1 - sm5((at - end) / recover));
@@ -6791,7 +6795,13 @@ function buildAction(kind, w) {
       neckP = (-lean * w.aNeck + 0.5 * w.aShake * nodding) / nNeck;
       neckR = 0.5 * w.aShake * side / nNeck;
       const counter = state.parts.some(p => p.type === 'neck') ? w.aShake : 0;
-      headP = lean * (lean > 0 ? 0.6 * w.aNeck : 0.25) - 0.5 * counter * nodding + w.aHead * buzz(10.3, 6.1);
+      const level = lean * ((state.parts.some(q => q.type === 'torso') ? 1 : 0) + (state.parts.some(q => q.type === 'neck') ? w.aNeck : 0));
+      const chain = q => q && q.type === 'head' ? 1 + chain(q.parent) : 0;
+      const nHead = Math.max(1, ...state.parts.map(chain));
+      headP = (level + w.aLook * sm5(at / 0.4) * (1 - sm5((at - end) / recover)) - 0.5 * counter * nodding + w.aHead * buzz(10.3, 6.1)) / nHead;
+      const rest = 1 - sm5((at - end) / recover);
+      chest = sm5(at / Math.max(0.3, 0.8 * (w.aCharge + w.aStrike))) * rest;
+      open = sm5((at - w.aCharge) / Math.max(0.25, 1.5 * w.aStrike)) * rest;
       headR = -0.5 * counter * side + w.aHead * buzz(9.1, 12.7);
       neckY = w.aShake * side / nNeck;
       headY = -counter * side + w.aHead * buzz(6.7, 10.9);
@@ -6898,11 +6908,11 @@ function buildAction(kind, w) {
         if (first) {
           const axis = new THREE.Vector3().crossVectors(dir, up.clone().negate());
           const drop = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), dir.angleTo(up.clone().negate()) * w.armDrop) : new THREE.Quaternion();
-          r = about(ahead, armR).multiply(about(up, s * w.armIn)).multiply(about(right, w.armRaise + armP)).multiply(drop);
+          r = about(ahead, armR - s * 0.6 * w.aOpen * open).multiply(about(up, s * (w.armIn - w.aOpen * open))).multiply(about(right, w.armRaise + armP + w.aArms * chest)).multiply(drop);
         } else if (p.parent.parent && p.parent.parent.type !== 'arm') {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
-          r = about(up, s * w.foreIn);
-          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow));
+          r = about(up, s * (w.foreIn + 30 * chest * (1 - open) - 0.5 * w.aOpen * open));
+          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow + w.aElbow * chest * (1 - 0.4 * open)));
         }
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
