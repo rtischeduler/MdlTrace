@@ -126,6 +126,7 @@ details[open]>summary{margin-bottom:8px}
       <button data-tab="parts">Parts</button>
       <button data-tab="tune">Tune</button>
       <button data-tab="anim">Animate</button>
+      <button data-tab="export">Export</button>
     </nav>
     <div class="panes">
       <div class="pane" data-pane="models">
@@ -224,6 +225,23 @@ details[open]>summary{margin-bottom:8px}
           <div id="jigFields" style="display:flex;flex-direction:column;gap:8px"></div>
           <div id="jigGroups" style="display:flex;flex-direction:column;gap:4px"></div>
           <div class="row"><button id="jigAdd" type="button">Apply to keyframes</button><button id="jigRemove" type="button">Remove</button></div>
+        </section>
+      </div>
+
+      <div class="pane" data-pane="export" hidden>
+        <section class="card">
+          <h2>Export to Roblox</h2>
+          <label for="rbxName">Kaiju name (empty = model name)</label>
+          <input id="rbxName" type="text" autocomplete="off">
+          <label for="rbxHeight">Height in studs</label>
+          <input id="rbxHeight" type="text" inputmode="decimal" value="50">
+          <label for="ghToken">GitHub token</label>
+          <div class="row"><input id="ghToken" type="password" autocomplete="off" spellcheck="false"><button id="ghShow" type="button">Show</button></div>
+          <label class="check"><input id="ghRemember" type="checkbox"> Remember on this device</label>
+          <button id="rbxSend" class="primary" type="button">Export to KO-Rescript</button>
+          <button id="rbxZip" type="button">Download as zip</button>
+          <div id="rbxState" class="pill" aria-live="polite"></div>
+          <p class="hint">Meshes, textures and every animation with keyframes are sent to Kaijus. Then run "Convert Kaiju" in GitHub Actions to get the .rbxm and the asset IDs.</p>
         </section>
       </div>
 
@@ -7586,6 +7604,515 @@ async function renderSaved() {
   const record = last && await dbGet('models', last);
   if (record && !state.source) await openSaved(record);
 })();
+
+const RBX_REPO = 'rtischeduler/KO-Rescript';
+const GH = 'https://api.github.com';
+const GH_STORE = 'mdltrace.github';
+const MESH_TRIS = 18000;
+const MAP_SIZE = 1024;
+const ex = {
+  token: $('#ghToken'), show: $('#ghShow'), remember: $('#ghRemember'), name: $('#rbxName'), height: $('#rbxHeight'),
+  send: $('#rbxSend'), zip: $('#rbxZip'), state: $('#rbxState')
+};
+
+function exportState(text, kind) {
+  ex.state.textContent = text;
+  ex.state.className = 'pill' + (kind ? ' ' + kind : '');
+}
+
+const round = v => Math.round(v * 100000) / 100000 || 0;
+const safeName = s => String(s || '').replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+async function hashText(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function makeCanvas(w, h) {
+  return Object.assign(document.createElement('canvas'), {width: w, height: h});
+}
+
+function imageCanvas(img) {
+  const scale = Math.min(1, MAP_SIZE / Math.max(img.width, img.height));
+  const canvas = makeCanvas(Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale)));
+  const g = canvas.getContext('2d', {willReadFrequently: true});
+  if (img.data && !(img instanceof ImageData)) {
+    const raw = makeCanvas(img.width, img.height);
+    const channels = img.data.length / (img.width * img.height);
+    const out = new ImageData(img.width, img.height);
+    for (let i = 0; i < img.width * img.height; i++) {
+      for (let c = 0; c < 4; c++) out.data[i * 4 + c] = c < channels ? img.data[i * channels + c] : 255;
+    }
+    raw.getContext('2d').putImageData(out, 0, 0);
+    g.drawImage(raw, 0, 0, canvas.width, canvas.height);
+  } else g.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+async function pngBytes(canvas) {
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  if (!blob) throw new Error('The browser could not read a texture.');
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function editPixels(canvas, edit) {
+  const g = canvas.getContext('2d', {willReadFrequently: true});
+  const image = g.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < image.data.length; i += 4) edit(image.data, i);
+  g.putImageData(image, 0, 0);
+  return canvas;
+}
+
+const srgbOf = color => new THREE.Color().copy(color).convertLinearToSRGB();
+
+async function bakeMaterial(mat) {
+  const map = colorMapOf(mat);
+  const alpha = !!(mat.transparent || mat.alphaTest > 0);
+  const base = mat.color ? srgbOf(mat.color) : new THREE.Color(1, 1, 1);
+  const out = {
+    map: map && map.image ? map : null, textures: {}, alpha,
+    color: [base.r, base.g, base.b].map(v => round(Math.min(1, v))),
+    transparency: mat.transparent && mat.opacity < 1 ? round(1 - mat.opacity) : 0
+  };
+  if (out.map) {
+    const canvas = imageCanvas(map.image);
+    const tint = mat.map ? base : new THREE.Color(1, 1, 1);
+    let glow = null;
+    const power = mat.emissive ? srgbOf(mat.emissive) : null;
+    if (mat.map && power && Math.max(power.r, power.g, power.b) > 0.02) {
+      const source = mat.emissiveMap && mat.emissiveMap.image ? imageCanvas(mat.emissiveMap.image) : null;
+      const scaled = makeCanvas(canvas.width, canvas.height);
+      const g = scaled.getContext('2d', {willReadFrequently: true});
+      if (source) g.drawImage(source, 0, 0, canvas.width, canvas.height);
+      else {
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      glow = g.getImageData(0, 0, canvas.width, canvas.height).data;
+    }
+    const k = mat.emissiveIntensity == null ? 1 : mat.emissiveIntensity;
+    editPixels(canvas, (d, i) => {
+      d[i] *= tint.r;
+      d[i + 1] *= tint.g;
+      d[i + 2] *= tint.b;
+      if (glow) {
+        d[i] += glow[i] * power.r * k;
+        d[i + 1] += glow[i + 1] * power.g * k;
+        d[i + 2] += glow[i + 2] * power.b * k;
+      }
+      if (!alpha) d[i + 3] = 255;
+    });
+    out.textures.color = await pngBytes(canvas);
+  }
+  const channel = map ? map.channel : 0;
+  const usable = t => t && t.image && t.channel === channel;
+  if (usable(mat.normalMap)) out.textures.normal = await pngBytes(imageCanvas(mat.normalMap.image));
+  for (const [slot, name, offset, factor] of [['roughnessMap', 'roughness', 1, mat.roughness], ['metalnessMap', 'metalness', 2, mat.metalness]]) {
+    if (!usable(mat[slot])) continue;
+    out.textures[name] = await pngBytes(editPixels(imageCanvas(mat[slot].image), (d, i) => {
+      const v = d[i + offset] * (factor == null ? 1 : factor);
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }));
+  }
+  return out;
+}
+
+function glbBytes(name, position, normal, uv, index) {
+  const views = [], accessors = [], chunks = [];
+  let offset = 0;
+  const add = (array, type, size, componentType, target, bounds) => {
+    views.push({buffer: 0, byteOffset: offset, byteLength: array.byteLength, target});
+    accessors.push({bufferView: views.length - 1, componentType, count: array.length / size, type, ...bounds});
+    chunks.push({array, offset});
+    offset += Math.ceil(array.byteLength / 4) * 4;
+    return accessors.length - 1;
+  };
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < position.length; i++) {
+    min[i % 3] = Math.min(min[i % 3], position[i]);
+    max[i % 3] = Math.max(max[i % 3], position[i]);
+  }
+  const attributes = {
+    POSITION: add(position, 'VEC3', 3, 5126, 34962, {min, max}),
+    NORMAL: add(normal, 'VEC3', 3, 5126, 34962),
+    TEXCOORD_0: add(uv, 'VEC2', 2, 5126, 34962)
+  };
+  const indices = add(index, 'SCALAR', 1, 5125, 34963);
+  let json = JSON.stringify({
+    asset: {version: '2.0', generator: 'MdlTrace'},
+    scene: 0, scenes: [{nodes: [0]}], nodes: [{mesh: 0, name}],
+    meshes: [{name, primitives: [{attributes, indices, material: 0}]}],
+    materials: [{name: 'm', doubleSided: true, pbrMetallicRoughness: {metallicFactor: 0, roughnessFactor: 1}}],
+    accessors, bufferViews: views, buffers: [{byteLength: offset}]
+  });
+  json += ' '.repeat((4 - new TextEncoder().encode(json).length % 4) % 4);
+  const text = new TextEncoder().encode(json);
+  const out = new Uint8Array(12 + 8 + text.length + 8 + offset);
+  const view = new DataView(out.buffer);
+  [0x46546c67, 2, out.length, text.length, 0x4e4f534a].forEach((v, i) => view.setUint32(i * 4, v, true));
+  out.set(text, 20);
+  view.setUint32(20 + text.length, offset, true);
+  view.setUint32(24 + text.length, 0x004e4942, true);
+  for (const c of chunks) out.set(new Uint8Array(c.array.buffer), 28 + text.length + c.offset);
+  return out;
+}
+
+function exportBoneNames(parts) {
+  const used = new Set(['HumanoidRootPart']), names = new Map();
+  for (const p of parts) {
+    const base = p.type === 'head' && !used.has('Head') ? 'Head' : safeName(p.label) || safeName(p.type) || 'Part';
+    let name = base, n = 2;
+    while (used.has(name)) name = base + ' ' + n++;
+    used.add(name);
+    names.set(p, name);
+  }
+  return names;
+}
+
+async function buildKaiju() {
+  if (!state.parts.length || !state.world) throw new Error('Open a model first.');
+  const name = safeName(ex.name.value) || safeName(state.name) || 'Kaiju';
+  if (name.toLowerCase() === 'converted') throw new Error('Pick a different name.');
+  const height = Number(ex.height.value);
+  if (!(height >= 1 && height <= 1000)) throw new Error('Height must be between 1 and 1000 studs.');
+  if (state.tex.mode !== 'off') autoBuild();
+  const parts = orderedParts();
+  const names = exportBoneNames(parts);
+  const files = new Map();
+  capturePoses();
+  if (state.playing) togglePlay();
+  try {
+    setPose({});
+    const fx = state.an.ctx.fx, fz = state.an.ctx.fz;
+    const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI - Math.atan2(fx, fz));
+    const turnBack = turn.clone().invert();
+
+    const raw = [];
+    const whole = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (const p of parts) for (const m of p.meshes) {
+      const geo = m.geometry, at = geo.attributes.position, ix = geo.index;
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      const total = ix ? ix.count : at.count;
+      const start = geo.drawRange.start;
+      const count = Math.floor(Math.min(geo.drawRange.count, total - start) / 3) * 3;
+      if (count <= 0) continue;
+      const ids = new Uint32Array(count);
+      for (let i = 0; i < count; i++) ids[i] = ix ? ix.getX(start + i) : start + i;
+      if (m.matrixWorld.determinant() < 0) for (let i = 0; i < count; i += 3) [ids[i + 1], ids[i + 2]] = [ids[i + 2], ids[i + 1]];
+      for (const id of ids) whole.expandByPoint(v.fromBufferAttribute(at, id).applyMatrix4(m.matrixWorld).applyQuaternion(turn));
+      raw.push({p, m, ids, mat: state.tex.mode !== 'off' ? autoMaterial(m.userData.orig) : m.userData.orig});
+    }
+    if (!raw.length) throw new Error('This model has nothing to export.');
+    const scale = height / Math.max(1e-6, whole.max.y - whole.min.y);
+    const rootPart = parts.find(p => !p.parent);
+    const rootBox = new THREE.Box3();
+    for (const r of raw) if (r.p === rootPart) for (const id of r.ids) rootBox.expandByPoint(v.fromBufferAttribute(r.m.geometry.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
+    const mid = (rootBox.isEmpty() ? whole : rootBox).getCenter(new THREE.Vector3());
+    const origin = new THREE.Vector3(mid.x, whole.min.y, mid.z);
+    const place = point => point.applyQuaternion(turn).sub(origin).multiplyScalar(scale);
+
+    const jobs = new Map();
+    const boneBox = new Map(parts.map(p => [p, new THREE.Box3()]));
+    for (const r of raw) {
+      const key = names.get(r.p) + '|' + r.mat.uuid + '|' + (r.m.geometry.attributes.color && r.mat.vertexColors ? 'v' : '');
+      if (!jobs.has(key)) jobs.set(key, {p: r.p, mat: r.mat, items: []});
+      jobs.get(key).items.push(r);
+    }
+
+    const baked = new Map();
+    const textureFiles = new Map();
+    const meshes = [];
+    const perBone = new Map();
+    let jobNumber = 0;
+    for (const job of jobs.values()) {
+      exportState('Exporting mesh ' + ++jobNumber + ' of ' + jobs.size + '…');
+      await new Promise(r => setTimeout(r));
+      let tex = baked.get(job.mat);
+      if (!tex) baked.set(job.mat, tex = await bakeMaterial(job.mat));
+      const vertexColors = job.mat.vertexColors && !tex.map && job.items.every(r => r.m.geometry.attributes.color);
+      if (tex.map) tex.map.updateMatrix();
+
+      const palette = new Map();
+      const corners = [];
+      for (const r of job.items) {
+        const geo = r.m.geometry, at = geo.attributes.position, nm = geo.attributes.normal, col = geo.attributes.color;
+        const uv = tex.map ? geo.attributes[tex.map.channel ? 'uv' + tex.map.channel : 'uv'] : null;
+        const normalMatrix = new THREE.Matrix3().getNormalMatrix(r.m.matrixWorld);
+        for (let t = 0; t < r.ids.length; t += 3) {
+          const tri = [];
+          for (let k = 0; k < 3; k++) {
+            const id = r.ids[t + k];
+            const pos = place(new THREE.Vector3().fromBufferAttribute(at, id).applyMatrix4(r.m.matrixWorld));
+            const nor = new THREE.Vector3().fromBufferAttribute(nm, id).applyMatrix3(normalMatrix).normalize().applyQuaternion(turn);
+            const st = new THREE.Vector2(0.5, 0.5);
+            if (uv) st.fromBufferAttribute(uv, id).applyMatrix3(tex.map.matrix);
+            tri.push({pos, nor, st});
+          }
+          if (uv) {
+            const ox = Math.floor(Math.min(tri[0].st.x, tri[1].st.x, tri[2].st.x) + 1e-4);
+            const oy = Math.floor(Math.min(tri[0].st.y, tri[1].st.y, tri[2].st.y) + 1e-4);
+            for (const c of tri) {
+              c.st.x -= ox;
+              c.st.y -= oy;
+              if (tex.map.flipY) c.st.y = 1 - c.st.y;
+            }
+          }
+          if (vertexColors) {
+            const sum = [0, 1, 2].map(c => (col.getComponent(r.ids[t], c) + col.getComponent(r.ids[t + 1], c) + col.getComponent(r.ids[t + 2], c)) / 3);
+            const rgb = srgbOf(new THREE.Color(...sum).multiply(job.mat.color || new THREE.Color(1, 1, 1)));
+            const key = [rgb.r, rgb.g, rgb.b].map(c => Math.round(Math.min(1, c) * 31)).join();
+            if (!palette.has(key)) palette.set(key, palette.size);
+            for (const c of tri) c.cell = Math.min(1023, palette.get(key));
+          }
+          corners.push(...tri);
+        }
+      }
+
+      const textures = {...tex.textures};
+      if (vertexColors) {
+        const canvas = makeCanvas(256, 256);
+        const g = canvas.getContext('2d');
+        for (const [key, cell] of palette) {
+          if (cell > 1023) continue;
+          g.fillStyle = 'rgb(' + key.split(',').map(c => Math.round(c * 255 / 31)).join() + ')';
+          g.fillRect((cell % 32) * 8, Math.floor(cell / 32) * 8, 8, 8);
+        }
+        textures.color = await pngBytes(canvas);
+        for (const c of corners) c.st.set(((c.cell % 32) + 0.5) / 32, (Math.floor(c.cell / 32) + 0.5) / 32);
+      }
+      const paths = {};
+      for (const [slot, bytes] of Object.entries(textures)) {
+        const digest = slot + [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].join();
+        let file = textureFiles.get(digest);
+        if (!file) {
+          textureFiles.set(digest, file = 'textures/' + slot + '_' + (textureFiles.size + 1) + '.png');
+          files.set(file, bytes);
+        }
+        paths[slot] = file;
+      }
+
+      for (let first = 0; first < corners.length; first += MESH_TRIS * 3) {
+        const chunk = corners.slice(first, first + MESH_TRIS * 3);
+        const box = new THREE.Box3();
+        for (const c of chunk) box.expandByPoint(c.pos);
+        boneBox.get(job.p).union(box);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const unit = 4 / Math.max(size.x, size.y, size.z, 1e-6);
+        const seen = new Map(), position = [], normal = [], coords = [], index = [];
+        for (const c of chunk) {
+          const p = [c.pos.x - center.x, c.pos.y - center.y, c.pos.z - center.z].map(x => round(x * unit));
+          const n = [round(c.nor.x), round(c.nor.y), round(c.nor.z)];
+          const t = [round(c.st.x), round(c.st.y)];
+          const key = p.join() + '|' + n.join() + '|' + t.join();
+          let id = seen.get(key);
+          if (id === undefined) {
+            seen.set(key, id = seen.size);
+            position.push(...p);
+            normal.push(...n);
+            coords.push(...t);
+          }
+          index.push(id);
+        }
+        const bone = names.get(job.p);
+        const number = (perBone.get(bone) || 0) + 1;
+        perBone.set(bone, number);
+        const meshName = bone + ' mesh ' + number;
+        const file = 'meshes/' + meshName.replace(/ /g, '_') + '.glb';
+        files.set(file, glbBytes(meshName, new Float32Array(position), new Float32Array(normal), new Float32Array(coords), new Uint32Array(index)));
+        meshes.push({
+          name: meshName, file, bone, center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
+          textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: tex.transparency, alpha: tex.alpha
+        });
+      }
+    }
+
+    const rest = new Map(parts.map(p => [p, {
+      inverse: p.group.matrixWorld.clone().invert(),
+      joint: place(p.group.getWorldPosition(new THREE.Vector3()))
+    }]));
+    const bones = parts.map(p => {
+      const box = boneBox.get(p);
+      const joint = rest.get(p).joint;
+      const center = box.isEmpty() ? joint : box.getCenter(new THREE.Vector3());
+      const size = box.isEmpty() ? new THREE.Vector3(0.1, 0.1, 0.1) : box.getSize(new THREE.Vector3());
+      return {
+        name: names.get(p), parent: p.parent ? names.get(p.parent) : null,
+        joint: joint.toArray().map(round), center: center.toArray().map(round),
+        size: size.toArray().map(x => round(Math.max(0.05, x)))
+      };
+    });
+    const rootCenter = bones[parts.indexOf(rootPart)].center;
+    const hipY = Math.max(height * 0.05, rootCenter[1]);
+    const rootSize = [height * 0.2, Math.min(height * 0.15, hipY), height * 0.2].map(round);
+    const root = {position: [0, round(hipY), 0], size: rootSize};
+    const rootPoint = new THREE.Vector3(...root.position);
+
+    const animations = [];
+    const usedClips = new Set();
+    for (const c of state.anim.clips) {
+      if (!c.keys.length) continue;
+      const base = safeName(c.name) || 'Animation';
+      let clipName = base, n = 2;
+      while (usedClips.has(clipName)) clipName = base + ' ' + n++;
+      usedClips.add(clipName);
+      exportState('Baking animation ' + clipName + '…');
+      await new Promise(r => setTimeout(r));
+      const tracks = buildTracks(c);
+      const frames = Math.max(1, Math.round(c.length * FPS));
+      const times = [], poses = Object.fromEntries(parts.map(p => [names.get(p), []]));
+      for (let f = 0; f <= frames; f++) {
+        const t = f / FPS;
+        times.push(round(t));
+        setPose(sampleTracks(tracks, t));
+        const now = new Map(parts.map(p => {
+          const delta = p.group.matrixWorld.clone().multiply(rest.get(p).inverse);
+          const q = new THREE.Quaternion();
+          delta.decompose(new THREE.Vector3(), q, new THREE.Vector3());
+          return [p, {q: turn.clone().multiply(q).multiply(turnBack), joint: place(p.group.getWorldPosition(new THREE.Vector3()))}];
+        }));
+        for (const p of parts) {
+          const own = now.get(p);
+          const up = p.parent ? now.get(p.parent) : {q: new THREE.Quaternion(), joint: rootPoint};
+          const upRest = p.parent ? rest.get(p.parent).joint : rootPoint;
+          const inverse = up.q.clone().invert();
+          const q = inverse.clone().multiply(own.q).normalize();
+          const offset = own.joint.clone().sub(up.joint).applyQuaternion(inverse).sub(rest.get(p).joint.clone().sub(upRest));
+          poses[names.get(p)].push([offset.x, offset.y, offset.z, q.x, q.y, q.z, q.w].map(round));
+        }
+      }
+      const kind = c.gen || c.was || '';
+      const label = clipName + ' ' + kind;
+      const priority = /walk|sprint|swim|fly|run/i.test(label) ? 'Movement' : /idle/i.test(label) ? 'Idle' : 'Action';
+      const clip = {name: clipName, kind, loop: !!c.loop, priority, times, poses};
+      clip.hash = await hashText(JSON.stringify(clip));
+      animations.push(clip);
+    }
+
+    files.set('kaiju.json', new TextEncoder().encode(JSON.stringify({version: 1, name, height, root, bones, meshes, animations})));
+  } finally {
+    applyOffsets();
+  }
+  return {name, files};
+}
+
+function base64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+async function github(path, method = 'GET', body, allow404) {
+  const res = await fetch(GH + path, {
+    method,
+    cache: 'no-store',
+    headers: {Authorization: 'Bearer ' + ex.token.value.trim(), Accept: 'application/vnd.github+json', ...(body ? {'Content-Type': 'application/json'} : {})},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (res.status === 404 && allow404) return null;
+  if (!res.ok) {
+    const info = await res.json().catch(() => ({}));
+    const error = new Error(res.status === 401 ? 'GitHub rejected the token.' : 'GitHub error ' + res.status + ': ' + (info.message || res.statusText));
+    error.status = res.status;
+    throw error;
+  }
+  return res.json();
+}
+
+async function authorize() {
+  if (!ex.token.value.trim()) throw new Error('Enter your GitHub token first.');
+  const owner = RBX_REPO.split('/')[0];
+  const user = await github('/user');
+  if (user.login.toLowerCase() !== owner.toLowerCase()) throw new Error('Only ' + owner + ' can export.');
+  const repo = await github('/repos/' + RBX_REPO);
+  if (!repo.permissions || !repo.permissions.push) throw new Error('This token cannot write to ' + RBX_REPO + '.');
+  return repo.default_branch;
+}
+
+async function pushKaiju(branch, {name, files}) {
+  const repo = '/repos/' + RBX_REPO;
+  const prefix = 'Kaijus/' + name + '/';
+  const tree = [];
+  let n = 0;
+  for (const [file, bytes] of files) {
+    exportState('Uploading file ' + ++n + ' of ' + files.size + '…');
+    const blob = await github(repo + '/git/blobs', 'POST', {content: base64(bytes), encoding: 'base64'});
+    tree.push({path: prefix + file, mode: '100644', type: 'blob', sha: blob.sha});
+  }
+  for (let attempt = 0; ; attempt++) {
+    const head = (await github(repo + '/git/ref/heads/' + branch)).object.sha;
+    const commit = await github(repo + '/git/commits/' + head);
+    const stale = [];
+    for (const folder of ['meshes', 'textures']) {
+      const listed = await github(repo + '/contents/' + encodeURI(prefix + folder) + '?ref=' + head, 'GET', null, true);
+      for (const item of listed || []) if (!files.has(folder + '/' + item.name)) stale.push({path: item.path, mode: '100644', type: 'blob', sha: null});
+    }
+    const made = await github(repo + '/git/trees', 'POST', {base_tree: commit.tree.sha, tree: [...tree, ...stale]});
+    const next = await github(repo + '/git/commits', 'POST', {message: 'Export ' + name + ' from MdlTrace', tree: made.sha, parents: [head]});
+    try {
+      await github(repo + '/git/refs/heads/' + branch, 'PATCH', {sha: next.sha});
+      return;
+    } catch (e) {
+      if (e.status !== 422 || attempt >= 3) throw e;
+    }
+  }
+}
+
+async function runExport(action) {
+  if (ex.send.disabled) return;
+  ex.send.disabled = ex.zip.disabled = true;
+  try {
+    await action();
+  } catch (e) {
+    console.error(e);
+    exportState(e.message || String(e), 'bad');
+  } finally {
+    ex.send.disabled = ex.zip.disabled = false;
+  }
+}
+
+ex.send.addEventListener('click', () => runExport(async () => {
+  exportState('Checking token…');
+  const branch = await authorize();
+  const kaiju = await buildKaiju();
+  await pushKaiju(branch, kaiju);
+  exportState('Sent to Kaijus/' + kaiju.name + '. Now run "Convert Kaiju" in GitHub Actions.', 'ok');
+}));
+
+ex.zip.addEventListener('click', () => runExport(async () => {
+  const kaiju = await buildKaiju();
+  const zip = new JSZip();
+  for (const [file, bytes] of kaiju.files) zip.file('Kaijus/' + kaiju.name + '/' + file, bytes);
+  const url = URL.createObjectURL(await zip.generateAsync({type: 'blob'}));
+  Object.assign(document.createElement('a'), {href: url, download: kaiju.name + '.zip'}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  exportState('Downloaded ' + kaiju.name + '.zip', 'ok');
+}));
+
+function persistToken() {
+  try {
+    if (ex.remember.checked && ex.token.value.trim()) localStorage.setItem(GH_STORE, ex.token.value.trim());
+    else localStorage.removeItem(GH_STORE);
+  } catch (e) {}
+}
+
+try {
+  const saved = localStorage.getItem(GH_STORE);
+  if (saved) {
+    ex.token.value = saved;
+    ex.remember.checked = true;
+  }
+} catch (e) {}
+
+ex.token.addEventListener('input', persistToken);
+ex.remember.addEventListener('change', persistToken);
+ex.show.addEventListener('click', () => {
+  const show = ex.token.type === 'password';
+  ex.token.type = show ? 'text' : 'password';
+  ex.show.textContent = show ? 'Hide' : 'Show';
+});
 </script>
 </body>
 </html>

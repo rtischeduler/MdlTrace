@@ -63,3 +63,7 @@ Every model you open is kept in this browser (IndexedDB) with its file, settings
 ## Animate
 
 The Animate tab holds any number of animations per model, saved with it. Keyframes sit on a timeline at 30 fps: drag them, retime them, copy and paste them, and pick Smooth, Linear or Hold easing. Pose parts by hand with Move and Rotate, or generate a walk or idle and tune it. Jiggle physics is a spring simulation baked into keyframes, so everything stays editable. Each keyframe stores every part's offset from its rest pose, ready for a later Roblox export.
+
+## Export to Roblox
+
+The Export tab sends the open model to `rtischeduler/KO-Rescript` under `Kaijus/<Name>/`: one `.glb` per mesh, the textures as shown in the viewer, and every animation baked at 30 fps. It needs a GitHub token belonging to the repository owner with contents write access to KO-Rescript. The token is never part of the code; it is only kept in this browser if you tick "Remember on this device". Then run the "Convert Kaiju" workflow in KO-Rescript.
