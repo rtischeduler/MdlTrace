@@ -6195,6 +6195,8 @@ const WALK_FIELDS = [
   ['aArms', 'Arms up to chest °', 0, 90, 1, 50, ['breath']],
   ['aElbow', 'Arm bend at chest °', 0, 120, 1, 70, ['breath']],
   ['aOpen', 'Arms open out when beaming °', 0, 90, 1, 45, ['breath']],
+  ['aChest', 'Chest shake °', 0, 6, 0.1, 1.5, ['breath']],
+  ['aFingers', 'Fingers open when beaming ° (past straight)', 0, 40, 1, 15, ['breath']],
   ['aShake', 'Neck shake °', 0, 15, 0.5, 5, ['breath']],
   ['aHead', 'Head shake °', 0, 5, 0.1, 1, ['breath']],
   ['aJaw', 'Breath jaw opening °', 0, 60, 1, 35, ['breath']],
@@ -6798,7 +6800,10 @@ function buildAction(kind, w) {
       const level = lean * ((state.parts.some(q => q.type === 'torso') ? 1 : 0) + (state.parts.some(q => q.type === 'neck') ? w.aNeck : 0));
       const chain = q => q && q.type === 'head' ? 1 + chain(q.parent) : 0;
       const nHead = Math.max(1, ...state.parts.map(chain));
-      headP = (level + w.aLook * sm5(at / 0.4) * (1 - sm5((at - end) / recover)) - 0.5 * counter * nodding + w.aHead * buzz(10.3, 6.1)) / nHead;
+      headP = (level - w.aChest * buzz(6.3, 9.7) + w.aLook * sm5(at / 0.4) * (1 - sm5((at - end) / recover)) - 0.5 * counter * nodding + w.aHead * buzz(10.3, 6.1)) / nHead;
+      torsoP += w.aChest * buzz(6.3, 9.7) / nTorso;
+      torsoR = 0.6 * w.aChest * buzz(7.9, 5.3) / nTorso;
+      headR -= 0.6 * w.aChest * buzz(7.9, 5.3);
       const rest = 1 - sm5((at - end) / recover);
       chest = sm5(at / Math.max(0.3, 0.8 * (w.aCharge + w.aStrike))) * rest;
       open = sm5((at - w.aCharge) / Math.max(0.25, 1.5 * w.aStrike)) * rest;
@@ -6917,8 +6922,10 @@ function buildAction(kind, w) {
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
       if (p.type === 'finger') {
-        const open = Math.abs(w.fingers) * 0.55;
-        r = curl(p, (w.fingers < 0 ? -1 : 1) * (open + (Math.max(open, w.fist) - open) * grip));
+        const relaxed = Math.abs(w.fingers) * 0.55;
+        const flare = kind === 'breath' ? open : 0;
+        const held = relaxed + (Math.max(relaxed, w.fist) - relaxed) * grip;
+        r = curl(p, (w.fingers < 0 ? -1 : 1) * (held + (-w.aFingers - held) * flare));
       }
       if (p === mainRoot) au += yaw;
       if (!r && (au || ar || roll)) r = world.clone().invert().multiply(about(ahead, roll).multiply(about(up, au)).multiply(about(right, ar))).multiply(world);
