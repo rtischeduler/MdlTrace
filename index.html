@@ -6235,7 +6235,7 @@ const WALK_FIELDS = [
   ['aShake', 'Neck shake °', 0, 15, 0.5, 5, ['breath']],
   ['aHead', 'Head shake °', 0, 5, 0.1, 1, ['breath']],
   ['aJaw', 'Breath jaw opening °', 0, 60, 1, 35, ['breath']],
-  ['sCycle', 'Seconds per stomp', 1, 4, 0.05, 2, ['stomp']],
+  ['sTime', 'Seconds per stomp', 0.8, 4, 0.05, 1.3, ['stomp']],
   ['sSide', 'Stomp leg (-1 left, 0 both, 1 right)', -1, 1, 1, 0, ['stomp']],
   ['sLift', 'Thigh lift °', 10, 80, 1, 50, ['stomp']],
   ['sKnee', 'Knee bend °', 10, 120, 1, 70, ['stomp']],
@@ -6808,7 +6808,7 @@ function buildAction(kind, w) {
   const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
   const stomps = w.sSide === 0 ? 2 : 1;
   const recover = 0.9;
-  const length = kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sCycle * stomps : w.wCycle;
+  const length = kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sTime * stomps : w.wCycle;
   const count = kind === 'breath' ? Math.round(length * FPS) : kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
   const T0 = 0.14, T1 = 0.84;
   const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
@@ -6864,13 +6864,12 @@ function buildAction(kind, w) {
       const side = stomps === 2 ? (k === 0 ? 'L' : 'R') : (w.sSide < 0 ? 'L' : 'R');
       const sideSign = side === 'R' ? 1 : -1;
       const step = (a, b) => sm((us - a) / (b - a));
-      const fall = clamp01((us - 0.46) / 0.11);
-      const rise = clamp01((us - 0.08) / (0.38 - w.sHang));
-      const L = rise * rise * (2 - rise) * (1 - fall * (0.35 + 0.65 * fall)) + 0.3 * Math.sin(Math.PI * clamp01((us - 0.72) / 0.26)) ** 2;
-      const E = step(0.22, 0.57) * (1 - step(0.72, 0.98));
-      const W = step(0, 0.22) * (1 - step(0.40, 0.58));
-      const G = step(0.42, 0.60) * (1 - step(0.70, 1));
-      land = step(0.48, 0.57) * (1 - step(0.72, 0.82));
+      // Lift flows straight into an eased drop, so it neither hangs at the top nor snaps into the ground.
+      const L = step(0.03, 0.45 - w.sHang) * (1 - step(0.45, 0.70)) + 0.2 * Math.sin(Math.PI * clamp01((us - 0.74) / 0.24)) ** 2;
+      const E = step(0.18, 0.66) * (1 - step(0.74, 0.99));
+      const W = step(0, 0.26) * (1 - step(0.38, 0.66));
+      const G = step(0.40, 0.72) * (1 - step(0.74, 1));
+      land = step(0.52, 0.70) * (1 - step(0.76, 0.90));
       stomp = side;
       grip = sm5(us / 0.3) * (1 - sm5((us - 0.72) / 0.28));
       const sg = legs[side];
@@ -6886,7 +6885,7 @@ function buildAction(kind, w) {
       torsoR = sideSign * w.sLean * (0.6 * G - 0.4 * W) / nTorso;
       shiftX = sideSign * f.H * (w.sLunge * G - w.sSway * W);
       shiftZ = w.sLunge * f.H * G;
-      dip = -w.sImpact * f.H * bump(us, 0.59, 0.05);
+      dip = -w.sImpact * f.H * bump(us, 0.70, 0.09);
     } else {
       yaw = yawAt(u);
       const prog = clamp01((yaw + w.wWind) / (360 + w.wWind));
@@ -7978,6 +7977,9 @@ async function buildKaiju() {
       exportState('Baking animation ' + clipName + '…');
       await new Promise(r => setTimeout(r));
       const tracks = buildTracks(c);
+      const kind = c.gen || c.was || '';
+      // Bite and Breath leave the tail and lower body unkeyed, so in Roblox they keep their idle pose.
+      if (kind === 'bite' || kind === 'breath') for (const p of parts) if (stillPart(kind, p)) delete poses[names.get(p)];
       const frames = Math.max(1, Math.round(c.length * FPS));
       const times = [], poses = Object.fromEntries(parts.map(p => [names.get(p), []]));
       for (let f = 0; f <= frames; f++) {
@@ -7991,6 +7993,7 @@ async function buildKaiju() {
           return [p, {q: turn.clone().multiply(q).multiply(turnBack), joint: place(p.group.getWorldPosition(new THREE.Vector3()))}];
         }));
         for (const p of parts) {
+          if (!poses[names.get(p)]) continue;
           const own = now.get(p);
           const up = p.parent ? now.get(p.parent) : {q: new THREE.Quaternion(), joint: rootPoint};
           const upRest = p.parent ? rest.get(p.parent).joint : rootPoint;
@@ -8000,7 +8003,6 @@ async function buildKaiju() {
           poses[names.get(p)].push([offset.x, offset.y, offset.z, q.x, q.y, q.z, q.w].map(round));
         }
       }
-      const kind = c.gen || c.was || '';
       const label = clipName + ' ' + kind;
       const priority = /walk|sprint|swim|fly|run/i.test(label) ? 'Movement' : /idle/i.test(label) ? 'Idle' : 'Action';
       const clip = {name: clipName, kind, loop: !!c.loop, priority, times, poses};
