@@ -6232,7 +6232,6 @@ const WALK_FIELDS = [
   ['aElbow', 'Arm bend at chest °', 0, 120, 1, 70, ['breath']],
   ['aOpen', 'Arms open out when beaming °', 0, 90, 1, 45, ['breath']],
   ['aChest', 'Chest shake °', 0, 6, 0.1, 1.5, ['breath']],
-  ['aFingers', 'Fingers open when beaming ° (past straight)', 0, 40, 1, 15, ['breath']],
   ['aShake', 'Neck shake °', 0, 15, 0.5, 5, ['breath']],
   ['aHead', 'Head shake °', 0, 5, 0.1, 1, ['breath']],
   ['aJaw', 'Breath jaw opening °', 0, 60, 1, 35, ['breath']],
@@ -6959,9 +6958,9 @@ function buildAction(kind, w) {
       }
       if (p.type === 'finger') {
         const relaxed = Math.abs(w.fingers) * 0.55;
-        const flare = kind === 'breath' ? open : 0;
-        const held = relaxed + (Math.max(relaxed, w.fist) - relaxed) * grip;
-        r = curl(p, (w.fingers < 0 ? -1 : 1) * (held + (-w.aFingers - held) * flare));
+        // The beam closes the hands on the forward lean; other attacks use their own grip timing.
+        const held = relaxed + (Math.max(relaxed, w.fist) - relaxed) * (kind === 'breath' ? open : grip);
+        r = curl(p, (w.fingers < 0 ? -1 : 1) * held);
       }
       if (p === mainRoot) au += yaw;
       if (!r && (au || ar || roll)) r = world.clone().invert().multiply(about(ahead, roll).multiply(about(up, au)).multiply(about(right, ar))).multiply(world);
