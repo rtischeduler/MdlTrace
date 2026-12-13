@@ -41,6 +41,7 @@ canvas{display:block}
       <label>Seed<input id="seed" type="number" value="1337"></label>
       <label>Map width (studs)<select id="size"><option>4096</option><option selected>8192</option><option>12288</option><option>16384</option></select></label>
       <label>Ocean depth<input id="depth" type="number" value="96" min="64" max="240" step="4"></label>
+      <label>Antarctica edge width (0 = none)<input id="iceWidth" type="number" value="400" min="0" max="1500" step="50"></label>
       <label>Islands<input id="islands" type="number" value="14" min="1" max="60"></label>
       <label>Smallest radius<input id="minR" type="number" value="160" min="80" max="2000" step="20"></label>
       <label>Largest radius<input id="maxR" type="number" value="1100" min="100" max="3000" step="50"></label>
@@ -368,7 +369,7 @@ const MapCore = (() => {
   const generate = cfg => {
     const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
     const S = cfg.size, half = S / 2, D = cfg.depth;
-    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], trenches: [], reefs: [], caves: [], currents: [], trees: [], cities: [], mats: cfg.mats };
+    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], trenches: [], reefs: [], caves: [], ice: Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
     const radii = [];
     for (let i = 0; i < cfg.islands; i++) radii.push(cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
     radii.sort((a, b) => b - a);
@@ -377,7 +378,7 @@ const MapCore = (() => {
       let rad = Math.min(want, S * 0.27), placed = null;
       for (let attempt = 0; attempt < 400 && !placed; attempt++) {
         if (attempt && attempt % 80 === 0) rad = Math.max(cfg.minR, rad * 0.82);
-        const lim = half - rad * 1.45;
+        const lim = half - rad * 1.3 - world.ice * 1.5;
         if (lim <= 0) { rad *= 0.8; continue; }
         const x = between(-lim, lim), z = between(-lim, lim);
         if (world.islands.every(o => Math.hypot(o.x - x, o.z - z) > (o.r + rad) * 1.4 + 60)) placed = { x, z, r: rad };
@@ -411,7 +412,7 @@ const MapCore = (() => {
     const spot = pad => {
       let x = 0, z = 0;
       for (let a = 0; a < 300; a++) {
-        x = between(-half + pad, half - pad); z = between(-half + pad, half - pad);
+        const edge = half - pad - world.ice; x = between(-edge, edge); z = between(-edge, edge);
         if (clear(x, z, pad)) return [x, z, true];
       }
       return [x, z, false];
@@ -531,6 +532,14 @@ const MapCore = (() => {
         }
         if (q < 1.5 && y > h) { h = y; island = i; }
       }
+      // Antarctica: an ice shelf of uneven width along all four edges.
+      const edge = world.size / 2 - Math.max(Math.abs(x), Math.abs(z));
+      if (world.ice > 0 && edge < world.ice * 1.45 + 40) {
+        const w = world.ice * (1 + Math.max(-0.45, Math.min(0.45, N.fbm(x / 420 + 71, z / 420 + 13) * 1.4)));
+        const t = sm((w + 40 - edge) / 64), top = 12 + sm((w - edge) / (w * 0.7)) * 34 + N.fbm(x / 90, z / 90) * 12;
+        const y = base + (top - base) * t;
+        if (t > 0 && y > h) { h = y; island = -2; }
+      }
       let paved = false;
       for (const c of world.cities) {
         const dx = x - c.x, dz = z - c.z, u = dx * c.cos - dz * c.sin, v = dx * c.sin + dz * c.cos;
@@ -546,6 +555,7 @@ const MapCore = (() => {
     const material = (x, z, h, slope, island, paved) => {
       const M = world.mats;
       if (paved) return M.city;
+      if (island === -2) return h < 4 ? 'Glacier' : 'Snow';
       if (h < -D - 40) return M.trench;
       if (h < -12) return N.fbm(x / 90, z / 90) > 0.08 ? M.seabedRock : M.seabed;
       if (island < 0) return M.seabed;
@@ -732,6 +742,16 @@ local function column(x, z)
 			island = i
 		end
 	end
+	local edge = W.size / 2 - max(abs(x), abs(z))
+	if W.ice > 0 and edge < W.ice * 1.45 + 40 then
+		local w = W.ice * (1 + max(-0.45, min(0.45, fbm(x / 420 + 71, z / 420 + 13) * 1.4)))
+		local t = sm((w + 40 - edge) / 64)
+		local y = base + (12 + sm((w - edge) / (w * 0.7)) * 34 + fbm(x / 90, z / 90) * 12 - base) * t
+		if t > 0 and y > h then
+			h = y
+			island = -2
+		end
+	end
 	local paved = false
 	for _, c in W.cities do
 		local dx, dz = x - c.x, z - c.z
@@ -753,6 +773,10 @@ end
 
 local function material(x, z, h, slope, island, paved)
 	if paved then return Mat.city end
+	if island == -2 then
+		if h < 4 then return Enum.Material.Glacier end
+		return Enum.Material.Snow
+	end
 	if h < -D - 40 then return Mat.trench end
 	if h < -12 then
 		if fbm(x / 90, z / 90) > 0.08 then return Mat.seabedRock end
@@ -1034,7 +1058,7 @@ const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
-const FIELDS = ['seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
+const FIELDS = ['seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','iceWidth','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 
@@ -1056,7 +1080,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,iceWidth:num('iceWidth',0,1500),currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
