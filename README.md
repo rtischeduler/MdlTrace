@@ -78,6 +78,8 @@ Each island gets spawn points, and each city foundation gets a building spawn (w
 
 **Export to KO-Rescript** takes your GitHub token and uploads `Map/map.json` and `Map/terrain.luau` to `rtischeduler/KO-Rescript`. The "Convert Map" workflow there builds `Map/Converted/Map.rbxm`.
 
-**Currents** are winding paths of large see-through parts under water (set the count, width and swim speed multiplier). Each part is tagged `SwimCurrent`, has `SpeedMultiplier` and `Drift` attributes, and flows along its `LookVector`. The parts do not collide or block raycasts. The game's swim controller has to read them for swimming to speed up.
+**Currents** link every island that can be reached by water, following coastlines, with one lane each way plus optional shortcuts. They are invisible parts in a `Currents` folder, one subfolder per lane, tagged `SwimCurrent` with `SpeedMultiplier` and `Drift` attributes, flowing along their `LookVector`. The parts do not collide or block raycasts. The game's swim controller has to read them.
+
+**Trees** go on islands by biome (desert: Desert Tree, tropical: Palm Tree, forest, rocky and snowy: Normal Tree; volcanic has none), in a `Trees` folder. The generated script loads the meshes when it runs, including when the game requires the exported `BuildTerrain`.
 
 City blocks vary in size and are cut into uneven lots, so foundations differ in width and depth. Each city has one base slab with thin road, paving and sidewalk layers on top, and the terrain under it stops 2 studs lower so it cannot cover the streets.

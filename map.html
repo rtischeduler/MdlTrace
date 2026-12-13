@@ -58,10 +58,16 @@ canvas{display:block}
     </section>
     <section>
       <h2>Currents</h2>
-      <label>Currents<input id="currents" type="number" value="6" min="0" max="20"></label>
+      <label>Currents between islands<input id="currents" type="checkbox" checked></label>
+      <label>Extra shortcuts<input id="shortcuts" type="number" value="3" min="0" max="20"></label>
       <label>Current width<input id="curWidth" type="number" value="140" min="60" max="300" step="10"></label>
       <label>Swim speed multiplier<input id="curSpeed" type="number" value="2" min="1" max="4" step="0.1"></label>
       <div class="note">See-through parts under water that mark where swimming is faster. Arrows in the preview show the flow.</div>
+    </section>
+    <section>
+      <h2>Trees</h2>
+      <label>Tree amount (0 = none)<input id="treeDensity" type="number" value="1" min="0" max="3" step="0.25"></label>
+      <label>Tree height (studs)<input id="treeHeight" type="number" value="16" min="4" max="60"></label>
     </section>
     <button id="generate" class="primary" type="button">Generate</button>
     <button id="random" type="button">New random map</button>
@@ -194,36 +200,175 @@ const MapCore = (() => {
     }));
     return { parts, hx, hz, roadU };
   };
-  // Currents are winding open-water paths. Their own random stream keeps the rest of the map unchanged.
+  // Currents link every island by the water route around its shores. Each link is two one-way lanes.
+  // Routes are found on a grid of distances to the nearest shallow ground, so they cannot cross land.
   const addCurrents = (world, cfg) => {
-    const r = rng(world.seed * 31 + 7), half = world.size / 2, width = cfg.curWidth, STEP = 160;
+    if (!cfg.currents || world.islands.length < 2) return;
+    const { column } = sampler(world), S = world.size, half = S / 2;
+    const N = Math.ceil(S / 48), cell = S / N, MIN = 56, width = cfg.curWidth, ideal = width + 16;
     const height = Math.min(90, world.depth - 16), y = -4 - height / 2;
-    const { column } = sampler(world);
-    const open = (x, z) => Math.abs(x) < half - width && Math.abs(z) < half - width
-      && [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([i, j]) => column(x + i * width / 2, z + j * width / 2)[0] < y)
-      && world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.35 + width / 2)
-      && world.reefs.every(f => segDist(x, z, f.x1, f.z1, f.x2, f.z2) > f.r + width / 2)
-      && world.currents.every(c => c.pts.every(p => Math.hypot(p[0] - x, p[2] - z) > width * 1.4));
-    const clearLeg = (x, z, nx, nz) => [0.34, 0.67, 1].every(t => open(x + (nx - x) * t, z + (nz - z) * t));
-    for (let attempt = 0; attempt < cfg.currents * 150 && world.currents.length < cfg.currents; attempt++) {
-      let x = (r() * 2 - 1) * (half - width), z = (r() * 2 - 1) * (half - width), a = r() * Math.PI * 2;
-      if (!open(x, z)) continue;
-      const pts = [[x, y, z]], length = 10 + Math.floor(r() * 16);
-      let turn = 0;
-      while (pts.length <= length) {
-        turn = Math.max(-0.22, Math.min(0.22, turn + (r() - 0.5) * 0.14));
-        const next = [turn, 0.3, -0.3, 0.5, -0.5].find(d => clearLeg(x, z, x + Math.cos(a + d) * STEP, z + Math.sin(a + d) * STEP));
-        if (next === undefined) break;
-        a += next; x += Math.cos(a) * STEP; z += Math.sin(a) * STEP;
-        pts.push([x, y, z]);
+    const mid = i => -half + (i + 0.5) * cell, index = v => Math.max(0, Math.min(N - 1, Math.floor((v + half) / cell)));
+    const dist = new Float32Array(N * N);
+    for (let k = 0; k < N; k++) for (let i = 0; i < N; i++)
+      dist[k * N + i] = column(mid(i), mid(k))[0] >= y ? 0 : Math.min(i + 0.5, k + 0.5, N - i - 0.5, N - k - 0.5) * cell;
+    for (const dir of [1, -1]) for (let n = 0; n < N * N; n++) {
+      const c = dir > 0 ? n : N * N - 1 - n, i = c % N, k = (c - i) / N;
+      for (const [di, dk, step] of [[-1, 0, 1], [0, -1, 1], [-1, -1, 1.414], [1, -1, 1.414]]) {
+        const x = i + di * dir, z = k + dk * dir;
+        if (x >= 0 && x < N && z >= 0 && z < N) dist[c] = Math.min(dist[c], dist[z * N + x] + step * cell);
       }
-      if (pts.length >= (attempt < cfg.currents * 100 ? 8 : 5)) world.currents.push({ width, height, speed: cfg.curSpeed, drift: 25, pts: pts.map(p => p.map(round)) });
     }
+    const clear = (x, z) => {
+      const u = Math.max(0, Math.min(N - 1.001, (x + half) / cell - 0.5)), v = Math.max(0, Math.min(N - 1.001, (z + half) / cell - 0.5));
+      const i = Math.floor(u), k = Math.floor(v), a = u - i, b = v - k, at = (p, q) => dist[q * N + p];
+      return (at(i, k) * (1 - a) + at(i + 1, k) * a) * (1 - b) + (at(i, k + 1) * (1 - a) + at(i + 1, k + 1) * a) * b - cell / 2;
+    };
+    const used = new Uint8Array(N * N);
+    const route = (start, goal) => {
+      const cost = new Float32Array(N * N).fill(Infinity), from = new Int32Array(N * N).fill(-1), heap = [[0, 0, start]];
+      const gi = goal % N, gk = (goal - gi) / N;
+      cost[start] = 0;
+      const push = item => {
+        let n = heap.push(item) - 1;
+        while (n && heap[(n - 1) >> 1][0] > item[0]) { heap[n] = heap[(n - 1) >> 1]; n = (n - 1) >> 1; }
+        heap[n] = item;
+      };
+      const pop = () => {
+        const top = heap[0], last = heap.pop();
+        if (heap.length) {
+          let n = 0;
+          for (;;) {
+            let c = n * 2 + 1;
+            if (c >= heap.length) break;
+            if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++;
+            if (heap[c][0] >= last[0]) break;
+            heap[n] = heap[c]; n = c;
+          }
+          heap[n] = last;
+        }
+        return top;
+      };
+      while (heap.length) {
+        const [, g, c] = pop();
+        if (c === goal) {
+          const path = [];
+          for (let n = c; n >= 0; n = from[n]) path.push([mid(n % N), mid(Math.floor(n / N))]);
+          return path.reverse();
+        }
+        if (g > cost[c] + 0.01) continue;
+        const i = c % N, k = (c - i) / N;
+        for (let dk = -1; dk <= 1; dk++) for (let di = -1; di <= 1; di++) {
+          const x = i + di, z = k + dk, n = z * N + x;
+          if ((!di && !dk) || x < 0 || x >= N || z < 0 || z >= N) continue;
+          const room = dist[n] - cell / 2;
+          if (room < MIN) continue;
+          // Tight water costs most, open ocean a little, so routes follow coastlines.
+          const weight = 1 + Math.max(0, ideal - room) / ideal * 4 + Math.min(0.35, Math.max(0, room - ideal) / 1200) + used[n] * 1.5;
+          const next = cost[c] + (di && dk ? 1.414 : 1) * cell * weight;
+          if (next < cost[n]) { cost[n] = next; from[n] = c; push([next + Math.hypot(x - gi, z - gk) * cell, next, n]); }
+        }
+      }
+      return null;
+    };
+    // The first open water off an island's shore on the side facing the other island.
+    const dock = (a, b) => {
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      for (const need of [ideal * 0.85, MIN + 8]) for (let t = a.r * 0.6; t < d; t += cell / 2) {
+        const x = a.x + (b.x - a.x) / d * t, z = a.z + (b.z - a.z) / d * t, n = index(z) * N + index(x);
+        if (dist[n] - cell / 2 >= need) return n;
+      }
+      return -1;
+    };
+    const line = path => {
+      const pts = path.map(p => [...p]);
+      for (let pass = 0; pass < 40; pass++) for (let i = 1; i < pts.length - 1; i++) {
+        const x = (pts[i - 1][0] + pts[i][0] * 2 + pts[i + 1][0]) / 4, z = (pts[i - 1][1] + pts[i][1] * 2 + pts[i + 1][1]) / 4;
+        if (clear(x, z) >= Math.min(ideal, clear(...pts[i]))) pts[i] = [x, z];
+      }
+      return pts;
+    };
+    const simplify = pts => {
+      const out = [pts[0]];
+      for (let a = 0, b; a < pts.length - 1; a = b) {
+        for (b = a + 1; b + 1 < pts.length; b++) {
+          const e = pts[b + 1];
+          if (Math.hypot(e[0] - pts[a][0], e[1] - pts[a][1]) > 320 || pts.slice(a + 1, b + 1).some(p => segDist(p[0], p[1], ...pts[a], ...e) > 8)) break;
+        }
+        out.push(pts[b]);
+      }
+      return out;
+    };
+    const link = (a, b) => {
+      const s = dock(world.islands[a], world.islands[b]), g = dock(world.islands[b], world.islands[a]);
+      const path = s >= 0 && g >= 0 && route(s, g);
+      if (!path || path.length < 2) return false;
+      for (const [x, z] of path) used[index(z) * N + index(x)] = 1;
+      const pts = line(path), lane = Math.max(48, Math.min(width, Math.floor(Math.min(...pts.map(p => clear(...p))) - 4)));
+      const side = sign => pts.map((p, i) => {
+        const q = pts[Math.max(0, i - 1)], e = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(e[0] - q[0], e[1] - q[1]) || 1;
+        const off = sign * (lane / 2 + 4);
+        return [p[0] - (e[1] - q[1]) / l * off, p[1] + (e[0] - q[0]) / l * off];
+      });
+      for (const [from, to, list] of [[a, b, side(1)], [b, a, side(-1).reverse()]])
+        world.currents.push({ from: from + 1, to: to + 1, width: lane, height, speed: cfg.curSpeed, drift: 25, pts: simplify(list).map(p => [round(p[0]), y, round(p[1])]) });
+      return true;
+    };
+    const gap = (a, b) => Math.hypot(world.islands[a].x - world.islands[b].x, world.islands[a].z - world.islands[b].z);
+    const pairs = [], group = world.islands.map((_, i) => i), near = world.islands.map(() => []);
+    for (let a = 0; a < group.length; a++) for (let b = a + 1; b < group.length; b++) pairs.push([a, b, gap(a, b)]);
+    pairs.sort((p, q) => p[2] - q[2]);
+    const find = i => group[i] === i ? i : (group[i] = find(group[i]));
+    const join = (a, b, d) => { near[a].push([b, d]); near[b].push([a, d]); };
+    for (const [a, b, d] of pairs) if (find(a) !== find(b) && link(a, b)) { group[find(a)] = find(b); join(a, b, d); }
+    // Shortcuts go where following the existing network is the longest way round.
+    const travel = a => {
+      const best = group.map(() => Infinity), open = [a];
+      best[a] = 0;
+      while (open.length) {
+        const c = open.pop();
+        for (const [n, d] of near[c]) if (best[c] + d < best[n]) { best[n] = best[c] + d; open.push(n); }
+      }
+      return best;
+    };
+    const failed = new Set();
+    for (let added = 0; added < cfg.shortcuts;) {
+      const all = group.map((_, i) => travel(i));
+      let pick = null, worst = 1.5;
+      for (const p of pairs) {
+        const ratio = all[p[0]][p[1]] / p[2];
+        if (ratio < Infinity && ratio > worst && !failed.has(p)) { worst = ratio; pick = p; }
+      }
+      if (!pick) break;
+      if (link(pick[0], pick[1])) { join(...pick); added++; } else failed.add(pick);
+    }
+  };
+  // Mesh asset ids, in the order trees refer to them.
+  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683742, 70, 150, 70], ["Normal Tree", 5714819818, 66, 122, 52]];
+  const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3, snowy: 3 };
+  const addTrees = (world, cfg) => {
+    const { column } = sampler(world), r = rng(world.seed * 17 + 3);
+    world.treeHeight = cfg.treeHeight;
+    world.treeKinds = TREES;
+    world.islands.forEach((isl, i) => {
+      const kind = BIOME_TREE[isl.type];
+      if (!kind) return;
+      const want = Math.round(Math.max(3, Math.min(20, isl.r / 45)) * cfg.treeDensity), picked = [];
+      for (let attempt = 0; attempt < want * 40 && picked.length < want; attempt++) {
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r;
+        const x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
+        const [h, island, paved] = column(x, z);
+        if (island !== i || paved || h < (kind === 2 ? 3 : 8)) continue;
+        const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
+        if (slope > 0.8 || picked.some(p => Math.hypot(p[2] - x, p[4] - z) < 18) || isl.spawns.some(p => Math.hypot(p[0] - x, p[2] - z) < 16)) continue;
+        picked.push([kind, i + 1, round(x), round(h), round(z), round(r() * Math.PI * 2), round(0.8 + r() * 0.4)]);
+      }
+      world.trees.push(...picked);
+    });
   };
   const generate = cfg => {
     const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
     const S = cfg.size, half = S / 2, D = cfg.depth;
-    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], trenches: [], reefs: [], caves: [], currents: [], cities: [], mats: cfg.mats };
+    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], trenches: [], reefs: [], caves: [], currents: [], trees: [], cities: [], mats: cfg.mats };
     const radii = [];
     for (let i = 0; i < cfg.islands; i++) radii.push(cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
     radii.sort((a, b) => b - a);
@@ -313,8 +458,9 @@ const MapCore = (() => {
       cap(mx, -48, mz, isl.x + Math.cos(b) * far, -44, isl.z + Math.sin(b) * far, between(15, 19));
       cap(mx - 24, -46, mz, mx + 24, -46, mz, 30);
     }
-    addCurrents(world, cfg);
     addSpawns(world, cfg.spawns);
+    addCurrents(world, cfg);
+    addTrees(world, cfg);
     return world;
   };
   const sampler = world => {
@@ -431,6 +577,9 @@ const MapCore = (() => {
     cityY: CITY_Y,
     styles: STYLES,
     currents: world.currents,
+    trees: world.trees,
+    treeKinds: TREES,
+    treeHeight: world.treeHeight,
     cities: world.cities.map(c => ({ island: c.island, x: c.x, z: c.z, angle: c.angle, parts: c.parts })),
     islands: world.islands.map(i => ({ type: i.type, radius: round(i.r), spawns: i.spawns, buildings: i.buildings }))
   });
@@ -713,19 +862,48 @@ local function buildCurrents(parent)
 	local folder = newFolder("Currents", parent)
 	local tags = game:GetService("CollectionService")
 	for index, c in W.currents do
-		local current = newFolder("Current" .. index, folder, "Model")
+		local current = newFolder(string.format("Current%d_Island%d_to_Island%d", index, c.from, c.to), folder)
 		for n = 1, #c.pts - 1 do
 			local a = Vector3.new(c.pts[n][1], c.pts[n][2], c.pts[n][3])
 			local b = Vector3.new(c.pts[n + 1][1], c.pts[n + 1][2], c.pts[n + 1][3])
 			local part = marker(current, "Flow" .. n, CFrame.lookAt((a + b) / 2, b), Vector3.new(c.width, c.height, (b - a).Magnitude + 12))
-			part.Transparency = 0.86
-			part.Color = Color3.fromRGB(110, 225, 255)
-			part.Material = Enum.Material.SmoothPlastic
 			part.CastShadow = false
 			part:SetAttribute("SpeedMultiplier", c.speed)
 			part:SetAttribute("Drift", c.drift)
 			tags:AddTag(part, "SwimCurrent")
 		end
+	end
+end
+
+local function buildTrees(parent)
+	local old = parent:FindFirstChild("Trees")
+	if old then old:Destroy() end
+	local folder = newFolder("Trees", parent)
+	local assets = game:GetService("AssetService")
+	local templates, islands = {}, {}
+	for count, t in W.trees do
+		local info = W.treeKinds[t[1]]
+		if templates[t[1]] == nil then
+			local ok, result = pcall(function()
+				return assets:CreateMeshPartAsync(Content.fromUri("rbxassetid://" .. info[2]))
+			end)
+			if not ok then warn(info[1] .. " mesh " .. info[2] .. " failed to load: " .. tostring(result)) end
+			templates[t[1]] = ok and result
+		end
+		local template = templates[t[1]]
+		if template then
+			if not islands[t[2]] then islands[t[2]] = newFolder("Island" .. t[2], folder) end
+			local tree = template:Clone()
+			tree.Name = info[1]
+			tree.Size = template.Size * (W.treeHeight * t[7] / template.Size.Y)
+			tree.CFrame = CFrame.new(t[3], t[4] - 1 + tree.Size.Y / 2, t[5]) * CFrame.Angles(0, t[6], 0)
+			tree.Color = Color3.fromRGB(info[3], info[4], info[5])
+			tree.Anchored = true
+			tree.CanCollide = false
+			tree.CanTouch = false
+			tree.Parent = islands[t[2]]
+		end
+		if count % 200 == 0 then task.wait() end
 	end
 end
 
@@ -773,9 +951,12 @@ end
 if W.build then
 	buildObjects()
 	buildCurrents(workspace.GeneratedMap)
+	buildTrees(workspace.GeneratedMap)
 else
 	-- Exported to the game: this script is BuildTerrain inside the Map model.
-	buildCurrents(script and script.Parent or workspace)
+	local parent = script and script.Parent or workspace
+	buildCurrents(parent)
+	buildTrees(parent)
 end
 if W.clear then Terrain:Clear() end
 
@@ -805,7 +986,7 @@ const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
-const FIELDS = ['seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','currents','curWidth','curSpeed','clear'];
+const FIELDS = ['seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 
@@ -827,7 +1008,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:Math.floor(num('currents',0,20)),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
@@ -936,6 +1117,16 @@ const draw = () => {
   }
   currentGroup.visible = showCurrents;
   group.add(currentGroup);
+  if (world.trees.length) {
+    const mesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.35,1,6).translate(0,0.5,0),new THREE.MeshLambertMaterial(),world.trees.length);
+    const m = new THREE.Matrix4();
+    world.trees.forEach(([kind,,x,h,z,,scale],i) => {
+      const size = world.treeHeight*scale, [,,red,green,blue] = world.treeKinds[kind-1];
+      mesh.setMatrixAt(i,m.makeScale(size,size,size).setPosition(x,h,z));
+      mesh.setColorAt(i,color.setRGB(red/255,green/255,blue/255,THREE.SRGBColorSpace));
+    });
+    group.add(mesh);
+  }
   spawnGroup = new THREE.Group();
   const markers = (list,color,size,height) => {
     if (!list.length) return;
@@ -955,7 +1146,7 @@ const build = (frame) => {
   const cfg = read();
   world = MapCore.generate(cfg);
   const parts = world.cities.reduce((a,c) => a+c.parts.length,0);
-  $('state').textContent = `${world.islands.length} of ${cfg.islands} islands placed, ${world.cities.length} with a city, ${parts} city parts, ${world.islands.reduce((a,i) => a+i.spawns.length,0)} spawns, ${world.islands.reduce((a,i) => a+i.buildings.length,0)} building spawns, ${world.caves.length} cave segments, ${world.currents.length} of ${cfg.currents} currents.`;
+  $('state').textContent = `${world.islands.length} of ${cfg.islands} islands placed, ${world.cities.length} with a city, ${parts} city parts, ${world.islands.reduce((a,i) => a+i.spawns.length,0)} spawns, ${world.islands.reduce((a,i) => a+i.buildings.length,0)} building spawns, ${world.caves.length} cave segments, ${world.currents.length} current lanes, ${world.trees.length} trees.`;
   draw();
   if (frame) look(0,0,world.size*0.75,false);
 };
