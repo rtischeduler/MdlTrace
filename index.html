@@ -249,7 +249,7 @@ details[open]>summary{margin-bottom:8px}
               <div><label for="rbxBeamColor">Beam color</label><input id="rbxBeamColor" type="color" value="#00aaff"></div>
               <div><label for="rbxBeamWidth">Beam width</label><input id="rbxBeamWidth" type="number" step="0.5" inputmode="decimal" value="3"></div>
             </div>
-            <p class="hint">The orange dot in the viewer is where the beam starts. It follows the part when you play an animation.</p>
+            <p class="hint">Drag the arrows on the orange dot in the viewer to place the beam start, or type the numbers. The dot follows the part when you play an animation, and the arrows show while the model is at rest.</p>
           </div>
           <label for="ghToken">GitHub token</label>
           <div class="row"><input id="ghToken" type="password" autocomplete="off" spellcheck="false"><button id="ghShow" type="button">Show</button></div>
@@ -549,6 +549,7 @@ transform.size = 0.85;
 scene.add(typeof transform.getHelper === 'function' ? transform.getHelper() : transform);
 const pivotHelper = new THREE.Object3D();
 scene.add(pivotHelper);
+let beamGizmo = null;
 
 transform.addEventListener('dragging-changed', e => {
   orbit.enabled = !e.value;
@@ -4984,7 +4985,7 @@ function pick(ev) {
 }
 
 renderer.domElement.addEventListener('pointerdown', ev => {
-  down = {x: ev.clientX, y: ev.clientY, t: performance.now(), axis: transform.axis};
+  down = {x: ev.clientX, y: ev.clientY, t: performance.now(), axis: transform.axis || (beamGizmo && beamGizmo.axis)};
 });
 renderer.domElement.addEventListener('pointerup', ev => {
   if (!down) return;
@@ -5005,7 +5006,7 @@ renderer.domElement.addEventListener('pointermove', ev => {
   requestAnimationFrame(() => {
     moveQueued = false;
     if (!lastMove || !state.parts.length) return;
-    const p = transform.axis ? null : pick(lastMove);
+    const p = transform.axis || (beamGizmo && beamGizmo.axis) ? null : pick(lastMove);
     if (p !== state.hover) {
       state.hover = p;
       refreshHighlights();
@@ -8129,7 +8130,48 @@ function beamPopulate() {
   if (!list.includes(keep)) bm.touched = false;
 }
 
+function beamGizmoInit() {
+  if (bm.gizmo) return;
+  bm.proxy = new THREE.Object3D();
+  scene.add(bm.proxy);
+  bm.gizmo = beamGizmo = new TransformControls(camera, renderer.domElement);
+  bm.gizmo.size = 0.7;
+  bm.gizmo.setMode('translate');
+  bm.gizmo.setSpace('local');
+  scene.add(typeof bm.gizmo.getHelper === 'function' ? bm.gizmo.getHelper() : bm.gizmo);
+  bm.gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; });
+  bm.gizmo.addEventListener('objectChange', beamDrag);
+}
+
+function beamPoseIsRest() {
+  return state.parts.every(p => p.rest && p.group.position.distanceToSquared(p.rest.pos) < 1e-8 && p.group.quaternion.angleTo(p.rest.quat) < 1e-4);
+}
+
+function beamGizmoSync() {
+  if (!bm.gizmo) return;
+  const f = bm.frame;
+  const show = bm.on.checked && f && state.parts.includes(f.part) && bm.marker.parent === f.part.group && beamPoseIsRest();
+  if (show && bm.gizmo.object !== bm.proxy) bm.gizmo.attach(bm.proxy);
+  if (!show && bm.gizmo.object) bm.gizmo.detach();
+}
+
+function beamDrag() {
+  const f = bm.frame;
+  if (!f || !state.parts.includes(f.part)) return;
+  const o = bm.proxy.position.clone().sub(f.center).applyQuaternion(f.turnBack.clone().invert()).multiplyScalar(f.scale);
+  const r = v => String(Math.round(v * 100) / 100 || 0);
+  bm.x.value = r(o.x);
+  bm.y.value = r(o.y);
+  bm.z.value = r(-o.z);
+  bm.touched = true;
+  f.part.group.updateMatrixWorld(true);
+  bm.marker.position.copy(f.part.group.worldToLocal(bm.proxy.position.clone()));
+}
+
 function beamSync() {
+  beamGizmoInit();
+  bm.gizmo.detach();
+  bm.frame = null;
   if (!bm.marker) {
     bm.marker = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({color: 0xff8a00, depthTest: false, transparent: true, opacity: 0.9}));
     bm.marker.renderOrder = 999;
@@ -8162,6 +8204,9 @@ function beamSync() {
     const num = el => Number.isFinite(Number(el.value)) ? Number(el.value) : 0;
     const target = mine.getCenter(new THREE.Vector3()).add(new THREE.Vector3(num(bm.x), num(bm.y), -num(bm.z)).divideScalar(scale).applyQuaternion(turnBack));
     part.group.add(bm.marker);
+    bm.frame = {part, center: mine.getCenter(new THREE.Vector3()), scale, turnBack: turnBack.clone()};
+    bm.proxy.position.copy(target);
+    bm.proxy.quaternion.copy(turnBack);
     const parentScale = part.group.getWorldScale(new THREE.Vector3()).x || 1;
     bm.marker.scale.setScalar(worldHeight * 0.012 / parentScale);
     bm.marker.position.copy(part.group.worldToLocal(target));
@@ -8172,6 +8217,7 @@ function beamSync() {
     }
     state.world.updateMatrixWorld(true);
   }
+  beamGizmoSync();
 }
 
 function beamSpec(parts, names) {
@@ -8201,6 +8247,7 @@ document.querySelector('[data-tab="export"]').addEventListener('click', () => {
   if (bm.on.checked) { beamPopulate(); beamSync(); }
 });
 bm.box.style.display = 'none';
+setInterval(beamGizmoSync, 300);
 
 function persistToken() {
   try {
