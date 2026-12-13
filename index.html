@@ -6136,6 +6136,8 @@ window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camer
 
 const FPS = 30;
 const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip'];
+const LEGK = ALLK.filter(k => k !== 'bite');
+const TAILK = LEGK.filter(k => k !== 'stomp');
 const WALK_FIELDS = [
   ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, 'walk'],
   ['stride', 'Stride (hip swing °)', 0, 60, 1, 28, 'walk'],
@@ -6147,7 +6149,7 @@ const WALK_FIELDS = [
   ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, ['walk', 'sprint', 'stomp', 'whip']],
   ['ankle', 'Ankle roll °', 0, 40, 1, 14, true],
   ['bob', 'Extra bounce', 0, 0.05, 0.002, 0, true],
-  ['sway', 'Side sway', 0, 0.06, 0.002, 0.015, true],
+  ['sway', 'Hip sway', 0, 0.06, 0.002, 0.015, ['walk', 'sprint', 'idle']],
   ['twist', 'Hip and chest twist °', 0, 20, 0.5, 6, true],
   ['lean', 'Forward lean °', -10, 30, 1, 6, true],
   ['armDrop', 'Arms lowered', 0, 1, 0.05, 0.6, ALLK],
@@ -6156,17 +6158,17 @@ const WALK_FIELDS = [
   ['forearm', 'Forearm swing °', 0, 60, 1, 25, true],
   ['wrist', 'Hand flap °', 0, 40, 1, 10, true],
   ['fingers', 'Finger curl ° (negative flips direction)', -80, 80, 1, 25],
-  ['bend', 'Leg bend: thigh forward °', 0, 60, 1, 0, ALLK],
-  ['kneeHold', 'Leg bend: knee bend °', 0, 90, 1, 0, ALLK],
-  ['height', 'Body height offset', -0.15, 0.15, 0.005, 0, ALLK],
+  ['bend', 'Leg bend: thigh forward °', 0, 60, 1, 0, LEGK],
+  ['kneeHold', 'Leg bend: knee bend °', 0, 90, 1, 0, LEGK],
+  ['height', 'Body height offset', -0.15, 0.15, 0.005, 0, LEGK],
   ['armRaise', 'Arms raised forward °', -30, 60, 1, 0, ALLK],
   ['armIn', 'Arms rotated inward °', -30, 60, 1, 0, ALLK],
   ['foreIn', 'Forearms rotated inward °', -30, 90, 1, 0, ALLK],
-  ['spread', 'Legs outward °', -10, 40, 1, 0, ALLK],
+  ['spread', 'Legs outward °', -10, 40, 1, 0, LEGK],
   ['stepOut', 'Step outward swing °', 0, 40, 1, 8, ['walk', 'sprint', 'whip']],
   ['look', 'Head and neck look up °', -40, 40, 1, 0],
-  ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, ALLK],
-  ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0, ALLK],
+  ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, TAILK],
+  ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0, TAILK],
   ['tail', 'Tail sway °', 0, 40, 1, 12, true],
   ['idleWaist', 'Idle waist sway °', 0, 15, 0.5, 4, 'idle'],
   ['idleLeg', 'Idle thigh and knee sway °', 0, 20, 0.5, 5, 'idle'],
@@ -6182,7 +6184,6 @@ const WALK_FIELDS = [
   ['bNeck', 'Neck lean share', 0, 1.5, 0.05, 0.8, ['bite']],
   ['bSnap', 'Bite strike time (smaller = faster)', 0.1, 0.35, 0.01, 0.2, ['bite']],
   ['bJaw', 'Jaw opening °', 5, 60, 1, 35, ['bite']],
-  ['bLunge', 'Body lunge forward', 0, 0.08, 0.002, 0.02, ['bite']],
   ['sCycle', 'Seconds per stomp', 1, 4, 0.05, 2, ['stomp']],
   ['sSide', 'Stomp leg (-1 left, 0 both, 1 right)', -1, 1, 1, 0, ['stomp']],
   ['sLift', 'Thigh lift °', 10, 80, 1, 50, ['stomp']],
@@ -6544,6 +6545,8 @@ function buildCycle(kind, w) {
     }
     legRatio.set(p.side, r);
   }
+  const legLen = new Map();
+  for (const p of state.parts) if (p.type === 'leg' && legOrder(p) === 0) legLen.set(p.side, Math.max(0.15 * f.H, p.group.getWorldPosition(new THREE.Vector3()).y - f.floor));
   const keys = [];
   // The walk runs twice: first to find the one body height every stride can reach, then to build the keys at it.
   let steady = Infinity;
@@ -6553,6 +6556,8 @@ function buildCycle(kind, w) {
     const c1 = Math.cos(2 * Math.PI * u), s1 = Math.sin(2 * Math.PI * u), c2 = Math.cos(4 * Math.PI * u);
     const parts = {};
     const tailAng = [];
+    const x = w.sway * f.H * (walking ? -s1 : Math.sin(2 * Math.PI * u + 1.1));
+    const hipRoll = side => Math.asin(Math.max(-0.5, Math.min(0.5, x / (legLen.get(side) || 0.45 * f.H)))) / rad;
     const iw = w.idleWaist;
     const pelInv = walking ? null : about(ahead, iw * Math.sin(2 * Math.PI * u + 1.1)).multiply(about(up, 0.6 * iw * s1)).multiply(about(right, 0.4 * iw * c1)).invert();
     for (const p of state.parts) {
@@ -6569,10 +6574,10 @@ function buildCycle(kind, w) {
       const shinA = wk * flex + w.kneeHold + sag * (1 + (legRatio.get(p.side) || 1.1));
       if (p.type === 'leg') {
         axisRight = legOrder(p) === 0 ? thighA : legOrder(p) === 1 ? -shinA : 0;
-        if (legOrder(p) === 0) axisRoll = -side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2));
+        if (legOrder(p) === 0) axisRoll = -side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2)) + hipRoll(p.side);
       } else if (p.type === 'foot') {
         const knees = p.parent && p.parent.type === 'leg' && legOrder(p.parent) > 0;
-        axisRoll = side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2));
+        axisRoll = side * (w.spread + wk * w.stepOut * bump(own, 0.75, 0.2)) - hipRoll(p.side);
         axisRight = -thighA + (knees ? shinA : 0) + wk * w.ankle * (bump(own, 0.02, 0.07) - bump(own, 0.6, 0.08)) - wk * w.dangle * bump(own, 0.78, 0.15);
       } else if (p.type === 'pelvis') {
         if (walking) axisUp = -w.twist * c1;
@@ -6639,7 +6644,7 @@ function buildCycle(kind, w) {
       else if (['leg', 'foot', 'torso', 'neck', 'head', 'pelvis'].includes(p.type)) parts[p.key] = {q: [0, 0, 0, 1]};
     }
     setPose(parts);
-    let y = 0, x = 0;
+    let y = 0;
     if (pass === 0) {
       steady = Math.min(steady, f.floor - lowest(f.samples));
       continue;
@@ -6653,7 +6658,6 @@ function buildCycle(kind, w) {
     y += w.height * f.H;
     if (walking) {
       y += w.bob * f.H * (0.5 - 0.5 * c2);
-      x = w.sway * f.H * -s1;
     } else y += -0.004 * f.H * (0.5 - 0.5 * c1);
     if (w.tailFloor && tailAng.length && tailS.length) {
       liftTail(parts, y, f, tailAng, tailS, up, right, tails);
@@ -6667,9 +6671,18 @@ function buildCycle(kind, w) {
   return {keys, length};
 }
 
+function tailBound(p) {
+  return !!p && (p.type === 'tail' || tailBound(p.parent));
+}
+
+function stillPart(kind, p) {
+  if (kind === 'stomp') return tailBound(p);
+  return kind === 'bite' && (tailBound(p) || ['leg', 'foot', 'pelvis'].includes(p.type));
+}
+
 function jiggleKeys(c, base, cfg) {
   const types = new Set(JIGGLE_GROUPS.filter(g => cfg[g[0]]).flatMap(g => g[2]));
-  const list = orderedParts().filter(p => p.parent && types.has(p.type));
+  const list = orderedParts().filter(p => p.parent && types.has(p.type) && !stillPart(c.gen || c.was, p));
   if (!list.length || !cfg.amount) return structuredClone(base);
   const tracks = buildTracks({...c, keys: base});
   const L = c.length;
@@ -6767,12 +6780,7 @@ function buildAction(kind, w) {
       neckP = -neck * w.bNeck / nNeck;
       headP = 0.25 * head;
       jaw = w.bJaw * sm((u - 0.12) / 0.34) * (1 - sm((u - t1 - 0.45 * strike) / (0.75 * strike)));
-      const g = w.bFwd > 0 ? Math.max(0, lean) / w.bFwd : 0;
       headR = 5 * Math.sin(Math.PI * clamp01((u - t1) / (1 - t1))) ** 2;
-      shiftZ = w.bLunge * f.H * g;
-      const back = Math.atan2(shiftZ, 0.45 * f.H) / rad;
-      legs.L.thigh += 6 * g - back; legs.R.thigh += 6 * g - back;
-      legs.L.shin += 12 * g; legs.R.shin += 12 * g;
     } else if (kind === 'stomp') {
       // Shift weight, lift high, lunge out and slam down, hold, then pick the foot back up.
       const k = Math.min(stomps - 1, Math.floor(u * stomps)), us = u * stomps - k;
@@ -6835,6 +6843,7 @@ function buildAction(kind, w) {
     const parts = {};
     const tailAng = [];
     for (const p of state.parts) {
+      if (stillPart(kind, p)) continue;
       const s = p.side === 'R' ? 1 : -1;
       const lg = legs[p.side === 'R' ? 'R' : 'L'];
       const {world, dir} = f.info.get(p);
@@ -6900,13 +6909,13 @@ function buildAction(kind, w) {
     if (w.tailFloor && tailAng.length && tailS.length) {
       liftTail(parts, y, f, tailAng, tailS, up, right, tails);
     }
-    for (const p of roots) {
+    for (const p of kind === 'bite' ? [] : roots) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
       o.p = [right.x * shiftX + ahead.x * shiftZ, y, right.z * shiftX + ahead.z * shiftZ];
     }
     keys.push({t, ease: 'smooth', parts});
   }
-  if (kind !== 'stomp') smoothHeight(keys, roots, false);
+  if (kind === 'whip') smoothHeight(keys, roots, false);
   return {keys, length, loop: false};
 }
 
