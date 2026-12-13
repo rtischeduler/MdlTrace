@@ -4479,7 +4479,7 @@ function buildParts(an, D) {
     let floor = Infinity;
     for (const p of parts) if (p.type === 'leg' || p.type === 'foot' || p.type === 'toe') for (const m of p.meshes) {
       const at = m.geometry.attributes.position, v = new THREE.Vector3(), ix = m.geometry.index;
-      for (let i = 0; i < ix.count; i++) floor = Math.min(floor, v.fromBufferAttribute(at, ix.getX(i)).applyMatrix4(m.matrixWorld).y);
+      for (let i = 0, n = (ix || at).count; i < n; i++) floor = Math.min(floor, v.fromBufferAttribute(at, ix ? ix.getX(i) : i).applyMatrix4(m.matrixWorld).y);
     }
     if (isFinite(floor)) world.position.y -= floor;
     world.updateMatrixWorld(true);
