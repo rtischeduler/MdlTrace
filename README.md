@@ -116,4 +116,4 @@ Press Scale (or S), tap a part, then drag the gizmo or use the sliders. The midd
 
 ## Repositioning limbs
 
-Select a part, press Move and drag. Attached parts move with it, and the new position is saved and exported. On the Animate tab, Move still sets keyframes. For a tail or neck that sits off to one side, select its first segment and press Center in the Parts tab. Reset part undoes it.
+Select a part, press Offset and drag. Attached parts move with it, and the new position is saved, exported and used by every animation, including on the Animate tab. Move does the same outside the Animate tab, and sets keyframes on it. For a tail or neck that sits off to one side, select its first segment and press Center in the Parts tab. Reset part undoes it.

@@ -404,6 +404,7 @@ details[open]>summary{margin-bottom:8px}
         <button data-tool="select" class="on" title="Select parts">Select<kbd>Q</kbd></button>
         <button data-tool="move" title="Move the selected part">Move<kbd>W</kbd></button>
         <button data-tool="rotate" title="Rotate the selected part around its joint">Rotate<kbd>E</kbd></button>
+        <button data-tool="offset" title="Reposition a part and everything attached to it, in every animation">Offset<kbd>O</kbd></button>
         <button data-tool="joint" title="Move the joint pivot without moving the mesh">Pivot<kbd>R</kbd></button>
         <button data-tool="scale" title="Resize the selected part">Scale<kbd>S</kbd></button>
         <button data-tool="paint" title="Brush surface from one part to another">Fix<kbd>B</kbd></button>
@@ -637,9 +638,19 @@ let beamGizmo = null;
 const scaleProxy = new THREE.Object3D();
 scene.add(scaleProxy);
 let scaleStart = null;
+let offsetFrom = null;
 
 transform.addEventListener('dragging-changed', e => {
   orbit.enabled = !e.value;
+  if (state.tool === 'offset' && state.sel) {
+    if (e.value) offsetFrom = state.sel.group.position.clone();
+    else if (offsetFrom) {
+      offsetFrom = null;
+      applyScale();
+      refreshGenerated();
+      saveSoon();
+    }
+  }
   if (!e.value && state.tool === 'move' && !state.animating) {
     applyScale();
     saveSoon();
@@ -652,6 +663,11 @@ transform.addEventListener('objectChange', () => {
   if (state.tool === 'scale') dragScale();
   if (state.tool === 'joint') applyPivotMove();
   if (state.tool === 'move' && !state.animating) keepMove();
+  if (state.tool === 'offset' && state.sel && offsetFrom) {
+    const at = state.sel.group.position;
+    addMove(state.sel, at.clone().sub(offsetFrom));
+    offsetFrom.copy(at);
+  }
   refreshInspector();
 });
 
@@ -5513,6 +5529,14 @@ function midline(side) {
   return box.getCenter(new THREE.Vector3()).dot(side);
 }
 
+function refreshGenerated() {
+  if (!state.animating || !clip().gen) return;
+  const playing = state.playing;
+  generate(clip().gen, true);
+  state.playing = playing;
+  refreshAnim();
+}
+
 function centerLimb(p) {
   capturePoses();
   resetPoses();
@@ -5532,6 +5556,7 @@ function centerLimb(p) {
     addMove(q, delta);
   }
   applyScale();
+  refreshGenerated();
   syncGizmo();
   refreshInspector();
   saveSoon();
@@ -5695,7 +5720,7 @@ function syncGizmo() {
     return;
   }
   const turnOnly = state.tool === 'rotate' && !!state.anim && !!state.anim.walk.robot && (p.type === 'head' || p.type === 'neck');
-  transform.setMode(state.tool === 'move' ? 'translate' : 'rotate');
+  transform.setMode(state.tool === 'move' || state.tool === 'offset' ? 'translate' : 'rotate');
   transform.setSpace(turnOnly ? 'world' : el.space.textContent.toLowerCase());
   transform.showX = transform.showZ = !turnOnly;
   transform.showY = true;
@@ -5869,6 +5894,7 @@ window.addEventListener('keydown', ev => {
   else if (k === 'r') setTool('joint');
   else if (k === 'b') setTool('paint');
   else if (k === 's') setTool('scale');
+  else if (k === 'o') setTool('offset');
   else if (k === 'escape') select(null);
 });
 
