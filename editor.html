@@ -7658,27 +7658,51 @@ function fingerCurler(f) {
 // Lifts the tail just enough to clear the floor, by bisection so neighbouring keyframes never jump.
 function liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag = false, swing = 0) {
   const turn = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
-  const low = () => Math.min(0, f.floor) - (lowest(tailS) + y) > 0.001 * f.H;
+  const floorY = Math.min(0, f.floor);
+  const quat = (a, boost) => a.world.clone().invert().multiply(turn(up, a.au).multiply(turn(right, a.ar - boost))).multiply(a.world).toArray();
+  if (drag) {
+    // Solve the tail one segment at a time from the base: each segment bends only as far as it needs to lie on the
+    // floor, within a limit a real tail could manage, so most of the tail drags and the rest hangs or rises.
+    const depth = p => { let d = 0; for (let q = p; q; q = q.parent) d++; return d; };
+    const order = tailAng.slice().sort((a, b) => depth(a.p) - depth(b.p));
+    const samples = order.map(a => tailS.filter(q => a.p.meshes.includes(q.m)));
+    const bs = order.map(() => 0);
+    const apply = () => {
+      order.forEach((a, k) => { parts[a.p.key] = {q: quat(a, bs[k])}; });
+      setPose(parts);
+    };
+    const under = k => floorY - (lowest(samples[k]) + y) > 0.001 * f.H;
+    for (let k = 0; k < order.length; k++) {
+      if (!samples[k].length) continue;
+      let lo = -35, hi = 45;
+      bs[k] = lo;
+      apply();
+      if (!under(k)) continue;
+      for (let i = 0; i < 8; i++) {
+        const mid = (lo + hi) / 2;
+        bs[k] = mid;
+        apply();
+        if (under(k)) lo = mid; else hi = mid;
+      }
+      bs[k] = hi;
+    }
+    for (let k = 0; k < order.length; k++) bs[k] += swing / order.length;
+    apply();
+    return;
+  }
+  const low = () => floorY - (lowest(tailS) + y) > 0.001 * f.H;
   const bend = boost => {
-    for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(turn(up, a.au).multiply(turn(right, a.ar - boost / tails))).multiply(a.world).toArray()};
+    for (const a of tailAng) parts[a.p.key] = {q: quat(a, boost / tails)};
     setPose(parts);
   };
-  if (!drag && !low()) return;
-  // Drag: find the lift where the tail just touches the floor, then add the swing lift on top.
-  let lo = drag ? -70 : 0, hi = 70;
-  if (drag) {
-    bend(lo);
-    if (!low()) {
-      bend(lo + swing);
-      return;
-    }
-  }
-  for (let i = 0; i < (drag ? 12 : 10); i++) {
+  if (!low()) return;
+  let lo = 0, hi = 70;
+  for (let i = 0; i < 10; i++) {
     const mid = (lo + hi) / 2;
     bend(mid);
     if (low()) lo = mid; else hi = mid;
   }
-  bend(hi + swing);
+  bend(hi);
 }
 
 // Softens sudden height changes of the body as the planted foot swaps.
