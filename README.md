@@ -113,3 +113,7 @@ Building damage states: every building also gets seven damaged versions (light, 
 ## Scale tool
 
 Press Scale (or S), tap a part, then drag the gizmo or use the sliders. The middle handle and Size resize the part and everything attached to it. The long axis and Length change only how long it is. The side axes and Thickness change only how thick it is. Whole body selects the root, so Size resizes the whole kaiju. Sizes are saved with the model and included in exports.
+
+## Repositioning limbs
+
+Select a part, press Move and drag. Attached parts move with it, and the new position is saved and exported. On the Animate tab, Move still sets keyframes. For a tail or neck that sits off to one side, select its first segment and press Center in the Parts tab. Reset part undoes it.

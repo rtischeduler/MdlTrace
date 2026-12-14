@@ -235,6 +235,7 @@ details[open]>summary{margin-bottom:8px}
           <h2>Selected part</h2>
           <dl class="kv" id="kv"></dl>
           <div class="grid2">
+            <button id="centerPart" type="button" title="Line this part and the rest of its chain up with the middle of the body">Center</button>
             <button id="resetPart" type="button">Reset this pose</button>
             <button id="deselect" type="button">Deselect</button>
           </div>
@@ -639,6 +640,10 @@ let scaleStart = null;
 
 transform.addEventListener('dragging-changed', e => {
   orbit.enabled = !e.value;
+  if (!e.value && state.tool === 'move' && !state.animating) {
+    applyScale();
+    saveSoon();
+  }
   if (state.tool !== 'scale') return;
   scaleStart = e.value && state.sel ? {values: scaleOf(state.sel).slice(), axis: transform.axis} : null;
   scaleProxy.scale.set(1, 1, 1);
@@ -646,6 +651,7 @@ transform.addEventListener('dragging-changed', e => {
 transform.addEventListener('objectChange', () => {
   if (state.tool === 'scale') dragScale();
   if (state.tool === 'joint') applyPivotMove();
+  if (state.tool === 'move' && !state.animating) keepMove();
   refreshInspector();
 });
 
@@ -5472,6 +5478,65 @@ function scaleOf(p) {
   return e && e.s ? e.s : [1, 1, 1];
 }
 
+function moveOf(p) {
+  const e = state.poses[p.key];
+  return new THREE.Vector3().fromArray(e && e.m ? e.m : [0, 0, 0]);
+}
+
+function addMove(p, delta) {
+  const m = moveOf(p).add(delta);
+  const e = state.poses[p.key] || {};
+  if (m.lengthSq() > 1e-10) e.m = m.toArray();
+  else delete e.m;
+  if (Object.keys(e).length) state.poses[p.key] = e;
+  else delete state.poses[p.key];
+  p.rest.pos.add(delta);
+}
+
+function keepMove() {
+  const p = state.sel;
+  if (!p) return;
+  const e = state.poses[p.key];
+  const delta = p.group.position.clone().sub(p.rest.pos);
+  if (e && e.p) delta.sub(new THREE.Vector3().fromArray(e.p));
+  addMove(p, delta);
+}
+
+function midline(side) {
+  const at = q => q.group.getWorldPosition(new THREE.Vector3()).dot(side);
+  const paired = state.parts.filter(q => q.side && (q.type === 'leg' || q.type === 'arm'));
+  const hips = ['L', 'R'].map(s => paired.filter(q => q.side === s));
+  if (hips[0].length && hips[1].length) return hips.reduce((sum, list) => sum + list.reduce((a, q) => a + at(q), 0) / list.length, 0) / 2;
+  const root = state.parts.find(q => !q.parent);
+  const box = new THREE.Box3();
+  for (const m of root.meshes) box.expandByObject(m, true);
+  return box.getCenter(new THREE.Vector3()).dot(side);
+}
+
+function centerLimb(p) {
+  capturePoses();
+  resetPoses();
+  const side = new THREE.Vector3(state.an.ctx.fz, 0, -state.an.ctx.fx).normalize();
+  const middle = midline(side);
+  const chain = [p];
+  for (let i = 0; i < chain.length; i++) chain.push(...chain[i].children);
+  for (const q of chain) {
+    if (q !== p && q.type !== p.type) continue;
+    state.world.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const m of q.meshes) box.expandByObject(m, true);
+    if (box.isEmpty()) continue;
+    const delta = side.clone().multiplyScalar(middle - box.getCenter(new THREE.Vector3()).dot(side));
+    delta.applyQuaternion(q.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+    q.group.position.add(delta);
+    addMove(q, delta);
+  }
+  applyScale();
+  syncGizmo();
+  refreshInspector();
+  saveSoon();
+}
+
 function limbAxis(p) {
   const next = p.children.filter(c => c.type !== 'prop' && c.type !== 'dorsal' && c.type !== 'eye');
   if (next.length === 1 && next[0].base.lengthSq() > 1e-8) return next[0].base.clone().normalize();
@@ -5521,7 +5586,11 @@ function applyScale() {
     state.floor = {y: state.world.position.y, low: lowestPoint()};
   }
   for (const p of state.parts) p.body.userData.scale.copy(scaleMatrix(p));
-  for (const p of state.parts) if (p.parent) p.rest.pos.copy(p.base).applyMatrix4(p.parent.body.userData.scale);
+  for (const p of state.parts) {
+    p.rest.pos.copy(p.base);
+    if (p.parent) p.rest.pos.applyMatrix4(p.parent.body.userData.scale);
+    p.rest.pos.add(moveOf(p));
+  }
   state.world.position.y = state.floor.y;
   restAll();
   const low = lowestPoint();
@@ -5540,7 +5609,7 @@ function heightRatio() {
   setPose({});
   const scaled = height();
   const kept = state.poses;
-  state.poses = {};
+  state.poses = Object.fromEntries(Object.entries(kept).map(([key, {s, ...rest}]) => [key, rest]));
   applyScale();
   setPose({});
   const plain = height();
@@ -5648,9 +5717,9 @@ function applyPivotMove() {
   for (const c of p.children) c.group.position.sub(inPart);
   p.rest.pos.copy(p.group.position);
   for (const c of p.children) c.rest.pos.copy(c.group.position);
-  p.base.copy(p.rest.pos);
+  p.base.copy(p.rest.pos).sub(moveOf(p));
   if (p.parent) p.base.applyMatrix4(p.parent.body.userData.scale.clone().invert());
-  for (const c of p.children) c.base.copy(c.rest.pos).applyMatrix4(unscale);
+  for (const c of p.children) c.base.copy(c.rest.pos).sub(moveOf(c)).applyMatrix4(unscale);
   p.group.updateMatrixWorld(true);
 }
 
@@ -5678,6 +5747,7 @@ function refreshInspector() {
   const p = state.sel;
   el.inspector.hidden = !p;
   if (!p) return;
+  $('#centerPart').disabled = !p.parent || !!p.side;
   const eul = new THREE.Euler().setFromQuaternion(p.group.quaternion, 'XYZ');
   const deg = a => (THREE.MathUtils.radToDeg(a)).toFixed(1) + '°';
   const off = p.group.position.clone().sub(p.rest.pos);
@@ -5829,6 +5899,7 @@ $('#scaleClear').addEventListener('click', () => {
   refreshInspector();
   saveSoon();
 });
+$('#centerPart').addEventListener('click', () => { if (state.sel) centerLimb(state.sel); });
 el.space.addEventListener('click', () => {
   el.space.textContent = el.space.textContent === 'Local' ? 'World' : 'Local';
   syncGizmo();
@@ -6245,9 +6316,13 @@ $('#finColor').addEventListener('change', () => { $('#finPick').checked = true; 
 el.resetPose.addEventListener('click', () => {
   resetPoses();
   state.playing = false;
-  if (!state.animating) for (const e of Object.values(state.poses)) {
-    delete e.p;
-    delete e.q;
+  if (!state.animating) {
+    for (const e of Object.values(state.poses)) {
+      delete e.p;
+      delete e.q;
+      delete e.m;
+    }
+    applyScale();
   }
   refreshInspector();
   syncGizmo();
@@ -6263,6 +6338,8 @@ el.resetPart.addEventListener('click', () => {
   } else if (state.poses[p.key]) {
     delete state.poses[p.key].p;
     delete state.poses[p.key].q;
+    delete state.poses[p.key].m;
+    applyScale();
   }
   refreshInspector();
   syncGizmo();
@@ -8666,6 +8743,11 @@ function applyPoses() {
   }
   for (const p of state.parts) p.rest.pos.copy(p.group.position);
   initScaling();
+  for (const e of Object.values(state.poses)) {
+    if (!e.p) continue;
+    e.m = e.p.map((v, i) => v + (e.m ? e.m[i] : 0));
+    delete e.p;
+  }
   applyScale();
 }
 
