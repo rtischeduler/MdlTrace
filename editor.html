@@ -5045,6 +5045,7 @@ async function applyTriangles() {
     try {
       const lib = (await import(SIMPLIFIER)).MeshoptSimplifier;
       await lib.ready;
+      lib.useExperimentalFeatures = true;
       simplifier = lib;
     } catch (e) {
       note.textContent = 'Could not load the triangle reducer. Check your connection and try again.';
@@ -5059,7 +5060,10 @@ async function applyTriangles() {
     let next = full;
     if (pct < 100) {
       const target = Math.max(1, Math.floor(full.count / 3 * pct / 100)) * 3;
-      const [idx] = simplifier.simplify(new Uint32Array(full.array), g.attributes.position.array, 3, target, 1, ['LockBorder']);
+      // Normals, UVs and colours steer the collapses, so shading and texture seams stay intact (no black patches),
+      // and the error cap stops big flat-looking collapses from caving the surface in.
+      const at = m.userData.simAttrs || (m.userData.simAttrs = simplifyAttributes(g));
+      const [idx] = simplifier.simplifyWithAttributes(new Uint32Array(full.array), g.attributes.position.array, 3, at.data, at.stride, at.weights, null, target, 0.03, ['LockBorder']);
       next = new THREE.BufferAttribute(idx, 1);
     }
     if (next !== g.index) {
@@ -5069,7 +5073,22 @@ async function applyTriangles() {
     now += next.count / 3;
     all += full.count / 3;
   }
-  note.textContent = now.toLocaleString() + ' of ' + all.toLocaleString() + ' triangles shown. Part borders are kept, so some models stop short of the slider value.';
+  note.textContent = now.toLocaleString() + ' of ' + all.toLocaleString() + ' triangles shown. Part borders and shading seams are kept, and collapses are capped so the surface does not cave in, so some models stop short of the slider value.';
+}
+function simplifyAttributes(g) {
+  const n = g.attributes.position.count, nor = g.attributes.normal, uv = g.attributes.uv, col = g.attributes.color;
+  const parts = [];
+  if (nor) parts.push([nor, 3, 1]);
+  if (uv) parts.push([uv, 2, 1]);
+  if (col && col.itemSize >= 3) parts.push([col, 3, 1]);
+  const stride = parts.reduce((x, q) => x + q[1], 0), data = new Float32Array(Math.max(1, n * stride)), weights = [];
+  let off = 0;
+  for (const [a, size, w] of parts) {
+    for (let i = 0; i < n; i++) for (let k = 0; k < size; k++) data[i * stride + off + k] = a.getComponent ? a.getComponent(i, k) : a.array[i * a.itemSize + k];
+    for (let k = 0; k < size; k++) weights.push(w);
+    off += size;
+  }
+  return {data, stride: stride || 1, weights: stride ? weights : [0]};
 }
 let triTimer = null;
 $('#triPct').addEventListener('input', () => {
