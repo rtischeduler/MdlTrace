@@ -67,6 +67,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #optBtn{padding:8px 13px}
 #optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
 #scaleBar{position:absolute;top:64px;left:12px;z-index:2;width:230px;max-height:calc(100% - 76px);overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+#pivotBar{position:absolute;top:64px;left:12px;z-index:2;width:230px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+#pivotBar .row button{padding:6px 8px;font-size:12px;flex:1}
 #scaleBar b{font-size:12px}
 #scaleBar .axis{display:grid;grid-template-columns:62px 1fr 34px;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 #scaleBar .axis input{width:100%;min-width:0}
@@ -418,6 +420,9 @@ details[open]>summary{margin-bottom:8px}
         <input id="paintSize" type="range" min="0.05" max="1.5" step="0.05" value="0.3">
         <div class="row"><button id="paintUndo" type="button">Undo</button><button id="paintClear" type="button">Clear all fixes</button></div>
         <p class="hint">Drag over the wrong area. Alt-click a part to choose it as the target. Drag empty space or right-drag to move the view.</p>
+      </div>
+      <div id="pivotBar" class="glass" hidden>
+        <div class="row"><button id="resetPivots" type="button" title="Put every joint pivot back where it was detected">Reset pivots</button><button id="resetOffsets" type="button" title="Undo every Offset move, in every animation">Reset offsets</button></div>
       </div>
       <div id="scaleBar" class="glass" hidden>
         <b id="scaleName"></b>
@@ -5822,6 +5827,7 @@ function setTool(tool) {
   if (was === 'joint' && tool !== 'joint') applyOffsets();
   $('#paintBar').hidden = tool !== 'paint';
   $('#scaleBar').hidden = tool !== 'scale';
+  $('#pivotBar').hidden = tool !== 'joint' && tool !== 'offset';
   if (tool === 'scale') $('.panes').scrollTop = 0;
   if (tool === 'paint') select(null);
   else cursor.visible = false;
@@ -5980,6 +5986,50 @@ for (const input of document.querySelectorAll('#scaleBar input[data-axis]')) inp
   values[Number(input.dataset.axis)] = Number(input.value);
   setScale(p, values);
 });
+function resetPivots() {
+  capturePoses();
+  resetPoses();
+  const keep = state.sel;
+  let n = 0;
+  for (const p of state.parts) {
+    if (p.body.position.lengthSq() < 1e-10) continue;
+    // applyPivotMove subtracts (scaled) inPart from the body, so moving the pivot by the body's own offset zeroes it.
+    const inPart = p.body.position.clone().applyMatrix4(p.body.userData.scale);
+    const d = inPart.applyQuaternion(p.group.getWorldQuaternion(new THREE.Quaternion()));
+    pivotHelper.position.copy(p.group.getWorldPosition(new THREE.Vector3()).add(d));
+    state.sel = p;
+    applyPivotMove();
+    n++;
+  }
+  state.sel = keep;
+  for (const [k, e] of Object.entries(state.poses)) {
+    delete e.b;
+    if (!Object.keys(e).length) delete state.poses[k];
+  }
+  if (state.tool !== 'joint') applyOffsets();
+  syncGizmo();
+  refreshInspector();
+  saveSoon();
+  say(n ? 'Reset ' + n + ' pivot' + (n === 1 ? '' : 's') + '.' : 'No pivots were moved.');
+}
+
+function resetOffsets() {
+  let n = 0;
+  for (const [k, e] of Object.entries(state.poses)) {
+    if (!e.m) continue;
+    delete e.m;
+    n++;
+    if (!Object.keys(e).length) delete state.poses[k];
+  }
+  applyScale();
+  refreshGenerated();
+  syncGizmo();
+  refreshInspector();
+  saveSoon();
+  say(n ? 'Reset ' + n + ' offset' + (n === 1 ? '' : 's') + '.' : 'No offsets were set.');
+}
+$('#resetPivots').addEventListener('click', resetPivots);
+$('#resetOffsets').addEventListener('click', resetOffsets);
 $('#scaleBody').addEventListener('click', () => {
   const root = state.parts.find(p => !p.parent);
   if (root) select(root);
