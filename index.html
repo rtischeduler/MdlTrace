@@ -23,13 +23,15 @@ span{color:#8896a0}
   <h1><i></i>MdlTrace</h1>
   <div class="grid">
     <a href="editor.html"><b>Model Editor</b><span>Search Sketchfab, split kaiju into parts, animate and export.</span></a>
+    <a href="map.html#edit"><b>2D Map Editor</b><span>Drag and resize islands, draw terrain with resizable pens.</span></a>
     <a href="map.html"><b>Map Generator</b><span>Islands, cities, ocean, trenches and caves for Roblox.</span></a>
   </div>
 </main>
 <script>
 document.querySelectorAll('a').forEach(a => {
   const page = a.getAttribute('href');
-  const bust = () => { a.href = page + '?v=' + Date.now(); };
+  const [path, hash] = page.split('#');
+  const bust = () => { a.href = path + '?v=' + Date.now() + (hash ? '#' + hash : ''); };
   bust();
   a.addEventListener('pointerdown', bust);
   a.addEventListener('click', bust);

@@ -27,6 +27,15 @@ main{position:relative;min-width:0;min-height:0}
 canvas{display:block}
 #tools{position:absolute;top:10px;left:10px;display:flex;gap:6px;flex-wrap:wrap}
 @media (max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:60vh auto;height:auto}main{order:-1}aside{overflow:visible}}
+#ed{position:absolute;inset:0;background:var(--bg);display:none;flex-direction:column;gap:8px;padding:10px;z-index:2}
+#ed.open{display:flex}
+#ed .row{align-items:center}
+#ed button.on{background:var(--accent);color:#111a05;border-color:var(--accent)}
+#ed label{display:flex;gap:6px}
+#ed select{width:auto}
+#ed input[type=range]{width:110px;padding:0}
+#edWrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;container-type:size}
+#edCanvas{width:min(100cqw,100cqh);height:min(100cqw,100cqh);touch-action:none;cursor:crosshair;border:1px solid var(--line);border-radius:8px}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
@@ -95,7 +104,18 @@ canvas{display:block}
     </section>
   </aside>
   <main id="view">
-    <div id="tools"><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button><button id="spawnBtn" type="button">Spawns on/off</button><button id="curBtn" type="button">Currents on/off</button></div>
+    <div id="tools"><button id="edOpen" class="primary" type="button">2D Editor</button><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button><button id="spawnBtn" type="button">Spawns on/off</button><button id="curBtn" type="button">Currents on/off</button></div>
+    <div id="ed">
+      <div class="row" id="edTools"><button type="button" data-tool="move" class="on">Move / resize</button><button type="button" data-tool="auto">Auto terrain pen</button><button type="button" data-tool="draw">Draw land</button><button type="button" data-tool="mountain">Mountain pen</button><button type="button" data-tool="water">Water pen</button><button type="button" data-tool="erase">Eraser</button></div>
+      <div class="row">
+        <label>Size<input id="edSize" type="range" min="40" max="800" step="10" value="220"><span id="edSizeText" class="note"></span></label>
+        <label>Height<input id="edHeight" type="range" min="6" max="320" step="2" value="50"><span id="edHeightText" class="note"></span></label>
+        <label>Biome<select id="edBiome"></select></label>
+        <button id="edUndo" type="button">Undo</button><button id="edClear" type="button">Clear drawing</button><button id="edReset" type="button">Reset islands</button><button id="edClose" class="primary" type="button">Done (3D view)</button>
+      </div>
+      <div class="note">Move: drag an island; drag its square handle or scroll over it to resize. Pens: drag on the map.</div>
+      <div id="edWrap"><canvas id="edCanvas" width="800" height="800"></canvas></div>
+    </div>
   </main>
 </div>
 <script id="core">
@@ -346,7 +366,7 @@ const MapCore = (() => {
   };
   // Mesh asset ids, in the order trees refer to them.
   const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683742, 70, 150, 70], ["Normal Tree", 5714819818, 66, 122, 52]];
-  const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3, snowy: 3 };
+  const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3 };
   const addTrees = (world, cfg) => {
     const { column } = sampler(world), r = rng(world.seed * 17 + 3);
     world.treeHeight = cfg.treeHeight;
@@ -370,7 +390,7 @@ const MapCore = (() => {
   const generate = cfg => {
     const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
     const S = cfg.size, half = S / 2, D = cfg.depth;
-    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], trenches: [], reefs: [], caves: [], ice: cfg.layout === "kaiju" ? 0 : Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
+    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), trenches: [], reefs: [], caves: [], ice: cfg.layout === "kaiju" ? 0 : Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
     const kaiju = cfg.layout === "kaiju";
     const radii = [];
     for (let i = 0; i < (kaiju ? 0 : cfg.islands); i++) radii.push(cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
@@ -387,7 +407,14 @@ const MapCore = (() => {
       }
       if (placed) world.islands.push(placed);
     }
-    const eligible = world.islands.filter(i => !kaiju && i.r >= 360);
+    if (!kaiju) world.islands.forEach((isl, i) => {
+      const e = (cfg.edits || {})[i];
+      isl.key = String(i);
+      isl.base = isl.r;
+      isl.scale = e ? e.s : 1;
+      if (e) Object.assign(isl, { x: e.x * S, z: e.z * S, r: isl.r * e.s });
+    });
+    const eligible = world.islands.filter(i => !kaiju && i.base >= 360);
     let cityCount = !kaiju && cfg.cityPct > 0 ? Math.max(1, Math.round(eligible.length * cfg.cityPct / 100)) : 0;
     cityCount = Math.min(cityCount, eligible.length);
     if (cfg.cityPct < 100 && cityCount === world.islands.length && cityCount > 1) cityCount--;
@@ -409,7 +436,7 @@ const MapCore = (() => {
         isl.city = world.cities.length;
       }
     });
-    if (kaiju) addKaiju(world, r); else addShapes(world);
+    if (kaiju) addKaiju(world, r, cfg.edits || {}); else addShapes(world);
     const clear = (x, z, pad) => world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.45 + pad);
     const spot = pad => {
       let x = 0, z = 0;
@@ -464,6 +491,8 @@ const MapCore = (() => {
     }
     addSpawns(world, cfg.spawns);
     if (kaiju) addBridges(world);
+    const ground = sampler(world).column;
+    for (const a of world.arches) a[1] = round(Math.max(0, ground(a[0], a[2])[0] - 6));
     addCurrents(world, cfg);
     addTrees(world, cfg);
     return world;
@@ -498,14 +527,15 @@ const MapCore = (() => {
     { name: "Skull Island", x: 0, z: 0.03, r: 0.17, type: "rocky", peak: 190, noSpawn: true,
       spine: [[-0.12, -0.3, 0.6], [0.05, 0.05, 0.72], [0.1, 0.4, 0.5]],
       peaks: [[0, -0.05, 0.3, 460], [-0.35, -0.35, 0.22, 330], [0.34, -0.2, 0.2, 290], [-0.25, 0.35, 0.2, 300], [0.25, 0.45, 0.17, 250]] },
-    { name: "Antarctica", x: -0.01, z: -0.33, r: 0.14, type: "snowy", peak: 42,
-      spine: [[-0.6, 0.05, 0.42], [-0.1, -0.08, 0.66], [0.35, 0.04, 0.56], [0.68, -0.02, 0.34]],
-      peaks: [[-0.5, -0.05, 0.24, 250], [-0.22, -0.34, 0.26, 330], [0.12, -0.28, 0.2, 230], [0.62, -0.1, 0.18, 200]],
-      arches: [[-0.3, 0.24, 0], [0.18, 0.12, 1.1], [0.5, 0.2, 2.2]] },
+    { name: "Antarctica", x: -0.01, z: -0.33, r: 0.14, type: "snowy", peak: 38,
+      spine: [[-0.62, 0.08, 0.36], [-0.14, -0.08, 0.66], [0.32, 0.04, 0.55], [0.66, -0.04, 0.3], [0.84, -0.24, 0.17], [0.92, -0.46, 0.09]],
+      peaks: [[-0.64, 0.04, 0.18, 210, -0.4, -0.12], [-0.4, -0.12, 0.27, 370, -0.1, -0.3], [-0.1, -0.3, 0.25, 300, 0.2, -0.2], [0.2, -0.2, 0.2, 250, 0.56, -0.08],
+        [0.56, -0.08, 0.14, 180, 0.86, -0.3], [-0.4, -0.12, 0.13, 190, -0.24, 0.1], [-0.1, -0.3, 0.14, 180, 0.06, -0.02]],
+      arches: [[-0.36, 0.3, 0.15], [0.16, 0.34, -0.5], [0.58, 0.18, 0.7]] },
     { name: "Tokyo", x: -0.31, z: 0.23, r: 0.155, type: "forest", peak: 30,
       spine: [[-0.56, -0.68, 0.19], [-0.57, -0.15, 0.24], [-0.51, 0.3, 0.22], [-0.34, 0.6, 0.15], [0, 0.72, 0.13], [0.32, 0.61, 0.17], [0.49, 0.3, 0.29], [0.54, -0.15, 0.34], [0.52, -0.66, 0.26]],
       cities: [[0.53, -0.2, 0.4, 0.82], [-0.565, -0.2, 0.27, 0.66], [0, 0.72, 0.3, 0.1]],
-      bridges: [-0.46, -0.16, 0.14] },
+      bridges: [-0.16] },
     { name: "Florida", x: 0.31, z: 0.2, r: 0.095, type: "tropical", peak: 34,
       spine: [[-0.62, -0.5, 0.2], [-0.2, -0.46, 0.3], [0.14, -0.2, 0.36], [0.27, 0.2, 0.28], [0.42, 0.68, 0.17]],
       cities: [[0.14, -0.14, 0.34, 0.5]] },
@@ -515,19 +545,19 @@ const MapCore = (() => {
     { name: "Isle de Mara", x: -0.34, z: -0.19, r: 0.07, type: "forest", peak: 100,
       spine: [[-0.45, -0.4, 0.34], [0, 0.05, 0.52], [0.5, 0.3, 0.32]] }
   ];
-  const addKaiju = (world, r) => {
+  const addKaiju = (world, r, edits) => {
     const S = world.size;
     for (const k of KAIJU) {
-      const R = Math.round(k.r * S), x = Math.round(k.x * S), z = Math.round(k.z * S), index = world.islands.length;
-      const isl = { name: k.name, x, z, r: R, type: k.type, peak: k.peak, city: 0 };
+      const e = edits[k.name], scale = e ? e.s : 1;
+      const R = Math.round(k.r * scale * S), x = Math.round((e ? e.x : k.x) * S), z = Math.round((e ? e.z : k.z) * S), index = world.islands.length;
+      const isl = { key: k.name, scale, name: k.name, x, z, r: R, type: k.type, peak: k.peak, city: 0 };
       if (k.noSpawn) isl.noSpawn = true;
       if (k.spine) isl.spine = k.spine.map(([px, pz, w]) => [round(px * R), round(pz * R), round(w * R)]);
       world.islands.push(isl);
-      for (const [px, pz, w, top] of k.peaks || []) world.ridges.push([index + 1, round(x + px * R), round(z + pz * R), round(x + px * R), round(z + pz * R), round(w * R), top, 1, 0]);
+      for (const [px, pz, w, top, qx = px, qz = pz] of k.peaks || []) world.ridges.push([index + 1, round(x + px * R), round(z + pz * R), round(x + qx * R), round(z + qz * R), round(w * R), top]);
       for (const [px, pz, a] of k.arches || []) {
-        const cx = x + px * R, cz = z + pz * R, dx = Math.cos(a), dz = Math.sin(a);
-        world.ridges.push([index + 1, round(cx - dx * 150), round(cz - dz * 150), round(cx + dx * 150), round(cz + dz * 150), 55, 200, 2.4, 1]);
-        world.caves.push([cx - dz * 90, 75, cz + dx * 90, cx + dz * 90, 75, cz - dx * 90, 64].map(v => round(v)));
+        const size = R / 1147;
+        world.arches.push([round(x + px * R), 12, round(z + pz * R), a, round(95 * size), round(24 * size), 1.25]);
       }
       for (const [px, pz, bx, bz] of k.cities || []) addCity(world, r, index, x + px * R, z + pz * R, bx * R, bz * R);
     }
@@ -560,7 +590,18 @@ const MapCore = (() => {
     }
     return best;
   };
-  const sampler = (world, skipArches) => {
+  const BIOMES = [null, "tropical", "forest", "rocky", "snowy", "volcanic", "desert"], GRID = 512;
+  const encodePaint = map => {
+    const runs = [];
+    let next = -1;
+    for (const i of [...map.keys()].sort((a, b) => a - b)) {
+      if (i !== next) runs.push([i]);
+      runs[runs.length - 1].push(map.get(i));
+      next = i + 1;
+    }
+    return runs;
+  };
+  const sampler = world => {
     const N = noise(world.seed), D = world.depth;
     const column = (x, z) => {
       const base = -D + N.fbm(x / 700, z / 700) * 30;
@@ -581,10 +622,14 @@ const MapCore = (() => {
         const s = world.islands[i], dx = x - s.x, dz = z - s.z, lim = s.r * 1.9;
         if (dx > lim || dx < -lim || dz > lim || dz < -lim) continue;
         const scale = s.r * 0.45;
-        const q = reach(s, dx, dz) / (1 + N.fbm(x / scale + i * 17.3, z / scale) * 0.5);
+        const q = reach(s, dx, dz) / (1 + N.fbm(x / scale + i * 17.3, z / scale) * 0.5 + N.fbm(x / (scale * 0.22) + 5.5, z / (scale * 0.22) + i * 3.1) * 0.24);
         let y;
         if (q >= 1.5) continue;
         if (q >= 1) y = base * sm((q - 1) / 0.5);
+        else if (s.type === "snowy") {
+          const m = Math.max(0, (0.93 - q) / 0.93);
+          y = 22 * sm((1 - q) / 0.04) + s.peak * sm(m * 1.6) * (0.5 + (N.fbm(x / 200, z / 200) + 0.5)) + N.fbm(x / 45, z / 45) * 9 * Math.min(1, m * 8);
+        }
         else if (q >= 0.82) y = (1 - q) / 0.18 * 6;
         else {
           const m = (0.82 - q) / 0.82;
@@ -595,12 +640,13 @@ const MapCore = (() => {
         }
         if (q < 1.5 && y > h) { h = y; island = i; }
       }
-      for (const [owner, ax, az, bx, bz, w, top, sharp, arch] of world.ridges) {
-        if (island !== owner - 1 || h < 2 || (arch && skipArches)) continue;
-        const d = segDist(x, z, ax, az, bx, bz);
+      for (const [owner, ax, az, bx, bz, w, top] of world.ridges) {
+        if (island !== owner - 1 || h < 2) continue;
+        const d = segDist(x + N.fbm(x / 110, z / 110) * w * 0.8, z + N.fbm(x / 110 + 31, z / 110 + 17) * w * 0.8, ax, az, bx, bz);
         if (d >= w) continue;
-        const goal = top * (1 + N.fbm(x / 55, z / 55) * (arch ? 0.15 : 0.45));
-        if (goal > h) h += (goal - h) * (arch ? sm((1 - d / w) * sharp) : Math.pow(sm(1 - d / w), 1.3));
+        const crest = 1 - Math.abs(N.vn(x / (w * 0.3), z / (w * 0.3)) * 2 - 1), spur = 1 - Math.abs(N.vn(x / (w * 0.11) + 9, z / (w * 0.11)) * 2 - 1);
+        const goal = top * (0.55 + crest * 0.4 + spur * 0.17 + N.fbm(x / 40, z / 40) * 0.12);
+        if (goal > h) h += (goal - h) * Math.pow(1 - d / w, 1.5);
       }
       // Antarctica: an ice shelf of uneven width along all four edges.
       const edge = world.size / 2 - Math.max(Math.abs(x), Math.abs(z));
@@ -609,6 +655,22 @@ const MapCore = (() => {
         const t = sm((w + 40 - edge) / 64), top = 12 + sm((w - edge) / (w * 0.7)) * 34 + N.fbm(x / 90, z / 90) * 12;
         const y = base + (top - base) * t;
         if (t > 0 && y > h) { h = y; island = -2; }
+      }
+      let brush = 0;
+      if (world.paintMap.size) {
+        const cell = world.size / GRID, u = (x + world.size / 2) / cell - 0.5, v = (z + world.size / 2) / cell - 0.5;
+        const i = Math.floor(u), k = Math.floor(v), a = u - i, b = v - k;
+        let sum = 0, weight = 0, best = 0;
+        for (const [di, dk, f] of [[0, 0, (1 - a) * (1 - b)], [1, 0, a * (1 - b)], [0, 1, (1 - a) * b], [1, 1, a * b]]) {
+          if (i + di < 0 || i + di >= GRID || k + dk < 0 || k + dk >= GRID) continue;
+          const code = world.paintMap.get((k + dk) * GRID + i + di);
+          if (code === undefined) continue;
+          sum += (Math.floor(code / 8) - 1024) * f;
+          weight += f;
+          if (f > best) { best = f; brush = code % 8; }
+        }
+        h = h * (1 - weight) + sum;
+        if (weight < 0.5) brush = 0;
       }
       let paved = false;
       for (const c of world.cities) {
@@ -621,26 +683,29 @@ const MapCore = (() => {
           if (out <= 6) paved = true;
         }
       }
-      return [h, island, paved];
+      return [h, island, paved, brush];
     };
-    const material = (x, z, h, slope, island, paved) => {
+    const material = (x, z, h, slope, island, paved, brush) => {
       const M = world.mats;
       if (paved) return M.city;
       if (island === -2) return h < 4 ? 'Glacier' : 'Snow';
       if (h < -D - 40) return M.trench;
       if (h < -12) return N.fbm(x / 90, z / 90) > 0.08 ? M.seabedRock : M.seabed;
-      if (island < 0) return M.seabed;
-      const s = world.islands[island], n = N.fbm(x / 70, z / 70);
+      const s = brush ? { type: BIOMES[brush], peak: 220 } : world.islands[island], n = N.fbm(x / 70, z / 70);
+      if (!s) return M.seabed;
+      if (s.type === "snowy") {
+        if (slope > 1.3 && h > 45) return M.cliff;
+        return h < 17 || slope > 0.85 ? 'Glacier' : M.snow;
+      }
       if (h < 7) return s.type === "volcanic" ? M.volcanic : M.beach;
       if (s.type === "volcanic") return h > s.peak * 0.7 && n > 0.1 ? M.lava : M.volcanic;
       if (slope > 1.15) return M.cliff;
       if (s.type === "desert") return n > 0.08 ? M.desert : M.beach;
-      if (s.type === "snowy") return h < 20 && n < 0 ? M.dirt : M.snow;
       if (s.type === "rocky") return h > s.peak * 0.6 || n > 0.12 ? M.cliff : n < -0.12 ? M.dirt : M.grass;
       if (s.type === "forest") return n > -0.06 ? M.forest : M.dirt;
       return n > 0.07 ? M.forest : M.grass;
     };
-    return { column, material };
+    return { column, material, noise: N };
   };
   const addSpawns = (world, limit) => {
     const { column } = sampler(world), r = rng(world.seed * 13 + 5);
@@ -669,13 +734,16 @@ const MapCore = (() => {
   };
   const lua = v => {
     if (Array.isArray(v)) return "{" + v.map(lua).join(",") + "}";
-    if (typeof v === "object" && v) return "{" + Object.entries(v).map(([k, x]) => k + "=" + lua(x)).join(",") + "}";
+    if (typeof v === "object" && v) return "{" + Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => k + "=" + lua(x)).join(",") + "}";
     if (typeof v === "string") return JSON.stringify(v);
     return String(v);
   };
   const script = (world, runtime, clearFirst, build) => {
     const data = {
       ...world,
+      paintMap: undefined,
+      paint: encodePaint(world.paintMap),
+      grid: GRID,
       clear: clearFirst,
       build,
       styles: STYLES,
@@ -697,7 +765,7 @@ const MapCore = (() => {
     cities: world.cities.map(c => ({ island: c.island, x: c.x, z: c.z, angle: c.angle, parts: c.parts })),
     islands: world.islands.map(i => ({ ...(i.name && { name: i.name, spawnable: !i.noSpawn }), type: i.type, radius: round(i.r), spawns: i.spawns, buildings: i.buildings }))
   });
-  return { generate, sampler, script, mapData, STYLES, CITY_Y };
+  return { generate, sampler, script, mapData, encodePaint, STYLES, CITY_Y, BIOMES, GRID };
 })();
 </script>
 <script id="runtime" type="text/plain">
@@ -773,6 +841,14 @@ local function reach(s, dx, dz)
 	return best
 end
 
+local BIOMES = { "tropical", "forest", "rocky", "snowy", "volcanic", "desert" }
+local GRID = W.grid
+local Paint = {}
+for _, run in W.paint do
+	for n = 2, #run do Paint[run[1] + n - 2] = run[n] end
+end
+local hasPaint = next(Paint) ~= nil
+
 local function column(x, z)
 	local base = -D + fbm(x / 700, z / 700) * 30
 	local cut = 0
@@ -794,11 +870,14 @@ local function column(x, z)
 		local dx, dz, lim = x - s.x, z - s.z, s.r * 1.9
 		if dx > lim or dx < -lim or dz > lim or dz < -lim then continue end
 		local scale = s.r * 0.45
-		local q = reach(s, dx, dz) / (1 + fbm(x / scale + (i - 1) * 17.3, z / scale) * 0.5)
+		local q = reach(s, dx, dz) / (1 + fbm(x / scale + (i - 1) * 17.3, z / scale) * 0.5 + fbm(x / (scale * 0.22) + 5.5, z / (scale * 0.22) + (i - 1) * 3.1) * 0.24)
 		if q >= 1.5 then continue end
 		local y
 		if q >= 1 then
 			y = base * sm((q - 1) / 0.5)
+		elseif s.type == "snowy" then
+			local m = max(0, (0.93 - q) / 0.93)
+			y = 22 * sm((1 - q) / 0.04) + s.peak * sm(m * 1.6) * (0.5 + (fbm(x / 200, z / 200) + 0.5)) + fbm(x / 45, z / 45) * 9 * min(1, m * 8)
 		elseif q >= 0.82 then
 			y = (1 - q) / 0.18 * 6
 		else
@@ -815,13 +894,13 @@ local function column(x, z)
 	end
 	for _, g in W.ridges do
 		if island ~= g[1] or h < 2 then continue end
-		local w, arch = g[6], g[9] == 1
-		local d = segDist(x, z, g[2], g[3], g[4], g[5])
+		local w = g[6]
+		local d = segDist(x + fbm(x / 110, z / 110) * w * 0.8, z + fbm(x / 110 + 31, z / 110 + 17) * w * 0.8, g[2], g[3], g[4], g[5])
 		if d >= w then continue end
-		local goal = g[7] * (1 + fbm(x / 55, z / 55) * (if arch then 0.15 else 0.45))
-		if goal > h then
-			h += (goal - h) * (if arch then sm((1 - d / w) * g[8]) else sm(1 - d / w) ^ 1.3)
-		end
+		local crest = 1 - abs(vn(x / (w * 0.3), z / (w * 0.3)) * 2 - 1)
+		local spur = 1 - abs(vn(x / (w * 0.11) + 9, z / (w * 0.11)) * 2 - 1)
+		local goal = g[7] * (0.55 + crest * 0.4 + spur * 0.17 + fbm(x / 40, z / 40) * 0.12)
+		if goal > h then h += (goal - h) * (1 - d / w) ^ 1.5 end
 	end
 	local edge = W.size / 2 - max(abs(x), abs(z))
 	if W.ice > 0 and edge < W.ice * 1.45 + 40 then
@@ -832,6 +911,26 @@ local function column(x, z)
 			h = y
 			island = -2
 		end
+	end
+	local brush = 0
+	if hasPaint then
+		local cell = W.size / GRID
+		local u, v = (x + W.size / 2) / cell - 0.5, (z + W.size / 2) / cell - 0.5
+		local i, k = floor(u), floor(v)
+		local a, b = u - i, v - k
+		local sum, weight, best = 0, 0, 0
+		for n = 0, 3 do
+			local di, dk = n % 2, n // 2
+			local f = (if di == 1 then a else 1 - a) * (if dk == 1 then b else 1 - b)
+			if i + di < 0 or i + di >= GRID or k + dk < 0 or k + dk >= GRID then continue end
+			local code = Paint[(k + dk) * GRID + i + di]
+			if not code then continue end
+			sum += (code // 8 - 1024) * f
+			weight += f
+			if f > best then best, brush = f, code % 8 end
+		end
+		h = h * (1 - weight) + sum
+		if weight < 0.5 then brush = 0 end
 	end
 	local paved = false
 	for _, c in W.cities do
@@ -845,7 +944,7 @@ local function column(x, z)
 			if out <= 6 then paved = true end
 		end
 	end
-	return h, island, paved
+	return h, island, paved, brush
 end
 
 local Mat = {}
@@ -853,7 +952,7 @@ for key, name in W.mats do
 	Mat[key] = Enum.Material[name]
 end
 
-local function material(x, z, h, slope, island, paved)
+local function material(x, z, h, slope, island, paved, brush)
 	if paved then return Mat.city end
 	if island == -2 then
 		if h < 4 then return Enum.Material.Glacier end
@@ -864,8 +963,14 @@ local function material(x, z, h, slope, island, paved)
 		if fbm(x / 90, z / 90) > 0.08 then return Mat.seabedRock end
 		return Mat.seabed
 	end
-	if island == 0 then return Mat.seabed end
-	local s, n = W.islands[island], fbm(x / 70, z / 70)
+	local s = if brush > 0 then { type = BIOMES[brush], peak = 220 } else W.islands[island]
+	local n = fbm(x / 70, z / 70)
+	if not s then return Mat.seabed end
+	if s.type == "snowy" then
+		if slope > 1.3 and h > 45 then return Mat.cliff end
+		if h < 17 or slope > 0.85 then return Enum.Material.Glacier end
+		return Mat.snow
+	end
 	if h < 7 then
 		if s.type == "volcanic" then return Mat.volcanic end
 		return Mat.beach
@@ -878,10 +983,6 @@ local function material(x, z, h, slope, island, paved)
 	if s.type == "desert" then
 		if n > 0.08 then return Mat.desert end
 		return Mat.beach
-	end
-	if s.type == "snowy" then
-		if h < 20 and n < 0 then return Mat.dirt end
-		return Mat.snow
 	end
 	if s.type == "rocky" then
 		if h > s.peak * 0.6 or n > 0.12 then return Mat.cliff end
@@ -907,12 +1008,13 @@ end
 
 local function chunk(x0, z0, size)
 	local n = size / 4
-	local heights, islands, paveds = {}, {}, {}
+	local heights, islands, paveds, brushes = {}, {}, {}, {}
 	local low, high = math.huge, -math.huge
 	for i = 0, n + 1 do
-		heights[i], islands[i], paveds[i] = {}, {}, {}
+		heights[i], islands[i], paveds[i], brushes[i] = {}, {}, {}, {}
 		for k = 0, n + 1 do
-			local h, island, paved = column(x0 + i * 4 - 2, z0 + k * 4 - 2)
+			local h, island, paved, brush = column(x0 + i * 4 - 2, z0 + k * 4 - 2)
+			brushes[i][k] = brush
 			heights[i][k], islands[i][k], paveds[i][k] = h, island, paved
 			if i >= 1 and i <= n and k >= 1 and k <= n then
 				low, high = min(low, h), max(high, h)
@@ -932,6 +1034,14 @@ local function chunk(x0, z0, size)
 	local y0 = max(W.floor, floor((min(low - 12, caveLow)) / 4) * 4)
 	local y1 = ceil((high + 4) / 4) * 4
 	if #near > 0 then y1 = max(y1, min(ceil(caveHigh / 4) * 4, 0)) end
+	local arches = {}
+	for _, a in W.arches do
+		local pad = a[5] + a[6] * 2
+		if a[1] - pad < x0 + size and a[1] + pad > x0 and a[3] - pad < z0 + size and a[3] + pad > z0 then
+			table.insert(arches, a)
+			y1 = max(y1, ceil((a[2] + (a[5] + a[6] * 2) * a[7]) / 4) * 4)
+		end
+	end
 	fill(x0, W.floor - 16, z0, x0 + size, y0, z0 + size, Mat.cliff)
 	fill(x0, y1, z0, x0 + size, 0, z0 + size, Enum.Material.Water)
 	local ny = (y1 - y0) / 4
@@ -946,7 +1056,7 @@ local function chunk(x0, z0, size)
 			local z = z0 + k * 4 - 2
 			local h = heights[i][k]
 			local slope = max(abs(heights[i + 1][k] - heights[i - 1][k]), abs(heights[i][k + 1] - heights[i][k - 1])) / 8
-			local top = material(x, z, h, slope, islands[i][k], paveds[i][k])
+			local top = material(x, z, h, slope, islands[i][k], paveds[i][k], brushes[i][k])
 			for j = 1, ny do
 				local y = y0 + j * 4 - 2
 				local occ = (h - (y - 2)) / 4
@@ -973,6 +1083,19 @@ local function chunk(x0, z0, size)
 				local mat = Enum.Material.Air
 				if occ > 0 then
 					if y > h - 10 then mat = top else mat = Mat.cliff end
+				end
+				for _, a in arches do
+					local dx, dz, cos, sin = x - a[1], z - a[3], math.cos(a[4]), math.sin(a[4])
+					local along, across = dx * cos + dz * sin, -dx * sin + dz * cos
+					local up = (y - a[2]) / a[7]
+					local ring = if up > 0 then sqrt(along * along + up * up) else abs(along)
+					local d = sqrt((ring - a[5]) ^ 2 + across * across)
+					local thick = a[6] * (1 + 0.6 * (1 - max(0, min(1, up / a[5])))) * (1 + (vn(x / 18 + y / 23, z / 18 - y / 21) - 0.5) * 0.7)
+					local fillIn = max(0, min(1, 0.5 + (thick - d) / 4))
+					if fillIn > occ then
+						occ = fillIn
+						mat = if up > a[5] * 0.85 then Mat.snow else Enum.Material.Glacier
+					end
 				end
 				mats[i][j][k] = mat
 				solid[i][j][k] = occ
@@ -1163,7 +1286,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,iceWidth:num('iceWidth',0,1500),currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {...editState($('layout').value,$('seed').value),layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,iceWidth:num('iceWidth',0,1500),currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
@@ -1209,7 +1332,7 @@ const draw = () => {
   if (!scene) return;
   if (group) { scene.remove(group); disposeTree(group); }
   group = new THREE.Group();
-  const S = world.size, N = 512, {column,material} = MapCore.sampler(world,true), step = S/N;
+  const S = world.size, N = 512, {column,material} = MapCore.sampler(world), step = S/N;
   const geo = new THREE.PlaneGeometry(S,S,N,N);
   geo.rotateX(-Math.PI/2);
   const pos = geo.attributes.position, cols = new Float32Array(pos.count*3), data = [];
@@ -1220,20 +1343,31 @@ const draw = () => {
   }
   const color = new THREE.Color(), row = N+1;
   for (let i = 0; i < pos.count; i++) {
-    const [h,isl,paved] = data[i], ix = i%row, iz = Math.floor(i/row);
+    const [h,isl,paved,brush] = data[i], ix = i%row, iz = Math.floor(i/row);
     const slope = Math.max(Math.abs(pos.getY(iz*row+Math.min(N,ix+1))-pos.getY(iz*row+Math.max(0,ix-1))),Math.abs(pos.getY(Math.min(N,iz+1)*row+ix)-pos.getY(Math.max(0,iz-1)*row+ix)))/(2*step);
-    color.set(MATERIALS[material(pos.getX(i),pos.getZ(i),h,slope,isl,paved)]);
+    color.set(MATERIALS[material(pos.getX(i),pos.getZ(i),h,slope,isl,paved,brush)]);
     color.toArray(cols,i*3);
   }
   geo.setAttribute('color',new THREE.BufferAttribute(cols,3));
   geo.computeVertexNormals();
   group.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true})));
-  for (const [,ax,az,bx,bz,,,,arch] of world.ridges) {
-    if (!arch) continue;
-    const mesh = new THREE.Mesh(new THREE.TorusGeometry(100,36,8,24,Math.PI),new THREE.MeshLambertMaterial({color:0xcfdde6,flatShading:true}));
-    mesh.position.set((ax+bx)/2,30,(az+bz)/2);
-    mesh.rotation.y = -Math.atan2(bz-az,bx-ax);
-    mesh.scale.y = 1.5;
+  const {noise} = MapCore.sampler(world);
+  for (const [x,y,z,angle,A,tube,sy] of world.arches) {
+    const g = new THREE.TorusGeometry(A,tube,14,40,Math.PI), p = g.attributes.position, tint = new Float32Array(p.count*3);
+    const v = new THREE.Vector3(), c = new THREE.Vector3(), shade = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p,i);
+      const t = Math.atan2(v.y,v.x), up = A*Math.max(0,Math.sin(t));
+      c.set(A*Math.cos(t),A*Math.sin(t),0);
+      v.sub(c).multiplyScalar((1+0.6*(1-Math.min(1,up/A)))*(1+(noise.vn(v.x/18+v.y/23,v.z/18-v.y/21)-0.5)*0.7)).add(c);
+      p.setXYZ(i,v.x,v.y*sy,v.z);
+      shade.set(MATERIALS[up > A*0.85 ? world.mats.snow : 'Glacier']).toArray(tint,i*3);
+    }
+    g.setAttribute('color',new THREE.BufferAttribute(tint,3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true}));
+    mesh.position.set(x,y,z);
+    mesh.rotation.y = -angle;
     group.add(mesh);
   }
   const count = world.cities.reduce((a,c) => a+c.parts.length,0);
@@ -1323,8 +1457,291 @@ const save = (name,text) => {
   setTimeout(() => URL.revokeObjectURL(a.href),1000);
 };
 
+const EDITS = 'mdltrace.edits';
+let allEdits = {};
+try { allEdits = JSON.parse(localStorage.getItem(EDITS)) || {}; } catch {}
+const paints = {};
+function editKey(layout,seed) { return layout === 'kaiju' ? 'kaiju' : 'random'+Math.floor(Number(seed)||0); }
+function editState(layout,seed) {
+  const key = editKey(layout,seed), stored = allEdits[key] ||= {islands:{},paint:[]};
+  if (!paints[key]) {
+    paints[key] = new Map();
+    for (const [start,...codes] of stored.paint) codes.forEach((c,i) => paints[key].set(start+i,c));
+  }
+  return {edits:stored.islands,paint:paints[key]};
+}
+const persistEdits = () => {
+  const key = editKey($('layout').value,$('seed').value);
+  allEdits[key].paint = MapCore.encodePaint(paints[key]);
+  try { localStorage.setItem(EDITS,JSON.stringify(allEdits)); }
+  catch { $('state').textContent = 'Drawing is too large to save on this device; export before closing.'; }
+};
+
+const canvas = $('edCanvas'), pen = canvas.getContext('2d'), RES = 400, VIEW = canvas.width;
+const base = document.createElement('canvas');
+base.width = base.height = RES;
+const under = base.getContext('2d');
+let tool = 'move', drag = null, hover = null, stale = false;
+const strokes = [];
+for (const name of MapCore.BIOMES.slice(1)) $('edBiome').add(new Option(name[0].toUpperCase()+name.slice(1),MapCore.BIOMES.indexOf(name)));
+
+const paintBase = (x0 = 0, y0 = 0, x1 = RES, y1 = RES) => {
+  x0 = Math.max(0,Math.floor(x0)); y0 = Math.max(0,Math.floor(y0)); x1 = Math.min(RES,Math.ceil(x1)); y1 = Math.min(RES,Math.ceil(y1));
+  const w = x1-x0, h = y1-y0;
+  if (w <= 0 || h <= 0) return;
+  const {column,material} = MapCore.sampler(world), S = world.size, step = S/RES, image = under.createImageData(w,h), color = new THREE.Color();
+  const heights = new Float32Array((w+2)*(h+2)), cells = [];
+  for (let k = -1; k <= h; k++) for (let i = -1; i <= w; i++) {
+    const c = column(-S/2+(x0+i+0.5)*step,-S/2+(y0+k+0.5)*step);
+    heights[(k+1)*(w+2)+i+1] = c[0];
+    cells.push(c);
+  }
+  for (let k = 0; k < h; k++) for (let i = 0; i < w; i++) {
+    const n = (k+1)*(w+2)+i+1, [y,isl,paved,brush] = cells[n];
+    const dx = heights[n+1]-heights[n-1], dz = heights[n+w+2]-heights[n-w-2];
+    color.set(MATERIALS[material(-S/2+(x0+i+0.5)*step,-S/2+(y0+k+0.5)*step,y,Math.max(Math.abs(dx),Math.abs(dz))/(2*step),isl,paved,brush)]);
+    const rgb = color.getHex(THREE.SRGBColorSpace), light = Math.max(0.6,Math.min(1.35,1-(dx+dz)/(step*4)));
+    const at = (k*w+i)*4, deep = y < 0 ? Math.min(0.92,0.55-y/220) : 0;
+    [rgb>>16,(rgb>>8)&255,rgb&255].forEach((v,j) => image.data[at+j] = v*light*(1-deep)+[31,111,156][j]*(y < 0 ? Math.max(0.35,1+y/220)*deep : 0));
+    image.data[at+3] = 255;
+  }
+  under.putImageData(image,x0,y0);
+};
+
+const toView = v => (v/world.size+0.5)*VIEW;
+const handle = isl => [toView(isl.x)+isl.r/world.size*VIEW*0.72,toView(isl.z)+isl.r/world.size*VIEW*0.72];
+
+const show = () => {
+  pen.drawImage(base,0,0,VIEW,VIEW);
+  const k = VIEW/world.size;
+  for (const c of world.cities) {
+    pen.save();
+    pen.translate(toView(c.x),toView(c.z));
+    pen.rotate(-c.angle);
+    for (const [kind,u,v,w,d] of c.parts) {
+      pen.fillStyle = '#'+PART_COLORS[kind-1].toString(16).padStart(6,'0');
+      pen.fillRect((u-w/2)*k,(v-d/2)*k,Math.max(0.6,w*k),Math.max(0.6,d*k));
+    }
+    pen.restore();
+  }
+  pen.strokeStyle = '#ffffff';
+  pen.lineWidth = 3;
+  for (const [x,,z,angle,A] of world.arches) {
+    pen.beginPath();
+    pen.moveTo(toView(x-Math.cos(angle)*A),toView(z-Math.sin(angle)*A));
+    pen.lineTo(toView(x+Math.cos(angle)*A),toView(z+Math.sin(angle)*A));
+    pen.stroke();
+  }
+  if (tool === 'move') {
+    pen.font = '13px system-ui';
+    pen.textAlign = 'center';
+    for (const isl of world.islands) {
+      const now = drag && drag.isl === isl ? drag.now : isl;
+      const x = toView(now.x), z = toView(now.z), r = now.r*k;
+      pen.lineWidth = 1.5;
+      pen.strokeStyle = drag && drag.isl === isl ? '#c4ff4d' : 'rgba(255,255,255,0.5)';
+      pen.setLineDash([6,6]);
+      pen.beginPath(); pen.arc(x,z,r,0,Math.PI*2); pen.stroke();
+      pen.setLineDash([]);
+      if (drag && drag.isl === isl && isl.spine) {
+        pen.strokeStyle = 'rgba(196,255,77,0.35)';
+        pen.lineCap = 'round';
+        const f = now.r/isl.r;
+        for (let n = 0; n < isl.spine.length-1; n++) {
+          const a = isl.spine[n], b = isl.spine[n+1];
+          pen.lineWidth = (a[2]+b[2])*f*k;
+          pen.beginPath(); pen.moveTo(x+a[0]*f*k,z+a[1]*f*k); pen.lineTo(x+b[0]*f*k,z+b[1]*f*k); pen.stroke();
+        }
+      }
+      const [hx,hz] = handle(now);
+      pen.fillStyle = '#c4ff4d';
+      pen.fillRect(hx-6,hz-6,12,12);
+      pen.fillStyle = '#ffffff';
+      pen.fillText(isl.name || 'Island '+(Number(isl.key)+1),x,z);
+    }
+  } else if (hover) {
+    pen.lineWidth = 1.5;
+    pen.strokeStyle = '#ffffff';
+    pen.beginPath(); pen.arc(toView(hover[0]),toView(hover[1]),Number($('edSize').value)*k,0,Math.PI*2); pen.stroke();
+  }
+};
+
+const regenerate = () => {
+  world = MapCore.generate(read());
+  stale = true;
+  paintBase();
+  show();
+};
+
+const dab = (px,pz) => {
+  const {column,noise} = MapCore.sampler(world), G = MapCore.GRID, S = world.size, cell = S/G;
+  const R = Number($('edSize').value), H = Number($('edHeight').value), biome = Number($('edBiome').value), D = world.depth;
+  const map = world.paintMap, stroke = strokes[strokes.length-1], reach = R*1.4;
+  const lo = v => Math.max(0,Math.floor((v-reach+S/2)/cell)), hi = v => Math.min(G-1,Math.ceil((v+reach+S/2)/cell));
+  const changes = [];
+  for (let k = lo(pz); k <= hi(pz); k++) for (let i = lo(px); i <= hi(px); i++) {
+    const index = k*G+i, x = -S/2+(i+0.5)*cell, z = -S/2+(k+0.5)*cell, far = Math.hypot(x-px,z-pz);
+    if (tool === 'erase') { if (far < R && map.has(index)) changes.push([index,undefined]); continue; }
+    const rough = tool === 'draw' ? 0 : noise.fbm(x/(R*0.45)+13,z/(R*0.45))*0.6+noise.fbm(x/70,z/70+29)*0.3;
+    const q = far/(R*(1+rough));
+    if (q >= 1) continue;
+    const now = column(x,z)[0];
+    let goal, type = biome;
+    if (tool === 'water') {
+      goal = now+(Math.min(now,-D*0.75)-now)*sm(Math.min(1,(1-q)*2.5));
+      if (goal >= now-1) continue;
+      type = map.has(index) ? map.get(index)%8 : biome;
+    } else if (tool === 'draw') {
+      goal = q > 0.85 ? (1-q)/0.15*H : H;
+      if (goal <= now+1) continue;
+    } else if (tool === 'auto') {
+      const m = Math.max(0,(0.82-q)/0.82), crest = 1-Math.abs(noise.vn(x/160,z/160)*2-1);
+      goal = q >= 0.82 ? (1-q)/0.18*6 : 6+H*sm(m)*(0.35+(noise.fbm(x/240,z/240)+0.5)*0.7+crest*0.3)+noise.fbm(x/55,z/55)*12*Math.min(1,m*4);
+      if (goal <= now+1) continue;
+    } else {
+      const crest = 1-Math.abs(noise.vn(x/(R*0.3),z/(R*0.3))*2-1), spur = 1-Math.abs(noise.vn(x/(R*0.11)+9,z/(R*0.11))*2-1);
+      const floor = Math.max(now,0), top = H*(0.55+crest*0.4+spur*0.17);
+      goal = floor+Math.max(0,top-floor)*Math.pow(1-q,1.3);
+      if (goal <= now+1) continue;
+    }
+    changes.push([index,(Math.round(Math.max(-1000,Math.min(1000,goal)))+1024)*8+type]);
+  }
+  for (const [index,code] of changes) {
+    if (!stroke.has(index)) stroke.set(index,map.get(index));
+    if (code === undefined) map.delete(index); else map.set(index,code);
+  }
+  if (changes.length) {
+    stale = true;
+    const scale = RES/S;
+    paintBase((px-reach+S/2)*scale-2,(pz-reach+S/2)*scale-2,(px+reach+S/2)*scale+2,(pz+reach+S/2)*scale+2);
+  }
+};
+function sm(t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t*t*(3-2*t); }
+
+const spot = e => {
+  const box = canvas.getBoundingClientRect();
+  return [((e.clientX-box.left)/box.width-0.5)*world.size,((e.clientY-box.top)/box.height-0.5)*world.size];
+};
+const islandAt = (x,z) => [...world.islands].sort((a,b) => a.r-b.r).find(i => Math.hypot(i.x-x,i.z-z) < i.r);
+const commit = (isl,x,z,r) => {
+  const half = world.size/2, state = editState($('layout').value,$('seed').value);
+  const limit = v => Math.max(-half,Math.min(half,v))/world.size;
+  state.edits[isl.key] = {x:limit(x),z:limit(z),s:isl.scale*r/isl.r};
+  persistEdits();
+  regenerate();
+};
+
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId);
+  const [x,z] = spot(e);
+  if (tool === 'move') {
+    const grab = world.size/VIEW*16;
+    let isl = world.islands.find(i => { const [hx,hz] = handle(i); return Math.hypot(toView(x)-hx,toView(z)-hz) < 16; }), mode = 'size';
+    if (!isl) { isl = islandAt(x,z); mode = 'move'; }
+    if (isl) drag = {isl,mode,x,z,grab,now:{x:isl.x,z:isl.z,r:isl.r}};
+  } else {
+    strokes.push(new Map());
+    if (strokes.length > 40) strokes.shift();
+    drag = {last:[x,z]};
+    dab(x,z);
+  }
+  show();
+};
+canvas.onpointermove = e => {
+  const [x,z] = spot(e);
+  hover = [x,z];
+  if (drag && drag.isl) {
+    const {isl} = drag;
+    if (drag.mode === 'move') drag.now = {x:isl.x+x-drag.x,z:isl.z+z-drag.z,r:isl.r};
+    else drag.now = {x:isl.x,z:isl.z,r:Math.max(80,Math.min(world.size*0.3,Math.hypot(x-isl.x,z-isl.z)/1.018))};
+  } else if (drag) {
+    if (Math.hypot(x-drag.last[0],z-drag.last[1]) > Number($('edSize').value)*0.3) { drag.last = [x,z]; dab(x,z); }
+  }
+  show();
+};
+canvas.onpointerup = canvas.onpointercancel = () => {
+  const done = drag;
+  drag = null;
+  if (done && done.isl) {
+    const {isl,now} = done;
+    if (now.x !== isl.x || now.z !== isl.z || now.r !== isl.r) commit(isl,now.x,now.z,now.r);
+  } else if (done) persistEdits();
+  show();
+};
+canvas.onpointerleave = () => { hover = null; if (!drag) show(); };
+let wheelTimer, wheeling = null;
+canvas.addEventListener('wheel',e => {
+  e.preventDefault();
+  if (tool !== 'move') {
+    $('edSize').value = Number($('edSize').value)-Math.sign(e.deltaY)*20;
+    sliders();
+    show();
+    return;
+  }
+  const isl = wheeling?.isl || islandAt(...spot(e));
+  if (!isl) return;
+  wheeling ||= {isl,mode:'size',now:{x:isl.x,z:isl.z,r:isl.r}};
+  wheeling.now.r = Math.max(80,Math.min(world.size*0.3,wheeling.now.r*(e.deltaY < 0 ? 1.06 : 0.94)));
+  drag = wheeling;
+  show();
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => {
+    const {isl,now} = wheeling;
+    wheeling = drag = null;
+    commit(isl,now.x,now.z,now.r);
+  },350);
+},{passive:false});
+
+const sliders = () => {
+  $('edSizeText').textContent = $('edSize').value;
+  $('edHeightText').textContent = $('edHeight').value;
+};
+$('edSize').oninput = $('edHeight').oninput = () => { sliders(); show(); };
+for (const button of $('edTools').children) button.onclick = () => {
+  tool = button.dataset.tool;
+  for (const other of $('edTools').children) other.classList.toggle('on',other === button);
+  if (tool === 'mountain' && Number($('edHeight').value) < 120) $('edHeight').value = 200;
+  if (tool === 'auto' || tool === 'draw') $('edHeight').value = Math.min(80,Number($('edHeight').value));
+  sliders();
+  show();
+};
+$('edUndo').onclick = () => {
+  const stroke = strokes.pop();
+  if (!stroke) return;
+  for (const [index,code] of stroke) if (code === undefined) world.paintMap.delete(index); else world.paintMap.set(index,code);
+  persistEdits();
+  regenerate();
+};
+$('edClear').onclick = () => {
+  if (!world.paintMap.size || !confirm('Clear everything you have drawn?')) return;
+  strokes.push(new Map(world.paintMap));
+  world.paintMap.clear();
+  persistEdits();
+  regenerate();
+};
+$('edReset').onclick = () => {
+  if (!confirm('Put every island back where it started?')) return;
+  const state = editState($('layout').value,$('seed').value);
+  for (const key in state.edits) delete state.edits[key];
+  persistEdits();
+  regenerate();
+};
+const openEditor = () => {
+  $('ed').classList.add('open');
+  stale = false;
+  sliders();
+  paintBase();
+  show();
+};
+$('edOpen').onclick = openEditor;
+$('edClose').onclick = () => {
+  $('ed').classList.remove('open');
+  if (stale) build(false);
+};
+for (const id of ['layout','seed','size']) $(id).addEventListener('change',() => { strokes.length = 0; if ($('ed').classList.contains('open')) regenerate(); });
+
 $('generate').onclick = () => build(true);
-$('random').onclick = () => { $('seed').value = Math.floor(Math.random()*1000000); build(true); };
+$('random').onclick = () => { $('seed').value = Math.floor(Math.random()*1000000); strokes.length = 0; build(true); };
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(source()); $('state').textContent = 'Script copied.'; }
   catch { $('state').textContent = 'Copy was blocked; use Download .lua.'; }
@@ -1399,6 +1816,7 @@ $('curBtn').onclick = () => { if (currentGroup) currentGroup.visible = !currentG
 $('spawnBtn').onclick = () => { if (spawnGroup) spawnGroup.visible = !spawnGroup.visible; };
 
 build(true);
+if (location.hash === '#edit') openEditor();
 </script>
 </body>
 </html>
