@@ -77,8 +77,8 @@ const BuildGen = (() => {
     }
   };
 
-  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin'};
-  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin'];
+  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin', warehouse:'Warehouse', mall:'Mall', lowrise:'Lowrise', slab:'Slab'};
+  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin','warehouse','mall','lowrise','lowrise','slab','slab'];
 
   const make = (shape, o, rng) => {
     const pick = a => a[Math.floor(rng() * a.length)];
@@ -89,7 +89,28 @@ const BuildGen = (() => {
     const out = [];
     const D = W * (0.75 + rng() * 0.5);
     const lowest = Math.max(60, H);
-    if (shape === 'block' || shape === 'cylinder') {
+    const flat = (a, b) => a + rng() * (b - a);
+    if (shape === 'warehouse') {
+      const w = W * 1.8, d = W * 1.2, h = flat(14, 22);
+      out.push(box(0, h / 2, 0, w, h, d, pal.wall), box(0, h + 0.5, 0, w + 1, 1, d + 1, pal.trim));
+      const n = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < n; i++) out.push(box(-w / 2 + w * (i + 0.5) / n, h + 2.5, 0, w / n * 0.6, 3, d * 0.9, pal.base), box(-w / 2 + w * (i + 0.5) / n, h + 4.4, 0, w / n * 0.3, 0.8, d * 0.8, [1, pal.glass, 1]));
+      for (const side of [1, -1]) for (let i = 0; i < 5; i++) out.push(box(-w / 2 + w * (i + 0.5) / 5, h * 0.72, side * d / 2, w / 8, h * 0.2, 0.6, [1, pal.glass, 1]));
+      for (const x of [-w * 0.25, w * 0.25]) out.push(box(x, 5, d / 2, 9, 10, 0.8, pal.trim));
+    } else if (shape === 'mall') {
+      const w = W * 2, d = W * 1.4, floors = 2 + Math.floor(rng() * 2), h = floors * 11;
+      out.push(box(0, h / 2, 0, w, h, d, pal.wall), box(0, h + 0.6, 0, w + 1.4, 1.2, d + 1.4, pal.trim));
+      for (let i = 0; i < floors; i++) out.push(box(0, i * 11 + 5.5, 0, w + 0.5, 5, d + 0.5, [1, pal.glass, 1]));
+      out.push(box(0, 10, d / 2 + 3, w * 0.35, 1, 6, pal.trim), box(0, h + 2.4, 0, w * 0.3, 2.4, d * 0.3, [1, pal.glass, 1]));
+      for (const x of [-w * 0.32, w * 0.32]) out.push(box(x, h + 3.2, -d * 0.2, w * 0.14, 4, d * 0.2, pal.base));
+    } else if (shape === 'lowrise') {
+      const h = flat(24, 46);
+      shaft({x: 0, z: -W * 0.4, w: W * 1.5, d: W * 0.55, y0: 0, h, round: false, maxF: 8}, pal, 'ribbon', out);
+      shaft({x: -W * 0.475, z: W * 0.275, w: W * 0.55, d: W * 0.8, y0: 0, h, round: false, maxF: 8}, pal, 'ribbon', out);
+    } else if (shape === 'slab') {
+      const w = W * 1.9, d = W * 0.7, top = shaft({x: 0, z: 0, w, d, y0: 0, h: flat(30, 58), round: false, maxF: 10}, pal, win, out);
+      crown('flat', 0, top, 0, w, d, false, pal, out);
+    } else if (shape === 'block' || shape === 'cylinder') {
       const round = shape === 'cylinder', d = round ? W : D;
       let y0 = 0;
       if (rng() < 0.65) y0 = podium(0, 0, W + 14 + rng() * 12, d + 14 + rng() * 12, 10 + rng() * 8, round, pal, out);
@@ -139,7 +160,7 @@ const BuildGen = (() => {
   };
   // Window flag; designs saved before it existed count their glass as windows.
   const isWindow = p => (p[10] === undefined ? p[8] === 1 : p[10] === 1);
-  const DEFAULTS = {shape:'auto', count:24, seed:1, style:'mixed', crown:'auto', win:'auto', minH:90, maxH:220, minW:24, maxW:48};
+  const DEFAULTS = {shape:'auto', count:24, seed:1, style:'mixed', crown:'auto', win:'auto', minH:90, maxH:240, minW:32, maxW:60};
 
   // One design per lot [x, y, z, width, depth, angle]: the best fitting of a few random picks, turned if that fits better.
   // Returns [design, x, y, z, yaw, horizontal scale, height scale].
@@ -154,6 +175,7 @@ const BuildGen = (() => {
           const s = Math.min((w - 1) / (turn ? b.d : b.w), (d - 1) / (turn ? b.w : b.d), 1);
           if (!best || s > best.s) best = {i, s, turn};
         }
+        if (best.s >= 0.8) break; // good enough: keeps narrow towers from winning every lot
       }
       const sy = Math.min(1, Math.max(best.s, 0.45 + rng() * 0.2));
       const r3 = v => Math.round(v * 1000) / 1000;

@@ -41,7 +41,7 @@ canvas{display:block}
     <header><h1>Building Generator</h1><a href="index.html">Menu</a></header>
     <section>
       <h2>Shape</h2>
-      <label>Shape<select id="shape"><option value="auto">Auto (mix of everything)</option><option value="block">Blocky tower</option><option value="cylinder">Cylinder tower</option><option value="stepped">Stepped blocks</option><option value="roundStepped">Stepped cylinders</option><option value="podium">Podium + tower</option><option value="twin">Twin towers</option></select></label>
+      <label>Shape<select id="shape"><option value="auto">Auto (mix of everything)</option><option value="block">Blocky tower</option><option value="cylinder">Cylinder tower</option><option value="stepped">Stepped blocks</option><option value="roundStepped">Stepped cylinders</option><option value="podium">Podium + tower</option><option value="twin">Twin towers</option><option value="warehouse">Warehouse (flat)</option><option value="mall">Mall (flat)</option><option value="lowrise">L-shaped low-rise</option><option value="slab">Office slab</option></select></label>
       <label>How many<input id="count" type="number" value="12" min="1" max="40"></label>
       <label>Seed<input id="seed" type="number" value="1" min="0" max="2000000000"></label>
       <label>Style<select id="style"><option value="mixed">Mixed</option><option value="glass">Glass curtain wall</option><option value="concrete">Concrete</option><option value="brick">Brick</option><option value="dark">Dark with lit windows</option><option value="sand">Sandstone</option></select></label>
@@ -49,11 +49,11 @@ canvas{display:block}
       <label>Windows<select id="win"><option value="auto">Auto</option><option value="ribbon">Window bands</option><option value="curtain">Glass with fins</option></select></label>
     </section>
     <section>
-      <h2>Size (studs)</h2>
+      <h2>Tower size (studs)</h2>
       <label>Min height<input id="minH" type="number" value="90" min="40" max="900" step="10"></label>
-      <label>Max height<input id="maxH" type="number" value="220" min="40" max="900" step="10"></label>
-      <label>Min width<input id="minW" type="number" value="24" min="12" max="200" step="2"></label>
-      <label>Max width<input id="maxW" type="number" value="48" min="12" max="200" step="2"></label>
+      <label>Max height<input id="maxH" type="number" value="240" min="40" max="900" step="10"></label>
+      <label>Min width<input id="minW" type="number" value="32" min="12" max="200" step="2"></label>
+      <label>Max width<input id="maxW" type="number" value="60" min="12" max="200" step="2"></label>
     </section>
     <div class="row"><button id="gen" class="primary" type="button">Generate</button><button id="rand" type="button">New random</button></div>
     <section>
@@ -145,7 +145,7 @@ print("Buildings finished")
 return true
 </script>
 
-<script src="buildgen.js?v=1"></script>
+<script src="buildgen.js?v=3"></script>
 
 <script type="module">
 import * as THREE from 'three';

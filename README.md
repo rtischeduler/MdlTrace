@@ -94,7 +94,7 @@ City blocks vary in size and are cut into uneven lots, so foundations differ in 
 
 ## Building Generator
 
-Makes varied towers, each with walls and windows kept apart so they become two unions (`BuildingBase` and `Windows`) and the windows can be lights later. Save designs to the library to use them on the map; with an empty library the Map Generator makes its own set. The map preview draws them as simple blocks, fitted to each building lot. Exporting writes `Buildings/buildings.json` to KO-Rescript (from the map, placements go in `Map/map.json` as `buildingSet` and `buildingPlacements`: design, x, y, z, yaw, horizontal scale, height scale).
+Makes towers and flatter buildings (warehouses, malls, L-shaped low-rises, office slabs), each with walls and windows kept apart so they become two unions (`BuildingBase` and `Windows`) and the windows can be lights later. Save designs to the library to use them on the map; with an empty library the Map Generator makes its own set. The map preview draws them as simple blocks, fitted to each building lot. Exporting writes `Buildings/buildings.json` to KO-Rescript (from the map, placements go in `Map/map.json` as `buildingSet` and `buildingPlacements`: design, x, y, z, yaw, horizontal scale, height scale).
 
 ## Showa Mechagodzilla preset, Robot mode and Manual tail
 

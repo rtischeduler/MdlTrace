@@ -116,7 +116,7 @@ canvas{display:block}
       <div class="row" id="edVolcano" hidden><button id="edDelete" type="button">Delete selected volcano</button><span class="note">Click to add at the current Size. Drag to move; square handle or scroll to resize.</span></div>
       <div class="row" id="edCity" hidden>
         <label>Road width<input id="edRoad" type="range" min="8" max="28" step="2" value="14"></label>
-        <label>Lot size<input id="edLot" type="range" min="16" max="56" step="2" value="28"></label>
+        <label>Lot size<input id="edLot" type="range" min="44" max="100" step="2" value="60"></label>
         <label>Rows<select id="edRows"><option>1</option><option selected>2</option><option>3</option></select></label>
         <label>Side streets<select id="edSide"><option value="0">None</option><option value="240">Few</option><option value="150" selected>Normal</option><option value="100">Many</option></select></label>
         <label>Auto cities<input id="autoCities" type="checkbox" checked></label>
@@ -130,7 +130,7 @@ canvas{display:block}
 </div>
 <script id="core">
 const MapCore = (() => {
-  const CITY_Y = 12, GROUND = CITY_Y - 2, ROAD = 14, WALK = 3, BLOCKS = [36, 46, 56, 68], MIN_LOT = 14, LOT_GAP = 3;
+  const CITY_Y = 12, GROUND = CITY_Y - 2, ROAD = 14, WALK = 3, BLOCKS = [88, 108, 128, 152], MIN_LOT = 36, LOT_GAP = 4;
   const STYLES = [["Road","Asphalt",52,54,58],["LaneLine","SmoothPlastic",232,194,62],["Sidewalk","Concrete",176,175,168],["Paving","Pavement",122,118,112],["Park","Grass",86,138,66],["Foundation","Concrete",150,146,138],["Foundation","Concrete",168,150,128],["Foundation","Concrete",122,130,140],["CityBase","Concrete",96,94,90]];
   const round = v => Math.round(v * 100) / 100;
   const rng = seed => {
@@ -179,7 +179,7 @@ const MapCore = (() => {
   // Cuts a block into uneven lots: random split points, random setbacks, few squares.
   const lots = (r, u0, v0, w, d, depth, out) => {
     const canW = w >= MIN_LOT * 2 + LOT_GAP, canD = d >= MIN_LOT * 2 + LOT_GAP;
-    if (depth < 3 && (canW || canD) && (Math.max(w, d) > 52 || r() < 0.72 - depth * 0.18)) {
+    if (depth < 3 && (canW || canD) && (Math.max(w, d) > 110 || r() < 0.72 - depth * 0.18)) {
       const alongW = canW && (!canD || (w > d ? r() < 0.8 : r() < 0.2));
       const size = alongW ? w : d;
       const first = Math.round(Math.max(MIN_LOT, Math.min(size - LOT_GAP - MIN_LOT, (size - LOT_GAP) * (0.28 + r() * 0.44))));
@@ -193,9 +193,9 @@ const MapCore = (() => {
       }
       return;
     }
-    let lw = Math.max(MIN_LOT, Math.round(w * (0.74 + r() * 0.26))), ld = Math.max(MIN_LOT, Math.round(d * (0.74 + r() * 0.26)));
+    let lw = Math.max(MIN_LOT, Math.round(w * (0.86 + r() * 0.14))), ld = Math.max(MIN_LOT, Math.round(d * (0.86 + r() * 0.14)));
     if (Math.abs(lw - ld) < Math.max(lw, ld) * 0.18) {
-      const cut = 0.55 + r() * 0.2;
+      const cut = 0.72 + r() * 0.16;
       if (r() < 0.5) lw = Math.max(MIN_LOT, Math.round(lw * cut)); else ld = Math.max(MIN_LOT, Math.round(ld * cut));
     }
     out.push([u0 + r() * (w - lw) + lw / 2, v0 + r() * (d - ld) + ld / 2, lw, ld]);
@@ -762,7 +762,8 @@ const MapCore = (() => {
       }
       return null;
     };
-    for (const q of ends) {
+    for (const end of ends) {
+      const q = {...end, lot: Math.max(44, end.lot)}; // roads drawn earlier get the larger lots too
       const main = street(smooth(q.at, beyond(q, q.at[0]), beyond(q, q.at[q.at.length - 1])), q.w), group = { q, list: [main] };
       groups.push(group);
       if (!q.side) continue;
@@ -1567,7 +1568,7 @@ end
 print("Map finished")
 return true
 </script>
-<script src="buildgen.js?v=1"></script>
+<script src="buildgen.js?v=3"></script>
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
