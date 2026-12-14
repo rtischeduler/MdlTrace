@@ -267,6 +267,11 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input type="checkbox" data-walk="robot"> Robot: head and neck only turn left/right, fingers stay straight</label>
           <label class="check"><input type="checkbox" data-walk="tailLock"> Manual tail: generators never touch the tail</label>
           <button id="tailClear" type="button">Clear manual tail keys</button>
+          <label class="check"><input type="checkbox" data-walk="swVert"> Swim up and down instead of side to side (also good for flying)</label>
+          <details><summary>Keep limbs unanimated</summary>
+            <p class="hint">Ticked parts never get keyframes, so they stay as modelled.</p>
+            <div id="skipList" style="display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto"></div>
+          </details>
           <p class="hint">With Manual tail on, turning it on keeps the tail as it is now. Pose or key the tail yourself and every generator and slider leaves your tail keys alone.</p>
           <p class="hint">Sliders update a generated cycle live until you edit its keyframes by hand.</p>
           <button id="genReset" type="button">Reset generator settings</button>
@@ -6834,7 +6839,7 @@ const WALK_FIELDS = [
   ['wOut', 'Step outward °', 0, 40, 1, 12, ['whip']],
   ['swCycle', 'Swim cycle seconds', 0.8, 5, 0.05, 2, ['swim']],
   ['swPitch', 'Belly-down tilt °', 60, 100, 1, 88, ['swim']],
-  ['swSnake', 'Body snake °', 0, 30, 1, 9, ['swim']],
+  ['swSnake', 'Body wave °', 0, 30, 1, 9, ['swim']],
   ['swWaves', 'Waves along the body', 0.3, 2, 0.05, 0.9, ['swim']],
   ['swArms', 'Arms swept back (0 = as modelled)', 0, 1, 0.05, 0.85, ['swim']],
   ['swArmOut', 'Arms out from body °', 0, 60, 1, 18, ['swim']],
@@ -6871,8 +6876,8 @@ function newClip(name) {
 
 function newAnim() {
   return {
-    clips: [newClip('Walk')], cur: 0, auto: true,
-    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, tailFloor: true, jiggle: true, robot: false, tailLock: false},
+    clips: [newClip('Walk')], cur: 0, auto: true, skip: {},
+    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, tailFloor: true, jiggle: true, robot: false, tailLock: false, swVert: false},
     jig: {...Object.fromEntries(JIGGLE_FIELDS.map(f => [f[0], f[5]])), tail: true, head: true, jaw: true, legs: false, arms: false, extras: true}
   };
 }
@@ -6888,8 +6893,10 @@ function snapTime(t, c = clip()) {
 
 function buildTracks(c) {
   const tracks = new Map();
+  const skip = (state.anim && state.anim.skip) || {};
   for (const k of [...c.keys].sort((a, b) => a.t - b.t)) {
     for (const [key, o] of Object.entries(k.parts)) {
+      if (skip[key]) continue;
       if (!tracks.has(key)) tracks.set(key, []);
       tracks.get(key).push({t: k.t, ease: k.ease, v: [...(o.p || [0, 0, 0]), ...(o.q || [0, 0, 0, 1])]});
     }
@@ -6979,6 +6986,9 @@ function keyAt(t) {
 
 function recordKey(list) {
   if (!state.parts.length) return;
+  const skip = state.anim.skip || {};
+  list = list.filter(p => !skip[p.key]);
+  if (!list.length) return;
   const t = snapTime(state.time);
   const fresh = list.filter(p => !clip().keys.some(k => k.parts[p.key]));
   const k = keyAt(t);
@@ -7439,6 +7449,7 @@ function buildSwim(w) {
   for (let n = 0; n < count; n++) {
     const t = Math.round(n / count * length * FPS) / FPS;
     const u = t / length;
+    const bend = a => about(w.swVert ? right : ahead, a);
     const wave = s => w.swSnake * Math.min(1.8, 0.3 + s) * Math.sin(2 * Math.PI * (u - w.swWaves * s));
     const turns = new Map();
     const parts = {};
@@ -7451,17 +7462,17 @@ function buildSwim(w) {
       const s = along.get(p);
       let turn = null;
       if (p.type === 'pelvis' || p.type === 'torso') {
-        turn = about(ahead, wave(s));
+        turn = bend(wave(s));
       } else if (p.type === 'neck') {
         neckAt++;
         const k = neckAt / (nNeck + 1);
-        turn = about(ahead, wave(s) * (1 - k)).multiply(about(right, (w.swPitch + w.swLook) * k));
+        turn = bend(wave(s) * (1 - k)).multiply(about(right, (w.swPitch + w.swLook) * k));
       } else if (p.type === 'head') {
         turn = about(right, w.swPitch + w.swLook);
       } else if (p.type === 'tail') {
         const lift = w.swTail * Math.PI / 180;
         const aim = down.clone().multiplyScalar(Math.cos(lift)).addScaledVector(ahead, -Math.sin(lift));
-        turn = about(ahead, wave(s)).multiply(toward(dir, aim));
+        turn = bend(wave(s)).multiply(toward(dir, aim));
       } else if (p.type === 'leg') {
         const order = legOrder(p);
         if (order === 0) turn = inherited.clone().multiply(about(ahead, -side * 4)).multiply(about(right, -w.swLegs + w.swKick * Math.sin(kick)));
@@ -7816,6 +7827,32 @@ function fixSettings(w) {
   return w;
 }
 
+// Parts ticked "stay unanimated" never get keyframes.
+function dropSkipped(keys) {
+  const skip = state.anim.skip || {};
+  for (const k of keys) for (const key of Object.keys(k.parts)) if (skip[key]) delete k.parts[key];
+}
+
+function renderSkip() {
+  const box = $('#skipList');
+  if (!box || !state.anim) return;
+  const sig = state.parts.map(p => p.key + p.label).join('|');
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.textContent = '';
+    for (const p of state.parts) {
+      const lab = document.createElement('label');
+      lab.className = 'check';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.skip = p.key;
+      lab.append(input, ' ' + p.label);
+      box.appendChild(lab);
+    }
+  }
+  for (const input of box.querySelectorAll('input')) input.checked = !!state.anim.skip[input.dataset.skip];
+}
+
 function generate(kind, live) {
   $('#walkFields').dataset.kind = kind;
   if (!state.parts.length) {
@@ -7834,12 +7871,14 @@ function generate(kind, live) {
     return;
   }
   if (state.anim.walk.tailLock) putTailKeys(made.keys, c.tail, made.length);
+  dropSkipped(made.keys);
   c.length = made.length;
   c.loop = made.loop !== false;
   c.gen = kind;
   if (state.anim.walk.jiggle) {
     c.base = made.keys;
     c.keys = jiggleKeys(c, made.keys, state.anim.jig);
+    dropSkipped(c.keys);
   } else {
     c.base = null;
     c.keys = made.keys;
@@ -7931,6 +7970,7 @@ function refreshAnim() {
       }
     }
   }
+  renderSkip();
   drawTimeline();
 }
 
@@ -8133,6 +8173,28 @@ function placeKey(k, t) {
   });
   $('#autoKey').addEventListener('change', ev => {
     state.anim.auto = ev.target.checked;
+  });
+  $('#skipList').addEventListener('change', ev => {
+    const key = ev.target.dataset.skip;
+    if (!key || !state.anim) return;
+    state.anim.skip = state.anim.skip || {};
+    if (ev.target.checked) state.anim.skip[key] = true;
+    else delete state.anim.skip[key];
+    const c = clip();
+    if (ev.target.checked) {
+      dropSkipped(c.keys);
+      if (c.base) dropSkipped(c.base);
+      const p = state.parts.find(q => q.key === key);
+      if (p) {
+        p.group.position.copy(p.rest.pos);
+        p.group.quaternion.copy(p.rest.quat);
+        p.group.updateMatrixWorld(true);
+      }
+    }
+    anim.tracks = null;
+    if (c.gen) generate(c.gen, true);
+    else { showFrame(); refreshAnim(); }
+    saveSoon();
   });
   $('#keyAdd').addEventListener('click', () => recordKey(state.parts));
   $('#keyPart').addEventListener('click', () => state.sel ? recordKey([state.sel]) : say('Select a part first.', 'bad'));
