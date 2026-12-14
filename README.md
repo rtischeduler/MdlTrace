@@ -109,3 +109,7 @@ Options -> **Roblox remodel** (on by default) rebuilds every detected part from 
 
 
 Building damage states: every building also gets seven damaged versions (light, moderate, heavy, ruined, wrecked, gutted, collapsed) with the top sheared off, steel beams and rebar poking out, hanging slabs and rubble around the base. The Building Generator previews them with four buttons, exports them as `Buildings.Damaged1` to `Damaged4`, and `Buildings/buildings.json` carries them as `damaged` (rows have extra `pitch` and `roll`, see `damagedFields`).
+
+## Scale tool
+
+Press Scale (or S), tap a part, then drag the gizmo or use the sliders. The middle handle and Size resize the part and everything attached to it. The long axis and Length change only how long it is. The side axes and Thickness change only how thick it is. Whole body selects the root, so Size resizes the whole kaiju. Sizes are saved with the model and included in exports.

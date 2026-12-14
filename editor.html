@@ -66,6 +66,14 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #optWrap{position:absolute;top:12px;right:12px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #optBtn{padding:8px 13px}
 #optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
+#scaleBar{position:absolute;top:64px;left:12px;z-index:2;width:230px;max-height:calc(100% - 76px);overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+#scaleBar b{font-size:12px}
+#scaleBar .axis{display:grid;grid-template-columns:62px 1fr 34px;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+#scaleBar .axis input{width:100%;min-width:0}
+#scaleBar .axis output{font:11px var(--mono);text-align:right}
+#scaleBar .row button{padding:6px 8px;font-size:12px}
+@media (max-width:1200px){#optWrap{top:66px!important}}
+@media (max-width:860px){#scaleBar{position:sticky;top:-10px;z-index:4;background:var(--panel2);width:auto;max-height:none;flex:none;overflow:visible;gap:2px}#scaleBar .row button{flex:1}#optMenu{max-height:calc(var(--viewH,40dvh) - 124px);overflow-y:auto}}
 #timeline{position:absolute;left:12px;right:12px;bottom:12px;z-index:3;display:flex;align-items:center;gap:10px;padding:8px 10px}
 #timeline[hidden]{display:none}
 #tlTime{font:11px var(--mono);color:var(--muted);white-space:nowrap}
@@ -396,6 +404,7 @@ details[open]>summary{margin-bottom:8px}
         <button data-tool="move" title="Move the selected part">Move<kbd>W</kbd></button>
         <button data-tool="rotate" title="Rotate the selected part around its joint">Rotate<kbd>E</kbd></button>
         <button data-tool="joint" title="Move the joint pivot without moving the mesh">Pivot<kbd>R</kbd></button>
+        <button data-tool="scale" title="Resize the selected part">Scale<kbd>S</kbd></button>
         <button data-tool="paint" title="Brush surface from one part to another">Fix<kbd>B</kbd></button>
       </div>
       <div id="paintBar" class="glass" hidden>
@@ -406,6 +415,14 @@ details[open]>summary{margin-bottom:8px}
         <input id="paintSize" type="range" min="0.05" max="1.5" step="0.05" value="0.3">
         <div class="row"><button id="paintUndo" type="button">Undo</button><button id="paintClear" type="button">Clear all fixes</button></div>
         <p class="hint">Drag over the wrong area. Alt-click a part to choose it as the target. Drag empty space or right-drag to move the view.</p>
+      </div>
+      <div id="scaleBar" class="glass" hidden>
+        <b id="scaleName"></b>
+        <label class="axis">Size<input id="scaleSize" data-axis="0" type="range" min="0.25" max="3" step="0.01" value="1"><output></output></label>
+        <label class="axis">Length<input id="scaleLength" data-axis="1" type="range" min="0.25" max="3" step="0.01" value="1"><output></output></label>
+        <label class="axis">Thickness<input id="scaleThick" data-axis="2" type="range" min="0.25" max="3" step="0.01" value="1"><output></output></label>
+        <label class="check"><input id="scaleMirror" type="checkbox" checked> Both sides</label>
+        <div class="row"><button id="scaleBody" type="button">Whole body</button><button id="scaleReset" type="button">Reset</button><button id="scaleClear" type="button">Reset all</button></div>
       </div>
       <div id="optWrap">
         <button id="optBtn" class="glass" type="button">Options ▾</button>
@@ -616,11 +633,18 @@ scene.add(typeof transform.getHelper === 'function' ? transform.getHelper() : tr
 const pivotHelper = new THREE.Object3D();
 scene.add(pivotHelper);
 let beamGizmo = null;
+const scaleProxy = new THREE.Object3D();
+scene.add(scaleProxy);
+let scaleStart = null;
 
 transform.addEventListener('dragging-changed', e => {
   orbit.enabled = !e.value;
+  if (state.tool !== 'scale') return;
+  scaleStart = e.value && state.sel ? {values: scaleOf(state.sel).slice(), axis: transform.axis} : null;
+  scaleProxy.scale.set(1, 1, 1);
 });
 transform.addEventListener('objectChange', () => {
+  if (state.tool === 'scale') dragScale();
   if (state.tool === 'joint') applyPivotMove();
   refreshInspector();
 });
@@ -5443,10 +5467,154 @@ function resetPoses() {
   state.world && state.world.updateMatrixWorld(true);
 }
 
+function scaleOf(p) {
+  const e = state.poses[p.key];
+  return e && e.s ? e.s : [1, 1, 1];
+}
+
+function limbAxis(p) {
+  const next = p.children.filter(c => c.type !== 'prop' && c.type !== 'dorsal' && c.type !== 'eye');
+  if (next.length === 1 && next[0].base.lengthSq() > 1e-8) return next[0].base.clone().normalize();
+  const d = p.centroid.clone().sub(p.pivot).add(p.body.position);
+  return d.lengthSq() > 1e-8 ? d.normalize() : new THREE.Vector3(0, 1, 0);
+}
+
+function scaleMatrix(p) {
+  let size = 1;
+  for (let at = p; at; at = at.parent) size *= scaleOf(at)[0];
+  const [, length, thick] = scaleOf(p);
+  const u = limbAxis(p).toArray(), k = length - thick;
+  const m = (i, j) => size * ((i === j ? thick : 0) + k * u[i] * u[j]);
+  return new THREE.Matrix4().set(m(0, 0), m(0, 1), m(0, 2), 0, m(1, 0), m(1, 1), m(1, 2), 0, m(2, 0), m(2, 1), m(2, 2), 0, 0, 0, 0, 1);
+}
+
+function initScaling() {
+  for (const p of state.parts) {
+    p.base = p.rest.pos.clone();
+    p.body.userData.scale = new THREE.Matrix4();
+    p.body.updateMatrix = function () {
+      const at = this.position.clone().applyMatrix4(this.userData.scale);
+      this.matrix.copy(this.userData.scale).setPosition(at);
+      this.matrixWorldNeedsUpdate = true;
+    };
+  }
+  state.floor = null;
+}
+
+function lowestPoint() {
+  const box = new THREE.Box3();
+  for (const p of state.parts) for (const m of p.meshes) box.expandByObject(m);
+  return box.min.y;
+}
+
+function applyScale() {
+  if (!state.world || !state.parts.length || !state.parts[0].base) return;
+  const restAll = () => {
+    for (const p of state.parts) {
+      p.group.position.copy(p.rest.pos);
+      p.group.quaternion.copy(p.rest.quat);
+    }
+    state.world.updateMatrixWorld(true);
+  };
+  if (state.floor == null) {
+    restAll();
+    state.floor = {y: state.world.position.y, low: lowestPoint()};
+  }
+  for (const p of state.parts) p.body.userData.scale.copy(scaleMatrix(p));
+  for (const p of state.parts) if (p.parent) p.rest.pos.copy(p.base).applyMatrix4(p.parent.body.userData.scale);
+  state.world.position.y = state.floor.y;
+  restAll();
+  const low = lowestPoint();
+  if (isFinite(low)) state.world.position.y += state.floor.low - low;
+  state.world.updateMatrixWorld(true);
+  if (state.tool !== 'joint') applyOffsets();
+}
+
+function heightRatio() {
+  const height = () => {
+    const box = new THREE.Box3();
+    for (const p of state.parts) for (const m of p.meshes) box.expandByObject(m, true);
+    return box.max.y - box.min.y;
+  };
+  if (!state.parts.some(p => state.poses[p.key] && state.poses[p.key].s)) return 1;
+  setPose({});
+  const scaled = height();
+  const kept = state.poses;
+  state.poses = {};
+  applyScale();
+  setPose({});
+  const plain = height();
+  state.poses = kept;
+  applyScale();
+  setPose({});
+  return plain > 1e-6 ? scaled / plain : 1;
+}
+
+function twins(p) {
+  if (!$('#scaleMirror').checked || !p.side) return [p];
+  return [p, ...state.parts.filter(q => q !== p && q.type === p.type && q.idx === p.idx && q.side && q.side !== p.side)];
+}
+
+function setScale(p, values) {
+  const s = values.map(v => Math.round(Math.max(0.25, Math.min(3, v)) * 100) / 100);
+  for (const q of twins(p)) {
+    const e = state.poses[q.key] || {};
+    if (s.some(v => v !== 1)) e.s = s.slice();
+    else delete e.s;
+    if (Object.keys(e).length) state.poses[q.key] = e;
+    else delete state.poses[q.key];
+  }
+  applyScale();
+  placeScaleProxy();
+  refreshScaleBar();
+  refreshInspector();
+  saveSoon();
+}
+
+function dragScale() {
+  const p = state.sel;
+  if (!p || !scaleStart) return;
+  const axis = scaleStart.axis || 'XYZ';
+  const i = axis === 'Y' ? 1 : axis === 'X' || axis === 'Z' || axis === 'XZ' ? 2 : 0;
+  const factor = Math.abs(axis === 'Z' ? scaleProxy.scale.z : axis === 'X' || axis === 'XZ' ? scaleProxy.scale.x : scaleProxy.scale.y);
+  const values = scaleStart.values.slice();
+  values[i] *= factor;
+  setScale(p, values);
+}
+
+function placeScaleProxy() {
+  const p = state.sel;
+  if (!p || state.tool !== 'scale') return;
+  state.world.updateMatrixWorld(true);
+  p.group.getWorldPosition(scaleProxy.position);
+  p.group.getWorldQuaternion(scaleProxy.quaternion);
+  scaleProxy.quaternion.multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), limbAxis(p)));
+}
+
+function refreshScaleBar() {
+  const p = state.sel;
+  $('#scaleName').textContent = p ? p.label : 'Tap a part to resize it';
+  const values = p ? scaleOf(p) : [1, 1, 1];
+  for (const input of document.querySelectorAll('#scaleBar input[data-axis]')) {
+    input.disabled = !p;
+    input.value = values[Number(input.dataset.axis)];
+    input.nextElementSibling.textContent = Number(input.value).toFixed(2);
+  }
+  $('#scaleReset').disabled = !p;
+}
+
 function syncGizmo() {
   const p = state.sel;
+  if (state.tool === 'scale') refreshScaleBar();
   if (!p || state.tool === 'select' || state.tool === 'paint') {
     transform.detach();
+    return;
+  }
+  if (state.tool === 'scale') {
+    placeScaleProxy();
+    transform.setMode('scale');
+    transform.showX = transform.showY = transform.showZ = true;
+    transform.attach(scaleProxy);
     return;
   }
   if (state.tool === 'joint') {
@@ -5474,11 +5642,15 @@ function applyPivotMove() {
   if (d.lengthSq() === 0) return;
   const inParent = d.clone().applyQuaternion(p.group.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
   const inPart = d.clone().applyQuaternion(p.group.getWorldQuaternion(new THREE.Quaternion()).invert());
+  const unscale = p.body.userData.scale.clone().invert();
   p.group.position.add(inParent);
-  p.body.position.sub(inPart);
+  p.body.position.sub(inPart.clone().applyMatrix4(unscale));
   for (const c of p.children) c.group.position.sub(inPart);
   p.rest.pos.copy(p.group.position);
   for (const c of p.children) c.rest.pos.copy(c.group.position);
+  p.base.copy(p.rest.pos);
+  if (p.parent) p.base.applyMatrix4(p.parent.body.userData.scale.clone().invert());
+  for (const c of p.children) c.base.copy(c.rest.pos).applyMatrix4(unscale);
   p.group.updateMatrixWorld(true);
 }
 
@@ -5488,6 +5660,8 @@ function setTool(tool) {
   state.tool = tool;
   if (was === 'joint' && tool !== 'joint') applyOffsets();
   $('#paintBar').hidden = tool !== 'paint';
+  $('#scaleBar').hidden = tool !== 'scale';
+  if (tool === 'scale') $('.panes').scrollTop = 0;
   if (tool === 'paint') select(null);
   else cursor.visible = false;
   document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
@@ -5624,10 +5798,37 @@ window.addEventListener('keydown', ev => {
   else if (k === 'e') setTool('rotate');
   else if (k === 'r') setTool('joint');
   else if (k === 'b') setTool('paint');
+  else if (k === 's') setTool('scale');
   else if (k === 'escape') select(null);
 });
 
 document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+const phone = matchMedia('(max-width:860px)');
+function dockScaleBar() {
+  if (phone.matches) $('.panes').prepend($('#scaleBar'));
+  else $('#view').insertBefore($('#scaleBar'), $('#optWrap'));
+}
+phone.addEventListener('change', dockScaleBar);
+dockScaleBar();
+for (const input of document.querySelectorAll('#scaleBar input[data-axis]')) input.addEventListener('input', () => {
+  const p = state.sel;
+  if (!p) return;
+  const values = scaleOf(p).slice();
+  values[Number(input.dataset.axis)] = Number(input.value);
+  setScale(p, values);
+});
+$('#scaleBody').addEventListener('click', () => {
+  const root = state.parts.find(p => !p.parent);
+  if (root) select(root);
+});
+$('#scaleReset').addEventListener('click', () => { if (state.sel) setScale(state.sel, [1, 1, 1]); });
+$('#scaleClear').addEventListener('click', () => {
+  for (const e of Object.values(state.poses)) delete e.s;
+  applyScale();
+  syncGizmo();
+  refreshInspector();
+  saveSoon();
+});
 el.space.addEventListener('click', () => {
   el.space.textContent = el.space.textContent === 'Local' ? 'World' : 'Local';
   syncGizmo();
@@ -8464,7 +8665,8 @@ function applyPoses() {
     for (const c of p.children) c.group.position.sub(inPart);
   }
   for (const p of state.parts) p.rest.pos.copy(p.group.position);
-  if (state.tool !== 'joint') applyOffsets();
+  initScaling();
+  applyScale();
 }
 
 function readSettings() {
@@ -8772,6 +8974,7 @@ async function buildKaiju() {
   capturePoses();
   if (state.playing) togglePlay();
   try {
+    const grown = heightRatio();
     setPose({});
     const fx = state.an.ctx.fx, fz = state.an.ctx.fz;
     const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI - Math.atan2(fx, fz));
@@ -8795,7 +8998,7 @@ async function buildKaiju() {
       else raw.push({p, m, ids, mat: state.tex.mode !== 'off' ? autoMaterial(m.userData.orig) : m.userData.orig});
     }
     if (!raw.length) throw new Error('This model has nothing to export.');
-    const scale = height / Math.max(1e-6, whole.max.y - whole.min.y);
+    const scale = height * grown / Math.max(1e-6, whole.max.y - whole.min.y);
     const rootPart = parts.find(p => !p.parent);
     const rootBox = new THREE.Box3();
     for (const r of raw) if (r.p === rootPart) for (const id of r.ids) rootBox.expandByPoint(v.fromBufferAttribute(r.m.geometry.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
