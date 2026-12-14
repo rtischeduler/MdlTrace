@@ -4640,6 +4640,8 @@ function remodelNudge(pos, tris, o) {
     if (v === undefined) { v = W.length; seen.set(key, v); W.push([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]); }
     id[i] = v;
   }
+  const first = [];
+  for (let i = 0; i < n; i++) if (first[id[i]] === undefined) first[id[i]] = i;
   const near = W.map(() => new Set()), edge = new Map(), lock = new Set();
   for (let t = 0; t + 2 < tris.length; t += 3) for (let k = 0; k < 3; k++) {
     const a = id[tris[t + k]], b = id[tris[t + (k + 1) % 3]];
@@ -4664,17 +4666,29 @@ function remodelNudge(pos, tris, o) {
     let step = 0;
     for (const u of near[v]) { for (let d = 0; d < 3; d++) avg[d] += W[u][d] / near[v].size; step += Math.hypot(...p.map((x, d) => x - W[u][d])) / near[v].size; }
     const tip = p.map((x, d) => x - avg[d]), h = Math.hypot(...tip);
-    if (h < 0.45 * step) return p;
+    if (h < 0.45 * step || !o.nor) return p;
+    const i = first[v];
+    if (tip[0] * o.nor.getX(i) + tip[1] * o.nor.getY(i) + tip[2] * o.nor.getZ(i) <= 0.3 * h) return p;
     return p.map((x, d) => x + tip[d] * 0.2 + o.back[d] * h * 0.12);
   });
-  const N = W.map(() => [0, 0, 0]);
-  for (let t = 0; t + 2 < tris.length; t += 3) {
-    const f = [id[tris[t]], id[tris[t + 1]], id[tris[t + 2]]], [a, b, c] = f.map(v => out[v]);
-    const u = b.map((x, d) => x - a[d]), w = c.map((x, d) => x - a[d]);
-    const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-    for (const v of f) for (let d = 0; d < 3; d++) N[v][d] += x[d];
+  const faceNormals = P => {
+    const N = W.map(() => [0, 0, 0]);
+    for (let t = 0; t + 2 < tris.length; t += 3) {
+      const f = [id[tris[t]], id[tris[t + 1]], id[tris[t + 2]]], [a, b, c] = f.map(v => P[v]);
+      const u = b.map((x, d) => x - a[d]), w = c.map((x, d) => x - a[d]);
+      const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      for (const v of f) for (let d = 0; d < 3; d++) N[v][d] += x[d];
+    }
+    return N.map(x => new THREE.Vector3(...x).normalize());
+  };
+  const was = faceNormals(W), is = faceNormals(out), turn = was.map((x, v) => new THREE.Quaternion().setFromUnitVectors(x, is[v]));
+  const nor = new Float32Array(n * 3), one = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    if (o.nor) one.fromBufferAttribute(o.nor, i).applyQuaternion(turn[id[i]]);
+    else one.copy(is[id[i]]);
+    one.toArray(nor, i * 3);
   }
-  return {pos: Float32Array.from(Array.from(id, v => out[v]).flat()), nor: Float32Array.from(Array.from(id, v => { const l = Math.hypot(...N[v]) || 1; return N[v].map(x => x / l); }).flat())};
+  return {pos: Float32Array.from(Array.from(id, v => out[v]).flat()), nor};
 }
 
 function remodelParts(parts, H) {
@@ -4710,7 +4724,7 @@ function remodelParts(parts, H) {
         const mid = lum.slice().sort((a, b) => a - b)[lum.length >> 1];
         keep = i => lum[i] > mid * 1.6 + 0.06;
       }
-      const res = remodelNudge(pos, tris, {weld: Math.max(H * 2e-5, 1e-9), back, fin, grow, keep});
+      const res = remodelNudge(pos, tris, {nor: g.attributes.normal, weld: Math.max(H * 2e-5, 1e-9), back, fin, grow, keep});
       const geo = g.clone();
       geo.setAttribute('position', new THREE.BufferAttribute(res.pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(res.nor, 3));
@@ -5033,9 +5047,9 @@ function splitDetails(parts, H) {
   }
 }
 
-// Lowers the displayed triangle count. Only the index list changes, so UVs and colours stay put and 100% restores
-// the original exactly. Part borders are locked so cuts don't open up.
-const SIMPLIFIER = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_simplifier.module.js';
+// Lowers the displayed triangle count. The full mesh is kept aside, so 100% restores it exactly. Reduced meshes get
+// their own normals, with hard edges kept, so big triangles are not shaded like the dense surface they replaced.
+const SIMPLIFIER = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.25.0/meshopt_simplifier.module.js';
 let simplifier = null;
 async function applyTriangles() {
   const pct = Number($('#triPct').value), note = $('#triNote');
@@ -5053,27 +5067,100 @@ async function applyTriangles() {
     }
     return applyTriangles();
   }
+  const meshes = state.parts.flatMap(p => p.meshes).filter(m => !m.userData.ball);
+  const box = new THREE.Box3(), size = new THREE.Vector3();
+  for (const m of meshes) {
+    const g = m.userData.full || m.geometry;
+    g.computeBoundingBox();
+    m.updateWorldMatrix(true, false);
+    box.union(g.boundingBox.clone().applyMatrix4(m.matrixWorld));
+  }
+  const cap = Math.max(...box.getSize(size).toArray()) * 0.012;
   let now = 0, all = 0;
-  for (const p of state.parts) for (const m of p.meshes) {
-    if (m.userData.ball || m.userData.remodel) continue;
-    const g = m.geometry, full = m.userData.full || (m.userData.full = g.index);
+  for (const m of meshes) {
+    const full = m.userData.full || m.geometry;
+    const count = full.index.count;
     let next = full;
     if (pct < 100) {
-      const target = Math.max(1, Math.floor(full.count / 3 * pct / 100)) * 3;
-      // Normals, UVs and colours steer the collapses, so shading and texture seams stay intact (no black patches),
-      // and the error cap stops big flat-looking collapses from caving the surface in.
-      const at = m.userData.simAttrs || (m.userData.simAttrs = simplifyAttributes(g));
-      const [idx] = simplifier.simplifyWithAttributes(new Uint32Array(full.array), g.attributes.position.array, 3, at.data, at.stride, at.weights, null, target, 0.03, ['LockBorder']);
-      next = new THREE.BufferAttribute(idx, 1);
+      const target = Math.max(1, Math.floor(count / 3 * pct / 100)) * 3;
+      const at = full.userData.simAttrs || (full.userData.simAttrs = simplifyAttributes(full));
+      const [idx] = simplifier.simplifyWithAttributes(new Uint32Array(full.index.array), full.attributes.position.array, 3, at.data, at.stride, at.weights, null, target, cap / m.matrixWorld.getMaxScaleOnAxis(), ['LockBorder', 'Regularize', 'ErrorAbsolute']);
+      next = creaseGeometry(full, idx);
     }
-    if (next !== g.index) {
-      g.dispose();
-      g.setIndex(next);
+    const old = m.geometry;
+    if (next !== old) {
+      m.userData.full = full;
+      m.geometry = next;
+      if (m.userData.overlay) m.userData.overlay.geometry = next;
+      old.dispose();
     }
-    now += next.count / 3;
-    all += full.count / 3;
+    now += next.index.count / 3;
+    all += count / 3;
   }
-  note.textContent = now.toLocaleString() + ' of ' + all.toLocaleString() + ' triangles shown. Part borders and shading seams are kept, and collapses are capped so the surface does not cave in, so some models stop short of the slider value.';
+  note.textContent = now.toLocaleString() + ' of ' + all.toLocaleString() + ' triangles shown. Part borders and the overall shape are protected, so some models stop short of the slider value.';
+}
+function creaseGeometry(full, idx) {
+  const pos = full.attributes.position, nor = full.attributes.normal;
+  full.computeBoundingSphere();
+  const weld = Math.max(full.boundingSphere.radius * 1e-5, 1e-9);
+  const ids = new Map(), point = new Map(), around = [], faces = [];
+  const idOf = v => {
+    let id = point.get(v);
+    if (id === undefined) {
+      const key = Math.round(pos.getX(v) / weld) + ',' + Math.round(pos.getY(v) / weld) + ',' + Math.round(pos.getZ(v) / weld);
+      id = ids.get(key);
+      if (id === undefined) { ids.set(key, id = around.length); around.push([]); }
+      point.set(v, id);
+    }
+    return id;
+  };
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
+  for (let t = 0; t < idx.length; t += 3) {
+    a.fromBufferAttribute(pos, idx[t]);
+    b.fromBufferAttribute(pos, idx[t + 1]);
+    c.fromBufferAttribute(pos, idx[t + 2]);
+    const n = new THREE.Vector3().subVectors(b, a).cross(u.subVectors(c, a)).normalize();
+    if (nor) {
+      w.set(0, 0, 0);
+      for (let k = 0; k < 3; k++) w.add(u.fromBufferAttribute(nor, idx[t + k]));
+      if (w.dot(n) < 0) n.negate();
+    }
+    const corner = [a, b, c];
+    for (let k = 0; k < 3; k++) {
+      const p = corner[k];
+      const angle = u.subVectors(corner[(k + 1) % 3], p).angleTo(w.subVectors(corner[(k + 2) % 3], p)) || 0;
+      around[idOf(idx[t + k])].push({n, angle});
+    }
+    faces.push(n);
+  }
+  const made = new Map(), from = [], normals = [], index = new Uint32Array(idx.length), sum = new THREE.Vector3();
+  for (let i = 0; i < idx.length; i++) {
+    const v = idx[i], face = faces[(i / 3) | 0];
+    sum.set(0, 0, 0);
+    for (const f of around[idOf(v)]) if (f.n.dot(face) > 0.64) sum.addScaledVector(f.n, f.angle);
+    if (!sum.lengthSq()) sum.copy(face);
+    sum.normalize();
+    const key = v + ',' + Math.round(sum.x * 100) + ',' + Math.round(sum.y * 100) + ',' + Math.round(sum.z * 100);
+    let at = made.get(key);
+    if (at === undefined) {
+      made.set(key, at = from.length);
+      from.push(v);
+      normals.push(sum.x, sum.y, sum.z);
+    }
+    index[i] = at;
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(full.attributes)) {
+    if (name === 'normal') continue;
+    const data = new attr.array.constructor(from.length * attr.itemSize);
+    from.forEach((v, i) => { for (let k = 0; k < attr.itemSize; k++) data[i * attr.itemSize + k] = attr.array[v * attr.itemSize + k]; });
+    out.setAttribute(name, new THREE.BufferAttribute(data, attr.itemSize, attr.normalized));
+  }
+  out.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(normals), 3));
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
 }
 function simplifyAttributes(g) {
   const n = g.attributes.position.count, nor = g.attributes.normal, uv = g.attributes.uv, col = g.attributes.color;
