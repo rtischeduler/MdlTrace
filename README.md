@@ -120,4 +120,4 @@ Select a part, press Offset and drag. Attached parts move with it, and the new p
 
 ## Lean
 
-The Lean slider in the Tune tab tips the whole model forward or back to balance it. It is saved with the model and included in exports.
+The Lean slider in the Tune tab tips the body forward or back at the hips to balance it. The legs and feet stay as they were, in the editor, in animations and in exports.

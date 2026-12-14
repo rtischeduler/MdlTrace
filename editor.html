@@ -5518,7 +5518,7 @@ function moveOf(p) {
 }
 
 function addMove(p, delta) {
-  const m = moveOf(p).add(delta);
+  const m = moveOf(p).add(p.unlean ? delta.clone().applyQuaternion(p.unlean) : delta);
   const e = state.poses[p.key] || {};
   if (m.lengthSq() > 1e-10) e.m = m.toArray();
   else delete e.m;
@@ -5599,6 +5599,8 @@ function scaleMatrix(p) {
 function initScaling() {
   for (const p of state.parts) {
     p.base = p.rest.pos.clone();
+    p.level = p.rest.quat.clone();
+    p.unlean = null;
     p.body.userData.scale = new THREE.Matrix4();
     p.body.updateMatrix = function () {
       const at = this.position.clone().applyMatrix4(this.userData.scale);
@@ -5609,9 +5611,10 @@ function initScaling() {
   state.floor = null;
 }
 
-function lowestPoint(precise) {
+function lowestPoint() {
   const box = new THREE.Box3();
-  for (const p of state.parts) for (const m of p.meshes) box.expandByObject(m, precise);
+  const feet = state.parts.filter(p => p.type === 'leg' || p.type === 'foot' || p.type === 'toe');
+  for (const p of feet.length ? feet : state.parts) for (const m of p.meshes) box.expandByObject(m);
   return box.min.y;
 }
 
@@ -5624,10 +5627,13 @@ function applyScale() {
     }
     state.world.updateMatrixWorld(true);
   };
+  for (const p of state.parts) {
+    if (p.unlean) p.rest.quat.copy(p.level);
+    p.unlean = null;
+  }
   if (state.floor == null) {
-    state.world.quaternion.identity();
     restAll();
-    state.floor = {at: state.world.position.clone(), low: lowestPoint(), exact: lowestPoint(true)};
+    state.floor = {at: state.world.position.clone(), low: lowestPoint()};
   }
   for (const p of state.parts) p.body.userData.scale.copy(scaleMatrix(p));
   for (const p of state.parts) {
@@ -5635,25 +5641,48 @@ function applyScale() {
     if (p.parent) p.rest.pos.applyMatrix4(p.parent.body.userData.scale);
     p.rest.pos.add(moveOf(p));
   }
-  const lean = Number($('#lean').value) * Math.PI / 180;
-  const root = state.parts.find(p => !p.parent);
-  state.world.quaternion.identity();
   state.world.position.copy(state.floor.at);
   restAll();
-  if (lean) {
-    const before = root.group.getWorldPosition(new THREE.Vector3());
-    const side = new THREE.Vector3(state.an.ctx.fz, 0, -state.an.ctx.fx).normalize();
-    state.world.quaternion.setFromAxisAngle(side, lean);
-    state.world.updateMatrixWorld(true);
-    const moved = before.sub(root.group.getWorldPosition(new THREE.Vector3()));
-    state.world.position.x += moved.x;
-    state.world.position.z += moved.z;
-    state.world.updateMatrixWorld(true);
-  }
-  const low = lowestPoint(!!lean);
-  if (isFinite(low)) state.world.position.y += (lean ? state.floor.exact : state.floor.low) - low;
+  const low = lowestPoint();
+  if (isFinite(low)) state.world.position.y += state.floor.low - low;
   state.world.updateMatrixWorld(true);
+  applyLean();
   if (state.tool !== 'joint') applyOffsets();
+}
+
+const isLimb = p => p.type === 'leg' || p.type === 'foot' || p.type === 'toe';
+
+// The body pivots at the hips; the legs keep the place and angle they had upright.
+function applyLean() {
+  const angle = Number($('#lean').value) * Math.PI / 180;
+  const root = state.parts.find(p => !p.parent);
+  if (!angle || !root || isLimb(root)) return;
+  const world = state.world;
+  const inWorld = p => world.worldToLocal(p.group.getWorldPosition(new THREE.Vector3()));
+  const legs = state.parts.filter(p => isLimb(p) && p.parent && !isLimb(p.parent));
+  const kept = legs.map(inWorld);
+  const hips = legs.length ? kept.reduce((a, v) => a.add(v), new THREE.Vector3()).divideScalar(legs.length) : root.rest.pos.clone();
+  const side = new THREE.Vector3(state.an.ctx.fz, 0, -state.an.ctx.fx).normalize();
+  const lean = new THREE.Quaternion().setFromAxisAngle(side, angle);
+  const frames = legs.map(p => {
+    const frame = new THREE.Quaternion();
+    for (let at = p.parent; at; at = at.parent) frame.premultiply(at.level);
+    return frame;
+  });
+  root.rest.pos.sub(hips).applyQuaternion(lean).add(hips);
+  root.rest.quat.premultiply(lean);
+  root.unlean = lean.clone().invert();
+  root.group.position.copy(root.rest.pos);
+  root.group.quaternion.copy(root.rest.quat);
+  world.updateMatrixWorld(true);
+  legs.forEach((p, i) => {
+    p.unlean = frames[i].clone().invert().multiply(lean).multiply(frames[i]);
+    p.rest.quat.copy(p.unlean.clone().invert().multiply(p.level));
+    p.rest.pos.copy(p.parent.group.worldToLocal(world.localToWorld(kept[i].clone())));
+    p.group.position.copy(p.rest.pos);
+    p.group.quaternion.copy(p.rest.quat);
+  });
+  world.updateMatrixWorld(true);
 }
 
 function heightRatio() {
@@ -5774,9 +5803,15 @@ function applyPivotMove() {
   for (const c of p.children) c.group.position.sub(inPart);
   p.rest.pos.copy(p.group.position);
   for (const c of p.children) c.rest.pos.copy(c.group.position);
-  p.base.copy(p.rest.pos).sub(moveOf(p));
-  if (p.parent) p.base.applyMatrix4(p.parent.body.userData.scale.clone().invert());
-  for (const c of p.children) c.base.copy(c.rest.pos).sub(moveOf(c)).applyMatrix4(unscale);
+  const shift = inParent.clone();
+  if (p.unlean) shift.applyQuaternion(p.unlean);
+  if (p.parent) shift.applyMatrix4(p.parent.body.userData.scale.clone().invert());
+  p.base.add(shift);
+  for (const c of p.children) {
+    const back = inPart.clone().negate();
+    if (c.unlean) back.applyQuaternion(c.unlean);
+    c.base.add(back.applyMatrix4(unscale));
+  }
   p.group.updateMatrixWorld(true);
 }
 
@@ -9145,7 +9180,13 @@ async function buildKaiju() {
     const rootBox = new THREE.Box3();
     for (const r of raw) if (r.p === rootPart) for (const id of r.ids) rootBox.expandByPoint(v.fromBufferAttribute(r.m.geometry.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
     const mid = (rootBox.isEmpty() ? whole : rootBox).getCenter(new THREE.Vector3());
-    const origin = new THREE.Vector3(mid.x, whole.min.y, mid.z);
+    let ground = whole.min.y;
+    if (Number($('#lean').value)) {
+      const feet = new THREE.Box3();
+      for (const r of raw) if (r.p.type === 'leg' || r.p.type === 'foot' || r.p.type === 'toe') for (const id of r.ids) feet.expandByPoint(v.fromBufferAttribute(r.m.geometry.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
+      if (!feet.isEmpty()) ground = feet.min.y;
+    }
+    const origin = new THREE.Vector3(mid.x, ground, mid.z);
     const place = point => point.applyQuaternion(turn).sub(origin).multiplyScalar(scale);
 
     const jobs = new Map();
