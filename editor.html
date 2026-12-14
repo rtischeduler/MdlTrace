@@ -346,6 +346,7 @@ details[open]>summary{margin-bottom:8px}
               </select></div>
           </div>
           <p class="hint">If head and tail come out swapped, change the facing direction.</p>
+          <div class="slider"><label for="lean">Lean</label><output id="leanOut">Upright</output><input id="lean" type="range" min="-45" max="45" step="0.5" value="0"></div>
           <div class="slider"><label for="headTurn">Head turn</label><output id="headTurnOut">Straight</output><input id="headTurn" type="range" min="-90" max="90" step="1" value="0"></div>
           <div id="headPresets" style="display:flex;flex-wrap:wrap;gap:4px">
             <button type="button" data-turn="90">Left</button><button type="button" data-turn="45">Half left</button><button type="button" data-turn="0">Straight</button><button type="button" data-turn="-45">Half right</button><button type="button" data-turn="-90">Right</button>
@@ -5376,6 +5377,23 @@ function applyHeadTurn() {
   state.world && state.world.updateMatrixWorld(true);
 }
 
+function leanLabel(v) {
+  return v === 0 ? 'Upright' : Math.abs(v) + '° ' + (v > 0 ? 'forward' : 'back');
+}
+
+function setLean() {
+  $('#leanOut').textContent = leanLabel(Number($('#lean').value));
+  applyScale();
+  placeScaleProxy();
+  syncGizmo();
+  refreshInspector();
+}
+$('#lean').addEventListener('input', setLean);
+$('#lean').addEventListener('change', () => {
+  refreshGenerated();
+  saveSoon();
+});
+
 function turnLabel(v) {
   return v === 0 ? 'Straight' : Math.abs(v) + '° ' + (v > 0 ? 'left' : 'right');
 }
@@ -5591,9 +5609,9 @@ function initScaling() {
   state.floor = null;
 }
 
-function lowestPoint() {
+function lowestPoint(precise) {
   const box = new THREE.Box3();
-  for (const p of state.parts) for (const m of p.meshes) box.expandByObject(m);
+  for (const p of state.parts) for (const m of p.meshes) box.expandByObject(m, precise);
   return box.min.y;
 }
 
@@ -5607,8 +5625,9 @@ function applyScale() {
     state.world.updateMatrixWorld(true);
   };
   if (state.floor == null) {
+    state.world.quaternion.identity();
     restAll();
-    state.floor = {y: state.world.position.y, low: lowestPoint()};
+    state.floor = {at: state.world.position.clone(), low: lowestPoint(), exact: lowestPoint(true)};
   }
   for (const p of state.parts) p.body.userData.scale.copy(scaleMatrix(p));
   for (const p of state.parts) {
@@ -5616,10 +5635,23 @@ function applyScale() {
     if (p.parent) p.rest.pos.applyMatrix4(p.parent.body.userData.scale);
     p.rest.pos.add(moveOf(p));
   }
-  state.world.position.y = state.floor.y;
+  const lean = Number($('#lean').value) * Math.PI / 180;
+  const root = state.parts.find(p => !p.parent);
+  state.world.quaternion.identity();
+  state.world.position.copy(state.floor.at);
   restAll();
-  const low = lowestPoint();
-  if (isFinite(low)) state.world.position.y += state.floor.low - low;
+  if (lean) {
+    const before = root.group.getWorldPosition(new THREE.Vector3());
+    const side = new THREE.Vector3(state.an.ctx.fz, 0, -state.an.ctx.fx).normalize();
+    state.world.quaternion.setFromAxisAngle(side, lean);
+    state.world.updateMatrixWorld(true);
+    const moved = before.sub(root.group.getWorldPosition(new THREE.Vector3()));
+    state.world.position.x += moved.x;
+    state.world.position.z += moved.z;
+    state.world.updateMatrixWorld(true);
+  }
+  const low = lowestPoint(!!lean);
+  if (isFinite(low)) state.world.position.y += (lean ? state.floor.exact : state.floor.low) - low;
   state.world.updateMatrixWorld(true);
   if (state.tool !== 'joint') applyOffsets();
 }
@@ -8779,7 +8811,7 @@ function applyPoses() {
 
 function readSettings() {
   return {
-    up: el.up.value, fwd: el.fwd.value, perf: el.perf.value, tri: $('#triPct').value, head: $('#headTurn').value,
+    up: el.up.value, fwd: el.fwd.value, perf: el.perf.value, tri: $('#triPct').value, head: $('#headTurn').value, lean: $('#lean').value,
     params: {...state.params}, poses: state.poses,
     colors: el.colors.checked, dorsals: $('#dorsalShow').checked, dark: $('#darkSolid').checked, joints: el.joints.checked, tpose: $('#tpose').checked, remodel: $('#remodel').checked, snap: el.snap.checked, space: el.space.textContent,
     cam: {pos: camera.position.toArray(), target: orbit.target.toArray()},
@@ -8796,6 +8828,8 @@ function restoreSettings(saved) {
   $('#triPct').value = v.tri || 100;
   $('#triOut').textContent = $('#triPct').value + '%';
   $('#headTurn').value = v.head || 0;
+  $('#lean').value = v.lean || 0;
+  $('#leanOut').textContent = leanLabel(Number($('#lean').value));
   $('#headTurnOut').textContent = turnLabel(Number($('#headTurn').value));
   state.params = {...DEFAULTS, ...v.params};
   for (const [key, {input, out}] of Object.entries(sliderEls)) {
