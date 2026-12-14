@@ -303,6 +303,8 @@ details[open]>summary{margin-bottom:8px}
             </div>
             <p class="hint">Drag the arrows on the orange dot in the viewer to place the beam start, or type the numbers. The dot follows the part when you play an animation, and the arrows show while the model is at rest.</p>
           </div>
+          <label class="check"><input id="rbxWithAnims" type="checkbox" checked> Include animations</label>
+          <select id="rbxClip" aria-label="Animation to export"><option value="">All animations</option></select>
           <label for="ghToken">GitHub token</label>
           <div class="row"><input id="ghToken" type="password" autocomplete="off" spellcheck="false"><button id="ghShow" type="button">Show</button></div>
           <label class="check"><input id="ghRemember" type="checkbox"> Remember on this device</label>
@@ -4911,17 +4913,18 @@ function splitDetails(parts, H) {
   const solid = $('#darkSolid').checked, mats = {}, sums = {}, plans = [];
   const feet = parts.some(p => p.type === 'foot' || p.type === 'toe');
   for (const p of parts) {
-    if (p.type === 'eye' || p.type === 'tongue') continue;
+    if (p.type === 'eye') continue;
+    const tongue = p.type === 'tongue';
     const hosts = [];
     for (const m of p.meshes) {
       const orig = m.userData.orig;
-      if (m.userData.ball || m.userData.dorsal || orig.transparent || orig.alphaTest > 0) continue;
+      if (m.userData.ball || m.userData.dorsal || !tongue && (orig.transparent || orig.alphaTest > 0)) continue;
       const g = m.geometry, at = g.attributes.position, col = g.attributes.color;
       const uv = (orig.map && orig.map.channel && g.attributes['uv' + orig.map.channel]) || g.attributes.uv;
       const tris = g.index ? g.index.array : Array.from({length: at.count}, (_, i) => i);
       const fallback = materialColor(orig), c = new THREE.Color(), out = {};
       const name = m.name + ' ' + (orig.name || '');
-      const named = /teeth|tooth|fang/i.test(name) ? 'Teeth' : /claw|nail|talon/i.test(name) ? 'Claws' : null;
+      const named = tongue || /tongue/i.test(name) ? 'Tongue' : /teeth|tooth|fang/i.test(name) ? 'Teeth' : /claw|nail|talon/i.test(name) ? 'Claws' : null;
       const faces = [];
       for (let t = 0; t + 2 < tris.length; t += 3) {
         const ids = [tris[t], tris[t + 1], tris[t + 2]];
@@ -4963,6 +4966,14 @@ function splitDetails(parts, H) {
         hit.forEach((f, i) => { if (count.get(find(i)) > 1) f.cut = kind; });
       }
     }
+    if (p.type === 'jaw_lower') {
+      const pink = all.filter(f => !f.cut && f.lab[0] > 25 && f.lab[1] > 18);
+      if (pink.reduce((n, f) => n + f.area, 0) < total * 0.4) {
+        const seen = new Map();
+        for (const f of pink) for (const k of f.v) seen.set(k, (seen.get(k) || 0) + 1);
+        for (const f of pink) if (f.v.some(k => seen.get(k) > 1)) f.cut = 'Tongue';
+      }
+    }
     const rest = all.filter(f => !f.cut);
     const restArea = rest.reduce((n, f) => n + f.area, 0);
     const black = solid && rest.reduce((n, f) => n + (f.lab[0] < 32 ? f.area : 0), 0) > restArea * 0.55;
@@ -4972,7 +4983,7 @@ function splitDetails(parts, H) {
       f.linear.forEach((x, d) => sum[d] += x * f.area);
       sum[3] += f.area;
     }
-    plans.push({p, hosts, black});
+    plans.push({p, hosts, black, tongue});
   }
   for (const [kind, sum] of Object.entries(sums)) {
     const mat = new THREE.MeshStandardMaterial({color: new THREE.Color(sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]), roughness: 0.6, metalness: 0, side: THREE.DoubleSide});
@@ -4980,7 +4991,7 @@ function splitDetails(parts, H) {
     mat.userData.flat = true;
     mats[kind] = mat;
   }
-  for (const {p, hosts, black} of plans) {
+  for (const {p, hosts, black, tongue} of plans) {
     for (const {m, tris, faces} of hosts) {
       const byKind = new Map();
       for (const f of faces) {
@@ -5012,6 +5023,7 @@ function splitDetails(parts, H) {
       if (!byKind.has('')) { p.body.remove(m); p.meshes.splice(p.meshes.indexOf(m), 1); }
       g.dispose();
     }
+    if (tongue && mats.Tongue) for (const m of p.meshes) if (m.userData.ball) m.userData.orig = mats.Tongue;
     if (black && mats.Dark) for (const m of p.meshes) if (m.userData.ball) m.userData.orig = mats.Dark;
   }
 }
@@ -5284,6 +5296,7 @@ const DORSAL_SHOW = new THREE.MeshStandardMaterial({color: 0xff1fd1, emissive: 0
 
 const CUT_SHOW = {
   Teeth: new THREE.MeshStandardMaterial({color: 0x19e6ff, emissive: 0x0a7080, roughness: 0.6, metalness: 0, side: THREE.DoubleSide}),
+  Tongue: new THREE.MeshStandardMaterial({color: 0x3dff6a, emissive: 0x187a30, roughness: 0.6, metalness: 0, side: THREE.DoubleSide}),
   Claws: new THREE.MeshStandardMaterial({color: 0xff8a14, emissive: 0x80420a, roughness: 0.6, metalness: 0, side: THREE.DoubleSide})
 };
 
@@ -5299,6 +5312,7 @@ function applyColorMode() {
   }
   $('#dorsalCount').textContent = state.parts.length ? '(' + [fins.size + ' dorsals', ...cuts].join(', ') + ')' : '';
   autoPanel();
+  clipOptions();
 }
 
 function applyJointVisibility() {
@@ -5728,8 +5742,65 @@ function autoBuild() {
 
 const pickOf = i => ({color: hexOf(auto.palette[i].rgb), material: 'SmoothPlastic', ...state.tex.picks[i]});
 
+function robloxMaterial(color, material, from) {
+  const look = RBX[material] || RBX.SmoothPlastic;
+  const mat = new THREE.MeshStandardMaterial({color, roughness: look[0], metalness: look[1], side: THREE.DoubleSide, transparent: from.transparent, opacity: from.opacity});
+  mat.emissive.copy(color).multiplyScalar(look[3]);
+  mat.name = from.name;
+  mat.userData.material = material;
+  return mat;
+}
+
+function robloxFlat(orig) {
+  const key = 'flat ' + orig.uuid;
+  let mat = auto.made.get(key);
+  if (!mat) {
+    const c = orig.color.clone().convertLinearToSRGB();
+    const i = auto.palette.length ? nearestColor(toLab(c.r * 255, c.g * 255, c.b * 255), auto.palette.map(p => p.lab)) : -1;
+    auto.made.set(key, mat = robloxMaterial(orig.color.clone(), i < 0 ? 'SmoothPlastic' : pickOf(i).material, orig));
+  }
+  return mat;
+}
+
+function robloxSplit(m, ids, made) {
+  const orig = m.userData.orig;
+  if (orig.userData.dorsal || orig.userData.flat) return [{ids, mat: autoMaterial(orig)}];
+  const source = !orig.vertexColors && !orig.transparent && !(orig.alphaTest > 0) && auto.sources.get(autoKey(orig));
+  if (!source) return [{ids, mat: autoMaterial(orig)}];
+  const map = colorMapOf(orig), uv = map && m.geometry.attributes[map.channel ? 'uv' + map.channel : 'uv'];
+  if (!source.rgb && !uv) return [{ids, mat: autoMaterial(orig)}];
+  const labels = [], count = new Map(), v = new THREE.Vector2(), groups = new Map();
+  if (map) map.updateMatrix();
+  for (let t = 0; t < ids.length; t += 3) {
+    let label = source.rgb ? source.index : -1;
+    if (!source.rgb) {
+      let x = 0, y = 0;
+      for (let k = 0; k < 3; k++) {
+        v.fromBufferAttribute(uv, ids[t + k]).applyMatrix3(map.matrix);
+        x += v.x / 3;
+        y += (map.flipY ? 1 - v.y : v.y) / 3;
+      }
+      x -= Math.floor(x);
+      y -= Math.floor(y);
+      label = source.labels[Math.min(source.H - 1, Math.floor(y * source.H)) * source.W + Math.min(source.W - 1, Math.floor(x * source.W))];
+    }
+    labels.push(label);
+    if (label >= 0) count.set(label, (count.get(label) || 0) + 1);
+  }
+  const common = [...count].reduce((a, b) => b[1] > a[1] ? b : a, [0, 0])[0];
+  labels.forEach((label, n) => {
+    if (label < 0) label = common;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(ids[n * 3], ids[n * 3 + 1], ids[n * 3 + 2]);
+  });
+  return [...groups].map(([label, list]) => {
+    if (!made.has(label)) made.set(label, robloxMaterial(new THREE.Color(pickOf(label).color), pickOf(label).material, orig));
+    return {ids: list, mat: made.get(label)};
+  });
+}
+
 function autoMaterial(orig) {
-  if (orig.userData.dorsal || orig.userData.flat) return orig;
+  if (orig.userData.dorsal || orig.userData.flat) return state.tex.mode === 'roblox' ? robloxFlat(orig) : orig;
   if (orig.vertexColors) return orig;
   const key = autoKey(orig);
   let mat = auto.made.get(key);
@@ -8556,7 +8627,7 @@ async function buildKaiju() {
     const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI - Math.atan2(fx, fz));
     const turnBack = turn.clone().invert();
 
-    const raw = [];
+    const raw = [], flats = new Map();
     const whole = new THREE.Box3();
     const v = new THREE.Vector3();
     for (const p of parts) for (const m of p.meshes) {
@@ -8570,7 +8641,8 @@ async function buildKaiju() {
       for (let i = 0; i < count; i++) ids[i] = ix ? ix.getX(start + i) : start + i;
       if (m.matrixWorld.determinant() < 0) for (let i = 0; i < count; i += 3) [ids[i + 1], ids[i + 2]] = [ids[i + 2], ids[i + 1]];
       for (const id of ids) whole.expandByPoint(v.fromBufferAttribute(at, id).applyMatrix4(m.matrixWorld).applyQuaternion(turn));
-      raw.push({p, m, ids, mat: state.tex.mode !== 'off' ? autoMaterial(m.userData.orig) : m.userData.orig});
+      if (state.tex.mode === 'roblox') for (const piece of robloxSplit(m, ids, flats)) raw.push({p, m, ...piece});
+      else raw.push({p, m, ids, mat: state.tex.mode !== 'off' ? autoMaterial(m.userData.orig) : m.userData.orig});
     }
     if (!raw.length) throw new Error('This model has nothing to export.');
     const scale = height / Math.max(1e-6, whole.max.y - whole.min.y);
@@ -8694,7 +8766,7 @@ async function buildKaiju() {
         files.set(file, glbBytes(meshName, new Float32Array(position), new Float32Array(normal), new Float32Array(coords), new Uint32Array(index)));
         meshes.push({
           name: meshName, file, bone, ...(job.dorsal ? {dorsal: job.dorsal, folder: 'Dorsals'} : job.cut ? {folder: job.cut} : {}), center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
-          textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: tex.transparency, alpha: tex.alpha
+          textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: tex.transparency, alpha: tex.alpha, ...(job.mat.userData.material ? {material: job.mat.userData.material} : {})
         });
       }
     }
@@ -8722,8 +8794,9 @@ async function buildKaiju() {
 
     const animations = [];
     const usedClips = new Set();
-    for (const c of state.anim.clips) {
-      if (!c.keys.length) continue;
+    const only = $('#rbxClip').value;
+    for (const [at, c] of state.anim.clips.entries()) {
+      if (!c.keys.length || !$('#rbxWithAnims').checked || only !== '' && Number(only) !== at) continue;
       const base = safeName(c.name) || 'Animation';
       let clipName = base, n = 2;
       while (usedClips.has(clipName)) clipName = base + ' ' + n++;
@@ -8844,6 +8917,7 @@ async function runExport(action) {
     exportState(e.message || String(e), 'bad');
   } finally {
     ex.send.disabled = ex.zip.disabled = ex.anims.disabled = false;
+    ex.anims.disabled = !$('#rbxWithAnims').checked;
   }
 }
 
@@ -8851,9 +8925,37 @@ ex.send.addEventListener('click', () => runExport(async () => {
   exportState('Checking token…');
   const branch = await authorize();
   const kaiju = await buildKaiju();
+  if (!$('#rbxWithAnims').checked || $('#rbxClip').value !== '') await keepAnimations(branch, kaiju);
   await pushKaiju(branch, kaiju);
   exportState('Sent to Kaijus/' + kaiju.name + '. Now run "Convert Kaiju" in GitHub Actions.', 'ok');
 }));
+
+async function keepAnimations(branch, {name, files}) {
+  const repo = '/repos/' + RBX_REPO;
+  const listed = await github(repo + '/contents/' + encodeURI('Kaijus/' + name) + '?ref=' + branch, 'GET', null, true);
+  const item = (listed || []).find(i => i.name === 'kaiju.json');
+  if (!item) return;
+  const blob = await github(repo + '/git/blobs/' + item.sha);
+  const old = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(blob.content.replace(/\s/g, '')), c => c.charCodeAt(0))));
+  const made = JSON.parse(new TextDecoder().decode(files.get('kaiju.json')));
+  const bones = spec => JSON.stringify(spec.bones.map(b => [b.name, b.parent]).sort());
+  if (bones(old) !== bones(made) || old.height !== made.height) return;
+  made.animations = [...new Map([...(old.animations || []), ...made.animations].map(c => [c.name, c])).values()];
+  files.set('kaiju.json', new TextEncoder().encode(JSON.stringify(made)));
+}
+
+function clipOptions() {
+  const pick = $('#rbxClip'), keep = pick.selectedOptions[0];
+  const label = keep && keep.value !== '' ? keep.textContent : '';
+  const options = state.anim.clips.map((c, i) => c.keys.length ? new Option(c.name, i) : null).filter(Boolean);
+  pick.replaceChildren(new Option('All animations', ''), ...options);
+  const again = options.find(o => o.textContent === label);
+  pick.value = again ? again.value : '';
+  pick.disabled = !$('#rbxWithAnims').checked;
+  $('#rbxAnims').disabled = !$('#rbxWithAnims').checked;
+}
+$('#rbxWithAnims').addEventListener('change', clipOptions);
+$('#rbxClip').addEventListener('pointerdown', clipOptions);
 
 // Swaps clips into the kaiju already in the repo, matched by name, and leaves its model alone.
 async function mergeAnimations(branch, {name, files}) {
@@ -9023,6 +9125,7 @@ bm.bone.addEventListener('change', () => { bm.touched = false; beamSync(); });
 for (const input of [bm.x, bm.y, bm.z]) input.addEventListener('input', () => { bm.touched = true; beamSync(); });
 ex.height.addEventListener('change', beamSync);
 document.querySelector('[data-tab="export"]').addEventListener('click', () => {
+  clipOptions();
   if (bm.on.checked) { beamPopulate(); beamSync(); }
 });
 bm.box.style.display = 'none';
