@@ -68,6 +68,9 @@ canvas{display:block}
       <label>Make unions<input id="union" type="checkbox" checked></label>
       <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
       <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> with two unions, <code>BuildingBase</code> (walls) and <code>Windows</code>.</div>
+      <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
+      <button id="send" class="primary" type="button">Export to KO-Rescript</button>
+      <div class="note">Uploads <code>Buildings/buildings.json</code> with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
       <div class="note" id="state" aria-live="polite"></div>
     </section>
   </aside>
@@ -283,6 +286,39 @@ $('copy').onclick = () => attempt(async () => { try { await navigator.clipboard.
 $('dlLua').onclick = () => attempt(() => save('buildings.lua', source()));
 $('dlModel').onclick = () => attempt(() => save('BuildingBuilder.rbxmx', `<roblox version="4"><Item class="ModuleScript" referent="R0"><Properties><string name="Name">BuildingBuilder</string><ProtectedString name="Source"><![CDATA[${source()}]]></ProtectedString></Properties></Item></roblox>`));
 
+const REPO = 'rtischeduler/KO-Rescript';
+const github = async (path,method = 'GET',body) => {
+  const res = await fetch('https://api.github.com'+path,{method,cache:'no-store',headers:{Authorization:'Bearer '+$('ghToken').value.trim(),Accept:'application/vnd.github+json',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+  if (!res.ok) {
+    const info = await res.json().catch(() => ({}));
+    const error = new Error(res.status === 401 ? 'GitHub rejected the token.' : 'GitHub error '+res.status+': '+(info.message||res.statusText));
+    error.status = res.status;
+    throw error;
+  }
+  return res.json();
+};
+try { $('ghToken').value = localStorage.getItem('mdltrace.github') || ''; } catch {}
+$('send').onclick = async () => {
+  $('send').disabled = true;
+  try {
+    const list = $('what').value === 'lib' ? loadLib() : (selected.size ? [...selected].map(i => shown[i]) : shown);
+    if (!list.length) throw new Error('Nothing to export.');
+    if (!$('ghToken').value.trim()) throw new Error('Enter your GitHub token first.');
+    say('Uploading…');
+    const repo = '/repos/' + REPO, branch = (await github(repo)).default_branch;
+    const tree = [{path: 'Buildings/buildings.json', mode: '100644', type: 'blob', content: JSON.stringify(BuildGen.pack(list))}];
+    for (let attempt = 0; ; attempt++) {
+      const head = (await github(repo + '/git/ref/heads/' + branch)).object.sha;
+      const commit = await github(repo + '/git/commits/' + head);
+      const made = await github(repo + '/git/trees', 'POST', {base_tree: commit.tree.sha, tree});
+      const next = await github(repo + '/git/commits', 'POST', {message: 'Export Buildings from MdlTrace', tree: made.sha, parents: [head]});
+      try { await github(repo + '/git/refs/heads/' + branch, 'PATCH', {sha: next.sha}); break; }
+      catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
+    }
+    say(`Sent ${list.length} designs to Buildings/buildings.json.`);
+  } catch (e) { say(e.message || String(e)); }
+  finally { $('send').disabled = false; }
+};
 $('gen').onclick = generate;
 $('rand').onclick = () => { $('seed').value = Math.floor(Math.random() * 1000000); generate(); };
 for (const id of IDS) $(id).addEventListener('change', generate);

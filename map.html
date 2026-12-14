@@ -44,7 +44,7 @@ canvas{display:block}
 <body>
 <div id="app">
   <aside>
-    <header><h1>Map Generator</h1><a href="index.html">&larr; Menu</a></header>
+    <header><h1>Map Generator</h1><a href="building-generator.html">Buildings</a><a href="index.html">&larr; Menu</a></header>
     <section>
       <h2>World</h2>
       <label>Layout<select id="layout"><option value="kaiju">Kaiju Universe</option><option value="random">Random islands</option></select></label>
@@ -93,7 +93,7 @@ canvas{display:block}
       <label>Show token<input id="ghShow" type="checkbox"></label>
       <label>Remember on this device<input id="ghRemember" type="checkbox"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
-      <div class="note">Uploads <code>Map/</code> to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
+      <div class="note">Uploads <code>Map/</code> and <code>Buildings/buildings.json</code> (your saved library, or an automatic set) to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
       <div class="note" id="ghState" aria-live="polite"></div>
     </section>
     <section>
@@ -104,7 +104,7 @@ canvas{display:block}
     </section>
   </aside>
   <main id="view">
-    <div id="tools"><button id="edOpen" class="primary" type="button">2D Editor</button><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button><button id="spawnBtn" type="button">Spawns on/off</button><button id="curBtn" type="button">Currents on/off</button></div>
+    <div id="tools"><button id="edOpen" class="primary" type="button">2D Editor</button><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button><button id="spawnBtn" type="button">Spawns on/off</button><button id="bldBtn" type="button">Buildings on/off</button><button id="curBtn" type="button">Currents on/off</button></div>
     <div id="ed">
       <div class="row" id="edTools"><button type="button" data-tool="move" class="on">Move / resize</button><button type="button" data-tool="auto">Auto terrain pen</button><button type="button" data-tool="draw">Draw land</button><button type="button" data-tool="mountain">Mountain pen</button><button type="button" data-tool="water">Water pen</button><button type="button" data-tool="erase">Eraser</button><button type="button" data-tool="volcano">Volcano</button><button type="button" data-tool="city">City roads</button></div>
       <div class="row">
@@ -1567,6 +1567,7 @@ end
 print("Map finished")
 return true
 </script>
+<script src="buildgen.js?v=1"></script>
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -1606,7 +1607,7 @@ const read = () => {
 };
 
 const view = $('view');
-let renderer, scene, camera, controls, group, water, caveGroup, spawnGroup, world, currentGroup, cityIndex = 0;
+let renderer, scene, camera, controls, group, water, caveGroup, spawnGroup, world, currentGroup, buildingGroup, cityIndex = 0;
 try {
   renderer = new THREE.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -1639,6 +1640,35 @@ const look = (x,z,dist,top) => {
 
 const disposeTree = obj => obj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
 
+// Saved library if there is one, otherwise an automatic set. Preview and export use the same plan.
+const buildingPlan = () => {
+  const lib = BuildGen.library();
+  const set = BuildGen.pack(lib.length ? lib : BuildGen.generate({...BuildGen.DEFAULTS, seed: world.seed}));
+  return {set, placements: BuildGen.place(world.islands.flatMap(i => i.buildings), set.buildings, world.seed), saved: lib.length};
+};
+// Low quality stand-ins: a few untextured blocks per building.
+const drawBuildings = () => {
+  const {set, placements} = buildingPlan();
+  const lows = set.buildings.map(BuildGen.lowDetail), out = new THREE.Group();
+  const up = new THREE.Vector3(0,1,0), base = new THREE.Matrix4(), part = new THREE.Matrix4(), q = new THREE.Quaternion(), color = new THREE.Color();
+  for (const kind of [0,1]) {
+    const total = placements.reduce((a,p) => a + lows[p[0]].filter(b => b[0] === kind).length, 0);
+    if (!total) continue;
+    const mesh = new THREE.InstancedMesh(kind ? new THREE.CylinderGeometry(0.5,0.5,1,8) : new THREE.BoxGeometry(1,1,1), new THREE.MeshLambertMaterial(), total);
+    let n = 0;
+    for (const [i,x,y,z,yaw,s,sy] of placements) {
+      base.makeRotationY(yaw).setPosition(x,y,z);
+      for (const [k,px,py,pz,sx,h,sz,ry,,rgb] of lows[i]) {
+        if (k !== kind) continue;
+        part.compose(new THREE.Vector3(px*s,py*sy,pz*s), q.setFromAxisAngle(up,ry), new THREE.Vector3(sx*s,h*sy,sz*s));
+        mesh.setMatrixAt(n, part.premultiply(base));
+        mesh.setColorAt(n++, color.setHex(rgb, THREE.SRGBColorSpace));
+      }
+    }
+    out.add(mesh);
+  }
+  return out;
+};
 const draw = () => {
   if (!scene) return;
   if (group) { scene.remove(group); disposeTree(group); }
@@ -1763,6 +1793,10 @@ const draw = () => {
   markers(world.islands.flatMap(i => i.buildings),0xff3df0,8,8);
   spawnGroup.visible = showSpawns;
   group.add(spawnGroup);
+  const showBuildings = buildingGroup ? buildingGroup.visible : true;
+  buildingGroup = drawBuildings();
+  buildingGroup.visible = showBuildings;
+  group.add(buildingGroup);
   scene.add(group);
 };
 
@@ -2227,7 +2261,9 @@ $('send').onclick = async () => {
     const repo = '/repos/'+REPO, info = await github(repo);
     if (!info.permissions?.push) throw new Error('This token cannot write to '+REPO+'.');
     const branch = info.default_branch;
-    const files = [['Map/terrain.luau',source(false)],['Map/map.json',MapCore.mapData(world)]];
+    const {set, placements} = buildingPlan();
+    const map = {...JSON.parse(MapCore.mapData(world)), buildingSet: set.id, buildingPlacements: placements};
+    const files = [['Buildings/buildings.json',JSON.stringify(set)],['Map/terrain.luau',source(false)],['Map/map.json',JSON.stringify(map)]];
     tell('Uploading…');
     const tree = files.map(([path,content]) => ({path,mode:'100644',type:'blob',content}));
     for (let attempt = 0; ; attempt++) {
@@ -2238,7 +2274,7 @@ $('send').onclick = async () => {
       try { await github(repo+'/git/refs/heads/'+branch,'PATCH',{sha:next.sha}); break; }
       catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
     }
-    tell('Sent to Map/. The "Convert Map" workflow builds Map/Converted/Map.rbxm.');
+    tell('Sent to Map/ and Buildings/ ('+set.buildings.length+' designs, '+placements.length+' placed).');
   } catch (e) {
     console.error(e);
     tell(e.message || String(e));
@@ -2247,6 +2283,8 @@ $('send').onclick = async () => {
   }
 };
 $('curBtn').onclick = () => { if (currentGroup) currentGroup.visible = !currentGroup.visible; };
+$('bldBtn').onclick = () => { if (buildingGroup) buildingGroup.visible = !buildingGroup.visible; };
+addEventListener('storage', e => { if (e.key === 'mdltrace.buildings') draw(); });
 $('spawnBtn').onclick = () => { if (spawnGroup) spawnGroup.visible = !spawnGroup.visible; };
 
 build(true);

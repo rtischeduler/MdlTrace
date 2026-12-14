@@ -92,6 +92,10 @@ Each island gets spawn points, and each city foundation gets a building spawn (w
 
 City blocks vary in size and are cut into uneven lots, so foundations differ in width and depth. Each city has one base slab with thin road, paving and sidewalk layers on top, and the terrain under it stops 2 studs lower so it cannot cover the streets.
 
+## Building Generator
+
+Makes varied towers, each with walls and windows kept apart so they become two unions (`BuildingBase` and `Windows`) and the windows can be lights later. Save designs to the library to use them on the map; with an empty library the Map Generator makes its own set. The map preview draws them as simple blocks, fitted to each building lot. Exporting writes `Buildings/buildings.json` to KO-Rescript (from the map, placements go in `Map/map.json` as `buildingSet` and `buildingPlacements`: design, x, y, z, yaw, horizontal scale, height scale).
+
 ## Showa Mechagodzilla preset, Robot mode and Manual tail
 
 - **Preset: Showa Mechagodzilla** (Animate tab, Generators): applies Robot mode, a Space Beam tuning for the Atomic Breath button, Finger Missiles settings, a bent-up tail and leg jiggle.
