@@ -442,7 +442,12 @@ const MapCore = (() => {
     });
     if (kaiju) addKaiju(world, r, cfg.edits || {}, cfg.autoCities !== false); else addShapes(world);
     addVolcanoes(world, cfg.volcanoes || []);
-    if (!kaiju) world.islands.forEach((isl, i) => { if (isl.city) { isl.city = 0; shapedCity(world, r, i); } });
+    if (!kaiju) {
+      const plans = [], peaks = [];
+      world.islands.forEach((isl, i) => { if (isl.city) { isl.city = 0; plans.push([i, planCity(world, r, i, peaks)]); } });
+      addVolcanoes(world, peaks);
+      for (const [i, zones] of plans) for (const zone of zones) shapedCity(world, r, i, zone);
+    }
     const clear = (x, z, pad) => world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.45 + pad);
     const spot = pad => {
       let x = 0, z = 0;
@@ -499,6 +504,7 @@ const MapCore = (() => {
     addSpawns(world, cfg.spawns);
     if (kaiju) addBridges(world);
     const ground = sampler(world).column;
+    for (const c of world.caves) if (c[0] === c[3] && c[2] === c[5] && c[1] > c[4]) c[1] = round(Math.max(c[1], ground(c[0], c[2])[0] + 6));
     for (const a of world.arches) a[1] = round(Math.max(0, ground(a[0], a[2])[0] - 6));
     addCurrents(world, cfg);
     addTrees(world, cfg);
@@ -609,14 +615,43 @@ const MapCore = (() => {
       }
     }
   };
-  const shapedCity = (world, r, index) => {
+  const planCity = (world, r, index, peaks) => {
+    const isl = world.islands[index], R = isl.r, S = world.size, turn = r() * Math.PI * 2;
+    const count = R >= 1000 ? 3 + Math.floor(r() * 2) : R >= 800 ? 3 : R >= 500 ? 2 : 1;
+    const at = (a, d) => [round(isl.x + Math.cos(a) * d * R), round(isl.z + Math.sin(a) * d * R)];
+    const ridge = (a, b, w, top) => world.ridges.push([index + 1, ...a, ...b, round(w * R), round(top)]);
+    const scale = Math.min(1, 0.45 + R / 1800);
+    const volcano = R >= 450 && (!peaks.length || r() < 0.45);
+    const mountain = (x, z, size) => {
+      if (volcano) peaks.push({ x: x / S, z: z / S, r: size * R / S, h: round(Math.max(150, Math.min(380, isl.peak + size * R * 0.6))) });
+      else ridge([x, z], [round(x + Math.cos(turn) * R * 0.08), round(z + Math.sin(turn) * R * 0.08)], size + 0.04, (170 + r() * 130) * scale);
+    };
+    if (count === 1) {
+      const [mx, mz] = at(turn + Math.PI, 0.45);
+      mountain(mx, mz, 0.24);
+      for (const side of [-1, 1]) ridge(at(turn + Math.PI + side * 0.8, 0.5), at(turn + Math.PI + side * 1.5, 0.55), 0.17, (60 + r() * 70) * scale);
+      const [x, z] = at(turn, 0.18);
+      return [{ x, z, r: 0.55 * R }];
+    }
+    mountain(isl.x, isl.z, 0.21);
+    const dist = count === 2 ? 0.48 : 0.52, rad = count === 2 ? 0.38 : count === 3 ? 0.33 : 0.29;
+    const zones = [];
+    for (let k = 0; k < count; k++) {
+      const a = turn + k * Math.PI * 2 / count, gap = a + Math.PI / count;
+      const [x, z] = at(a, dist + (r() - 0.5) * 0.06);
+      zones.push({ x, z, r: rad * R * (0.88 + r() * 0.12) });
+      ridge(at(gap, 0.24), at(gap, 0.66), 0.13, (65 + r() * 85) * scale);
+    }
+    return zones;
+  };
+  const shapedCity = (world, r, index, zone) => {
     const isl = world.islands[index], N = noise(world.seed), angle = r() * Math.PI, cos = Math.cos(angle), sin = Math.sin(angle);
-    const limit = 1 - Math.max(100, isl.r * 0.27) / isl.r, cell = 32, n = Math.ceil(isl.r * 1.4 / cell), E = n * cell;
-    const at = (u, v) => [isl.x + u * cos + v * sin, isl.z - u * sin + v * cos];
+    const limit = 1 - Math.max(80, isl.r * 0.2) / isl.r, cell = 32, n = Math.ceil(zone.r * 1.05 / cell), E = n * cell;
+    const at = (u, v) => [zone.x + u * cos + v * sin, zone.z - u * sin + v * cos];
     const field = (u, v) => {
       const [x, z] = at(u, v);
       if (world.volcanoes.some(o => Math.hypot(o[0] - x, o[1] - z) < o[2])) return -0.1;
-      return limit - shore(N, world, index, x, z);
+      return Math.min(limit - shore(N, world, index, x, z), (zone.r - Math.hypot(x - zone.x, z - zone.z)) / isl.r);
     };
     const inside = (u, v) => field(u, v) > 0;
     const parts = [];
@@ -695,14 +730,14 @@ const MapCore = (() => {
       hx = Math.max(hx, Math.abs(u) + reachOut[0]);
       hz = Math.max(hz, Math.abs(v) + reachOut[1]);
     }
-    world.cities.push({ island: index + 1, x: isl.x, z: isl.z, angle, cos, sin, hx: round(hx), hz: round(hz), limit: round(limit), roadU: [], spots, parts });
+    world.cities.push({ island: index + 1, x: zone.x, z: zone.z, zr: round(zone.r), angle, cos, sin, hx: round(hx), hz: round(hz), limit: round(limit), roadU: [], spots, parts });
     isl.city = world.cities.length;
   };
   const addVolcanoes = (world, list) => {
     const S = world.size;
     for (const v of list) {
       const x = round(v.x * S), z = round(v.z * S), R = round(v.r * S);
-      const H = round(Math.max(70, Math.min(480, R * 0.55))), cr = round(Math.max(20, R * 0.16)), depth = round(H * 0.35);
+      const H = round(v.h || Math.max(70, Math.min(480, R * 0.55))), cr = round(v.h ? Math.max(28, R * 0.2) : Math.max(20, R * 0.16)), depth = round(H * 0.35);
       const floor = round(H * Math.pow(1 - cr / R, 1.4) - depth), thick = round(depth * 0.4);
       world.volcanoes.push([x, z, R, H, cr, floor]);
       world.lava.push([x, round(floor + thick / 2), z, round(cr * 2.3), thick]);
@@ -815,7 +850,7 @@ const MapCore = (() => {
             const lot = [x - dz * off, z + dx * off, q.lot * (0.86 + r() * 0.14), q.lot * (0.86 + r() * 0.14), a];
             const shape = corners(lot, 1);
             if (lots.length > 2500 || [...shape, [lot[0], lot[1]]].some(([u, v]) => near(u, v, null, 3))) continue;
-            const inCity = c => c.limit ? shore(noise(world.seed), world, c.island - 1, lot[0], lot[1]) < c.limit + 0.03 : true;
+            const inCity = c => c.limit ? shore(noise(world.seed), world, c.island - 1, lot[0], lot[1]) < c.limit + 0.03 && Math.hypot(lot[0] - c.x, lot[1] - c.z) < c.zr + q.lot : true;
             if (fixed.some(c => inCity(c) && Math.abs(lot[0] - c.x) < c.hx + q.lot / 2 && Math.abs(lot[1] - c.z) < c.hz + q.lot / 2)) continue;
             if (lots.some(o => Math.abs(o[0][0] - lot[0]) < q.lot + 60 && Math.abs(o[0][1] - lot[1]) < q.lot + 60 && overlap(o[1], shape))) continue;
             lots.push([lot, shape]);
@@ -852,8 +887,18 @@ const MapCore = (() => {
   };
   const sampler = world => {
     const N = noise(world.seed), D = world.depth;
+    const coral = (x, z) => sm((N.fbm(x / 520 + 91, z / 520 + 37) - 0.04) / 0.12);
+    const seabed = (x, z, base) => {
+      const dunes = N.fbm(x / 260 + 3, z / 260 + 9) * 22;
+      const ridge = Math.pow(1 - Math.abs(N.vn(x / 420 + 5, z / 420 + 1) * 2 - 1), 3) * 24;
+      const mound = Math.max(0, N.vn(x / 130 + 40, z / 130 + 12) - 0.66) / 0.34 * 34;
+      let y = base + dunes + ridge + mound + N.fbm(x / 28, z / 28) * 8;
+      const patch = coral(x, z);
+      if (patch > 0) y += patch * (4 + Math.max(0, N.vn(x / 18 + 3, z / 18 + 8) - 0.45) / 0.55 * 22);
+      return Math.min(y, Math.max(-34, -D * 0.35));
+    };
     const column = (x, z) => {
-      const base = -D + N.fbm(x / 700, z / 700) * 30;
+      const flat = -D + N.fbm(x / 700, z / 700) * 30, base = seabed(x, z, flat);
       let cut = 0;
       for (const t of world.trenches) {
         const w = t.width * (1 + N.fbm(x / 160 + 50, z / 160) * 0.8);
@@ -864,7 +909,7 @@ const MapCore = (() => {
       let h = base - cut;
       for (const f of world.reefs) {
         const d = segDist(x, z, f.x1, f.z1, f.x2, f.z2);
-        if (d < f.r) h = Math.max(h, base + f.h * sm((1 - d / f.r) * 2) + N.fbm(x / 30, z / 30) * 10);
+        if (d < f.r) h = Math.max(h, flat + f.h * sm((1 - d / f.r) * 2) + N.fbm(x / 30, z / 30) * 10);
       }
       let island = -1;
       for (let i = 0; i < world.islands.length; i++) {
@@ -934,17 +979,18 @@ const MapCore = (() => {
         if (c.bridge) continue;
         const dx = x - c.x, dz = z - c.z, u = dx * c.cos - dz * c.sin, v = dx * c.sin + dz * c.cos;
         let out = Math.max(Math.abs(u) - c.hx, Math.abs(v) - c.hz, 0);
-        if (c.limit && out < 40) {
+        const far = c.zr ? 104 : 40;
+        if (c.limit && out < far) {
           if (world.volcanoes.some(o => Math.hypot(o[0] - x, o[1] - z) < o[2])) continue;
-          out = Math.max((shore(N, world, c.island - 1, x, z) - c.limit) * world.islands[c.island - 1].r, 0);
+          out = Math.max((shore(N, world, c.island - 1, x, z) - c.limit) * world.islands[c.island - 1].r, Math.hypot(dx, dz) - c.zr, 0);
         }
         if (c.path && out < 40) {
           let best = Infinity;
           for (const [ax, az, bx, bz] of c.path) best = Math.min(best, segDist(x, z, ax, az, bx, bz));
           out = Math.max(best - c.pad, 0);
         }
-        if (out < 40) {
-          const w = 1 - sm((out - 8) / 32);
+        if (out < far) {
+          const w = 1 - sm((out - 8) / (far - 8));
           h = h * (1 - w) + GROUND * w;
           if (out <= 6) paved = true;
         }
@@ -956,7 +1002,13 @@ const MapCore = (() => {
       if (paved) return M.city;
       if (island === -2) return h < 4 ? 'Glacier' : 'Snow';
       if (h < -D - 40) return M.trench;
-      if (h < -12) return N.fbm(x / 90, z / 90) > 0.08 ? M.seabedRock : M.seabed;
+      if (h < -12) {
+        if (coral(x, z) > 0.35) {
+          const k = N.vn(x / 22 + 61, z / 22 + 23);
+          return k < 0.3 ? M.seabed : k < 0.44 ? 'Limestone' : k < 0.56 ? 'Brick' : k < 0.66 ? 'Salt' : k < 0.76 ? 'Sandstone' : 'LeafyGrass';
+        }
+        return slope > 0.9 || N.fbm(x / 90, z / 90) > 0.08 ? M.seabedRock : M.seabed;
+      }
       const s = brush ? { type: BIOMES[brush], peak: 220 } : world.islands[island], n = N.fbm(x / 70, z / 70);
       if (!s) return M.seabed;
       if (s.type === "snowy") {
@@ -1117,8 +1169,23 @@ for _, run in W.paint do
 end
 local hasPaint = #W.paint > 0
 
+local function coral(x, z)
+	return sm((fbm(x / 520 + 91, z / 520 + 37) - 0.04) / 0.12)
+end
+
+local function seabed(x, z, base)
+	local dunes = fbm(x / 260 + 3, z / 260 + 9) * 22
+	local ridge = (1 - abs(vn(x / 420 + 5, z / 420 + 1) * 2 - 1)) ^ 3 * 24
+	local mound = max(0, vn(x / 130 + 40, z / 130 + 12) - 0.66) / 0.34 * 34
+	local y = base + dunes + ridge + mound + fbm(x / 28, z / 28) * 8
+	local patch = coral(x, z)
+	if patch > 0 then y += patch * (4 + max(0, vn(x / 18 + 3, z / 18 + 8) - 0.45) / 0.55 * 22) end
+	return min(y, max(-34, -D * 0.35))
+end
+
 local function column(x, z)
-	local base = -D + fbm(x / 700, z / 700) * 30
+	local flat = -D + fbm(x / 700, z / 700) * 30
+	local base = seabed(x, z, flat)
 	local cut = 0
 	for _, t in W.trenches do
 		local w = t.width * (1 + fbm(x / 160 + 50, z / 160) * 0.8)
@@ -1131,7 +1198,7 @@ local function column(x, z)
 	local h = base - cut
 	for _, f in W.reefs do
 		local d = segDist(x, z, f.x1, f.z1, f.x2, f.z2)
-		if d < f.r then h = max(h, base + f.h * sm((1 - d / f.r) * 2) + fbm(x / 30, z / 30) * 10) end
+		if d < f.r then h = max(h, flat + f.h * sm((1 - d / f.r) * 2) + fbm(x / 30, z / 30) * 10) end
 	end
 	local island = 0
 	for i, s in W.islands do
@@ -1221,7 +1288,8 @@ local function column(x, z)
 		local dx, dz = x - c.x, z - c.z
 		local u, v = dx * c.cos - dz * c.sin, dx * c.sin + dz * c.cos
 		local out = max(abs(u) - c.hx, abs(v) - c.hz, 0)
-		if c.limit and out < 40 then
+		local far = if c.zr then 104 else 40
+		if c.limit and out < far then
 			local blocked = false
 			for _, o in W.volcanoes do
 				if sqrt((x - o[1]) ^ 2 + (z - o[2]) ^ 2) < o[3] then blocked = true end
@@ -1230,15 +1298,15 @@ local function column(x, z)
 			local s, i = W.islands[c.island], c.island - 1
 			local scale = s.r * 0.45
 			local q = reach(s, x - s.x, z - s.z) / (1 + fbm(x / scale + i * 17.3, z / scale) * 0.5 + fbm(x / (scale * 0.22) + 5.5, z / (scale * 0.22) + i * 3.1) * 0.24)
-			out = max((q - c.limit) * s.r, 0)
+			out = max((q - c.limit) * s.r, sqrt(dx * dx + dz * dz) - c.zr, 0)
 		end
 		if c.path and out < 40 then
 			local best = math.huge
 			for _, g in c.path do best = min(best, segDist(x, z, g[1], g[2], g[3], g[4])) end
 			out = max(best - c.pad, 0)
 		end
-		if out < 40 then
-			local w = 1 - sm((out - 8) / 32)
+		if out < far then
+			local w = 1 - sm((out - 8) / (far - 8))
 			h = h * (1 - w) + (CITY_Y - 2) * w
 			if out <= 6 then paved = true end
 		end
@@ -1259,7 +1327,16 @@ local function material(x, z, h, slope, island, paved, brush)
 	end
 	if h < -D - 40 then return Mat.trench end
 	if h < -12 then
-		if fbm(x / 90, z / 90) > 0.08 then return Mat.seabedRock end
+		if coral(x, z) > 0.35 then
+			local k = vn(x / 22 + 61, z / 22 + 23)
+			if k < 0.3 then return Mat.seabed end
+			if k < 0.44 then return Enum.Material.Limestone end
+			if k < 0.56 then return Enum.Material.Brick end
+			if k < 0.66 then return Enum.Material.Salt end
+			if k < 0.76 then return Enum.Material.Sandstone end
+			return Enum.Material.LeafyGrass
+		end
+		if slope > 0.9 or fbm(x / 90, z / 90) > 0.08 then return Mat.seabedRock end
 		return Mat.seabed
 	end
 	local s = if brush > 0 then { type = BIOMES[brush], peak = 220 } else W.islands[island]
@@ -1574,7 +1651,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const $ = id => document.getElementById(id);
-const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
+const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Brick:'#b0605a',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
 const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','iceWidth','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
@@ -1691,8 +1768,23 @@ const draw = () => {
     color.toArray(cols,i*3);
   }
   geo.setAttribute('color',new THREE.BufferAttribute(cols,3));
+  const ground = new THREE.MeshLambertMaterial({vertexColors:true});
+  for (const [vx,vz,,,cr,floor] of world.volcanoes) {
+    const half = cr*1.8+step*1.5, cuts = Math.min(72,Math.ceil(half*2/5));
+    const fine = new THREE.PlaneGeometry(half*2,half*2,cuts,cuts).rotateX(-Math.PI/2).translate(vx,0,vz), at = fine.attributes.position;
+    const tint = new Float32Array(at.count*3);
+    for (let i = 0; i < at.count; i++) {
+      const x = at.getX(i), z = at.getZ(i), [h,isl,paved,brush] = column(x,z);
+      at.setY(i,h+0.5);
+      color.set(MATERIALS[material(x,z,h,0,isl,paved,brush)]).toArray(tint,i*3);
+    }
+    fine.setAttribute('color',new THREE.BufferAttribute(tint,3));
+    fine.computeVertexNormals();
+    group.add(new THREE.Mesh(fine,ground));
+    for (let i = 0; i < pos.count; i++) if (Math.hypot(pos.getX(i)-vx,pos.getZ(i)-vz) < cr*1.8) pos.setY(i,Math.min(pos.getY(i),floor-8));
+  }
   geo.computeVertexNormals();
-  group.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true})));
+  group.add(new THREE.Mesh(geo,ground));
   for (const [x,y,z,width,thick] of world.lava) {
     const pool = new THREE.Mesh(new THREE.CylinderGeometry(width/2,width/2,thick,28),new THREE.MeshBasicMaterial({color:0xff7814}));
     pool.position.set(x,y,z);
