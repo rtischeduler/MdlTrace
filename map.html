@@ -106,12 +106,22 @@ canvas{display:block}
   <main id="view">
     <div id="tools"><button id="edOpen" class="primary" type="button">2D Editor</button><button id="camAll" type="button">Whole map</button><button id="camTop" type="button">Top</button><button id="camCity" type="button">Next city</button><button id="waterBtn" type="button">Water on/off</button><button id="caveBtn" type="button">Caves on/off</button><button id="spawnBtn" type="button">Spawns on/off</button><button id="curBtn" type="button">Currents on/off</button></div>
     <div id="ed">
-      <div class="row" id="edTools"><button type="button" data-tool="move" class="on">Move / resize</button><button type="button" data-tool="auto">Auto terrain pen</button><button type="button" data-tool="draw">Draw land</button><button type="button" data-tool="mountain">Mountain pen</button><button type="button" data-tool="water">Water pen</button><button type="button" data-tool="erase">Eraser</button></div>
+      <div class="row" id="edTools"><button type="button" data-tool="move" class="on">Move / resize</button><button type="button" data-tool="auto">Auto terrain pen</button><button type="button" data-tool="draw">Draw land</button><button type="button" data-tool="mountain">Mountain pen</button><button type="button" data-tool="water">Water pen</button><button type="button" data-tool="erase">Eraser</button><button type="button" data-tool="volcano">Volcano</button><button type="button" data-tool="city">City roads</button></div>
       <div class="row">
         <label>Size<input id="edSize" type="range" min="40" max="800" step="10" value="220"><span id="edSizeText" class="note"></span></label>
         <label>Height<input id="edHeight" type="range" min="6" max="320" step="2" value="50"><span id="edHeightText" class="note"></span></label>
         <label>Biome<select id="edBiome"></select></label>
         <button id="edUndo" type="button">Undo</button><button id="edClear" type="button">Clear drawing</button><button id="edReset" type="button">Reset islands</button><button id="edClose" class="primary" type="button">Done (3D view)</button>
+      </div>
+      <div class="row" id="edVolcano" hidden><button id="edDelete" type="button">Delete selected volcano</button><span class="note">Click to add at the current Size. Drag to move; square handle or scroll to resize.</span></div>
+      <div class="row" id="edCity" hidden>
+        <label>Road width<input id="edRoad" type="range" min="8" max="28" step="2" value="14"></label>
+        <label>Lot size<input id="edLot" type="range" min="16" max="56" step="2" value="28"></label>
+        <label>Rows<select id="edRows"><option>1</option><option selected>2</option><option>3</option></select></label>
+        <label>Side streets<select id="edSide"><option value="0">None</option><option value="240">Few</option><option value="150" selected>Normal</option><option value="100">Many</option></select></label>
+        <label>Auto cities<input id="autoCities" type="checkbox" checked></label>
+        <button id="edFinish" class="primary" type="button">Finish city</button><button id="edRemoveCity" type="button">Remove last city</button>
+        <span class="note">Click points along the main road, then Finish. Click near an existing road to connect to it.</span>
       </div>
       <div class="note">Move: drag an island; drag its square handle or scroll over it to resize. Pens: drag on the map.</div>
       <div id="edWrap"><canvas id="edCanvas" width="800" height="800"></canvas></div>
@@ -378,8 +388,8 @@ const MapCore = (() => {
       for (let attempt = 0; attempt < want * 40 && picked.length < want; attempt++) {
         const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r;
         const x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
-        const [h, island, paved] = column(x, z);
-        if (island !== i || paved || h < (kind === 2 ? 3 : 8)) continue;
+        const [h, island, paved, brush] = column(x, z);
+        if (island !== i || paved || brush || h < (kind === 2 ? 3 : 8)) continue;
         const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
         if (slope > 0.8 || picked.some(p => Math.hypot(p[2] - x, p[4] - z) < 18) || isl.spawns.some(p => Math.hypot(p[0] - x, p[2] - z) < 16)) continue;
         picked.push([kind, i + 1, round(x), round(h), round(z), round(r() * Math.PI * 2), round(0.8 + r() * 0.4)]);
@@ -390,7 +400,7 @@ const MapCore = (() => {
   const generate = cfg => {
     const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
     const S = cfg.size, half = S / 2, D = cfg.depth;
-    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), trenches: [], reefs: [], caves: [], ice: cfg.layout === "kaiju" ? 0 : Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
+    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), volcanoes: [], lava: [], trenches: [], reefs: [], caves: [], ice: cfg.layout === "kaiju" ? 0 : Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
     const kaiju = cfg.layout === "kaiju";
     const radii = [];
     for (let i = 0; i < (kaiju ? 0 : cfg.islands); i++) radii.push(cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
@@ -414,8 +424,8 @@ const MapCore = (() => {
       isl.scale = e ? e.s : 1;
       if (e) Object.assign(isl, { x: e.x * S, z: e.z * S, r: isl.r * e.s });
     });
-    const eligible = world.islands.filter(i => !kaiju && i.base >= 360);
-    let cityCount = !kaiju && cfg.cityPct > 0 ? Math.max(1, Math.round(eligible.length * cfg.cityPct / 100)) : 0;
+    const eligible = world.islands.filter(i => !kaiju && cfg.autoCities !== false && i.base >= 360);
+    let cityCount = !kaiju && cfg.autoCities !== false && cfg.cityPct > 0 ? Math.max(1, Math.round(eligible.length * cfg.cityPct / 100)) : 0;
     cityCount = Math.min(cityCount, eligible.length);
     if (cfg.cityPct < 100 && cityCount === world.islands.length && cityCount > 1) cityCount--;
     const chosen = new Set();
@@ -436,7 +446,7 @@ const MapCore = (() => {
         isl.city = world.cities.length;
       }
     });
-    if (kaiju) addKaiju(world, r, cfg.edits || {}); else addShapes(world);
+    if (kaiju) addKaiju(world, r, cfg.edits || {}, cfg.autoCities !== false); else addShapes(world);
     const clear = (x, z, pad) => world.islands.every(o => Math.hypot(o.x - x, o.z - z) > o.r * 1.45 + pad);
     const spot = pad => {
       let x = 0, z = 0;
@@ -489,6 +499,8 @@ const MapCore = (() => {
       cap(mx, -48, mz, isl.x + Math.cos(b) * far, -44, isl.z + Math.sin(b) * far, between(15, 19));
       cap(mx - 24, -46, mz, mx + 24, -46, mz, 30);
     }
+    addVolcanoes(world, cfg.volcanoes || []);
+    addRoads(world, cfg.roads || []);
     addSpawns(world, cfg.spawns);
     if (kaiju) addBridges(world);
     const ground = sampler(world).column;
@@ -545,7 +557,7 @@ const MapCore = (() => {
     { name: "Isle de Mara", x: -0.34, z: -0.19, r: 0.07, type: "forest", peak: 100,
       spine: [[-0.45, -0.4, 0.34], [0, 0.05, 0.52], [0.5, 0.3, 0.32]] }
   ];
-  const addKaiju = (world, r, edits) => {
+  const addKaiju = (world, r, edits, autoCities) => {
     const S = world.size;
     for (const k of KAIJU) {
       const e = edits[k.name], scale = e ? e.s : 1;
@@ -559,7 +571,7 @@ const MapCore = (() => {
         const size = R / 1147;
         world.arches.push([round(x + px * R), 12, round(z + pz * R), a, round(95 * size), round(24 * size), 1.25]);
       }
-      for (const [px, pz, bx, bz] of k.cities || []) addCity(world, r, index, x + px * R, z + pz * R, bx * R, bz * R);
+      for (const [px, pz, bx, bz] of (autoCities && k.cities) || []) addCity(world, r, index, x + px * R, z + pz * R, bx * R, bz * R);
     }
   };
   const addBridges = world => {
@@ -577,6 +589,134 @@ const MapCore = (() => {
         for (let u = -half + 50; u < half - 30; u += 90) parts.push([7, round(u), 0, 10, 14, low, -2]);
         world.cities.push({ island: index + 1, bridge: true, x: Math.round((a + b) / 2), z, angle: 0, cos: 1, sin: 0, hx: round(half), hz: 14, roadU: [], parts });
       }
+    });
+  };
+  const addVolcanoes = (world, list) => {
+    const S = world.size;
+    for (const v of list) {
+      const x = round(v.x * S), z = round(v.z * S), R = round(v.r * S);
+      const H = round(Math.max(70, Math.min(480, R * 0.55))), cr = round(Math.max(20, R * 0.16)), depth = round(H * 0.35);
+      const floor = round(H * Math.pow(1 - cr / R, 1.4) - depth), thick = round(depth * 0.4);
+      world.volcanoes.push([x, z, R, H, cr, floor]);
+      world.lava.push([x, round(floor + thick / 2), z, round(cr * 2.3), thick]);
+    }
+  };
+  const smooth = (pts, before, after) => {
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const b = pts[i], c = pts[i + 1];
+      const a = pts[i - 1] || before || [b[0] * 2 - c[0], b[1] * 2 - c[1]], d = pts[i + 2] || after || [c[0] * 2 - b[0], c[1] * 2 - b[1]];
+      const n = Math.max(1, Math.ceil(Math.hypot(c[0] - b[0], c[1] - b[1]) / 8));
+      for (let k = 0; k < n; k++) {
+        const t = k / n;
+        out.push([0, 1].map(j => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t)));
+      }
+    }
+    out.push(pts[pts.length - 1]);
+    return out;
+  };
+  const corners = ([x, z, w, d, a], grow = 0) => {
+    const cos = Math.cos(a), sin = Math.sin(a), hw = w / 2 + grow, hd = d / 2 + grow;
+    return [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [x + u * cos + v * sin, z - u * sin + v * cos]);
+  };
+  const overlap = (p, q) => {
+    for (const poly of [p, q]) for (let i = 0; i < 2; i++) {
+      const ax = poly[i + 1][0] - poly[i][0], az = poly[i + 1][1] - poly[i][1];
+      const range = list => list.reduce((r, [x, z]) => [Math.min(r[0], x * ax + z * az), Math.max(r[1], x * ax + z * az)], [Infinity, -Infinity]);
+      const a = range(p), b = range(q);
+      if (a[1] < b[0] || b[1] < a[0]) return false;
+    }
+    return true;
+  };
+  const addRoads = (world, roads) => {
+    const S = world.size, streets = [], groups = [], fixed = world.cities.slice();
+    const heading = (line, i) => {
+      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    };
+    const near = (x, z, skip, extra) => streets.some(s => {
+      if (s === skip || x < s.box[0] - 60 || x > s.box[2] + 60 || z < s.box[1] - 60 || z > s.box[3] + 60) return false;
+      for (let i = 0; i < s.line.length - 1; i++) if (segDist(x, z, ...s.line[i], ...s.line[i + 1]) < s.w / 2 + extra) return true;
+      return false;
+    });
+    const street = (line, w) => {
+      const xs = line.map(p => p[0]), zs = line.map(p => p[1]);
+      const item = { line, w, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)], index: streets.length };
+      streets.push(item);
+      return item;
+    };
+    const ends = roads.filter(q => q.pts.length > 1).map(q => ({ ...q, at: q.pts.map(([x, z]) => [x * S, z * S]) }));
+    const beyond = (self, point) => {
+      for (const o of ends) {
+        if (o === self) continue;
+        const n = o.at.length;
+        if (Math.hypot(o.at[0][0] - point[0], o.at[0][1] - point[1]) < 1) return o.at[1];
+        if (Math.hypot(o.at[n - 1][0] - point[0], o.at[n - 1][1] - point[1]) < 1) return o.at[n - 2];
+      }
+      return null;
+    };
+    for (const q of ends) {
+      const main = street(smooth(q.at, beyond(q, q.at[0]), beyond(q, q.at[q.at.length - 1])), q.w), group = { q, list: [main] };
+      groups.push(group);
+      if (!q.side) continue;
+      const reach = q.w / 2 + 8 + q.rows * (q.lot + 4) + 10;
+      let run = q.side / 2;
+      for (let i = 1; i < main.line.length; i++) {
+        run += Math.hypot(main.line[i][0] - main.line[i - 1][0], main.line[i][1] - main.line[i - 1][1]);
+        if (run < q.side) continue;
+        run = 0;
+        const [x, z] = main.line[i], [dx, dz] = heading(main.line, i), line = [];
+        const n = Math.ceil(reach / 8);
+        for (let k = -n; k <= n; k++) line.push([x - dz * reach * k / n, z + dx * reach * k / n]);
+        group.list.push(street(line, Math.max(8, q.w - 4)));
+      }
+    }
+    const lots = [];
+    groups.forEach(({ q, list }, g) => {
+      const r = rng(world.seed * 31 + g * 7 + 9), pad = q.w / 2 + 8 + q.rows * (q.lot + 4);
+      const all = list.flatMap(s => s.line), xs = all.map(p => p[0]), zs = all.map(p => p[1]);
+      const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
+      const cx = round((x0 + x1) / 2), cz = round((z0 + z1) / 2), parts = [], path = [];
+      const add = (kind, x, z, w, d, lo, hi, a) => parts.push([kind, round(x - cx), round(z - cz), round(w), round(d), lo, round(hi), Math.round(a * 10000) / 10000]);
+      for (const s of list) {
+        const lift = (s.index % 6) * 0.02;
+        for (let i = 0; i < s.line.length - 1; i++) {
+          const [ax, az] = s.line[i], [bx, bz] = s.line[i + 1], len = Math.hypot(bx - ax, bz - az), a = Math.atan2(az - bz, bx - ax);
+          if (len < 0.01) continue;
+          const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+          add(1, mx, mz, len + 1.2, s.w, -6, 0.4 + lift + (i % 2) * 0.01, a);
+          if (i % 2 === 0 && !near(mx, mz, s, 4)) add(2, mx, mz, len * 0.7, 0.5, 0.4, 0.6 + lift, a);
+          for (const side of [-1, 1]) {
+            const off = side * (s.w / 2 + 1.5), h1 = heading(s.line, i), h2 = heading(s.line, i + 1);
+            const px = ax - h1[1] * off, pz = az + h1[0] * off, qx = bx - h2[1] * off, qz = bz + h2[0] * off;
+            const sx = (px + qx) / 2, sz = (pz + qz) / 2;
+            if (!near(sx, sz, s, 2)) add(3, sx, sz, Math.hypot(qx - px, qz - pz) + 0.6, 3, -6, 0.8 + lift + (i % 2) * 0.01, Math.atan2(pz - qz, qx - px));
+          }
+        }
+        for (let i = 0; i < s.line.length - 1; i += 3) path.push([...s.line[i], ...s.line[Math.min(i + 3, s.line.length - 1)]].map(round));
+      }
+      for (const s of list) {
+        let run = q.lot;
+        for (let i = 1; i < s.line.length; i++) {
+          run += Math.hypot(s.line[i][0] - s.line[i - 1][0], s.line[i][1] - s.line[i - 1][1]);
+          if (run < q.lot + 4) continue;
+          run = 0;
+          const [x, z] = s.line[i], [dx, dz] = heading(s.line, i), a = Math.atan2(-dz, dx);
+          for (const side of [-1, 1]) for (let row = 0; row < q.rows; row++) {
+            const off = side * (s.w / 2 + 5 + q.lot / 2 + row * (q.lot + 4));
+            const lot = [x - dz * off, z + dx * off, q.lot * (0.7 + r() * 0.3), q.lot * (0.7 + r() * 0.3), a];
+            const shape = corners(lot, 1);
+            if (lots.length > 2500 || [...shape, [lot[0], lot[1]]].some(([u, v]) => near(u, v, null, 3))) continue;
+            if (fixed.some(c => Math.abs(lot[0] - c.x) < c.hx + q.lot / 2 && Math.abs(lot[1] - c.z) < c.hz + q.lot / 2)) continue;
+            if (lots.some(o => Math.abs(o[0][0] - lot[0]) < q.lot + 60 && Math.abs(o[0][1] - lot[1]) < q.lot + 60 && overlap(o[1], shape))) continue;
+            lots.push([lot, shape]);
+            add(6 + Math.floor(r() * 3), lot[0], lot[1], lot[2], lot[3], -6, 1.8, a);
+          }
+        }
+      }
+      let island = world.islands.findIndex(s => Math.hypot(s.x - q.at[0][0], s.z - q.at[0][1]) < s.r);
+      if (island < 0) island = world.islands.reduce((best, s, i) => Math.hypot(s.x - cx, s.z - cz) < Math.hypot(world.islands[best].x - cx, world.islands[best].z - cz) ? i : best, 0);
+      world.cities.push({ island: island + 1, x: cx, z: cz, angle: 0, cos: 1, sin: 0, hx: round((x1 - x0) / 2), hz: round((z1 - z0) / 2), pad: round(pad), path, roadU: [], parts });
     });
   };
   // Distance from an island's middle line, as a fraction of its width there.
@@ -672,11 +812,24 @@ const MapCore = (() => {
         h = h * (1 - weight) + sum;
         if (weight < 0.5) brush = 0;
       }
+      for (const [vx, vz, R, H, cr, floor] of world.volcanoes) {
+        const d = Math.hypot(x - vx, z - vz);
+        if (d >= R * 1.3) continue;
+        let y = d < R ? H * Math.pow(1 - d / R, 1.4) : -D * sm((d - R) / (R * 0.3));
+        if (d < R) y += N.fbm(x / 45, z / 45) * H * 0.22 * sm((d - cr) / cr) * (1 - d / R);
+        if (y > h) { h = y; if (d < R * 0.95) brush = 5; }
+        if (d < cr * 1.4) { h = floor + (h - floor) * sm((d - cr) / (cr * 0.4)); brush = 5; }
+      }
       let paved = false;
       for (const c of world.cities) {
         if (c.bridge) continue;
         const dx = x - c.x, dz = z - c.z, u = dx * c.cos - dz * c.sin, v = dx * c.sin + dz * c.cos;
-        const out = Math.max(Math.abs(u) - c.hx, Math.abs(v) - c.hz, 0);
+        let out = Math.max(Math.abs(u) - c.hx, Math.abs(v) - c.hz, 0);
+        if (c.path && out < 40) {
+          let best = Infinity;
+          for (const [ax, az, bx, bz] of c.path) best = Math.min(best, segDist(x, z, ax, az, bx, bz));
+          out = Math.max(best - c.pad, 0);
+        }
         if (out < 40) {
           const w = 1 - sm((out - 8) / 32);
           h = h * (1 - w) + GROUND * w;
@@ -716,7 +869,7 @@ const MapCore = (() => {
         const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r * 0.85;
         const x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
         const [h, island, paved] = column(x, z);
-        if (island !== index || paved || h < 8) continue;
+        if (island !== index || paved || h < 8 || world.volcanoes.some(v => Math.hypot(v[0] - x, v[1] - z) < v[2] * 0.5)) continue;
         const slope = Math.max(Math.abs(column(x + 8, z)[0] - column(x - 8, z)[0]), Math.abs(column(x, z + 8)[0] - column(x, z - 8)[0])) / 16;
         const spread = isl.r * (attempt < 900 ? 0.3 : 0.1);
         if (slope > 0.7 || picked.some(p => Math.hypot(p[0] - x, p[2] - z) < spread)) continue;
@@ -728,7 +881,7 @@ const MapCore = (() => {
     for (const c of world.cities) {
       const isl = world.islands[c.island - 1];
       const put = (u, v, top) => [round(c.x + u * c.cos + v * c.sin), round(CITY_Y + top), round(c.z - u * c.sin + v * c.cos)];
-      for (const [k, u, v, w, d, , hi] of c.parts) if (k >= 6 && k <= 8) isl.buildings.push([...put(u, v, hi + 0.5), round(w), round(d), c.angle]);
+      for (const [k, u, v, w, d, , hi, rot = 0] of c.parts) if (k >= 6 && k <= 8) isl.buildings.push([...put(u, v, hi + 0.5), round(w), round(d), c.angle + rot]);
       for (let i = 0; i < c.roadU.length && !isl.noSpawn && isl.spawns.length < Math.max(2, Math.min(limit, 4)); i++) isl.spawns.push(put(c.roadU[i], c.hz - ROAD / 2, 2.5));
     }
   };
@@ -760,6 +913,7 @@ const MapCore = (() => {
     styles: STYLES,
     currents: world.currents,
     trees: world.trees,
+    lava: world.lava,
     treeKinds: TREES,
     treeHeight: world.treeHeight,
     cities: world.cities.map(c => ({ island: c.island, x: c.x, z: c.z, angle: c.angle, parts: c.parts })),
@@ -847,7 +1001,7 @@ local Paint = {}
 for _, run in W.paint do
 	for n = 2, #run do Paint[run[1] + n - 2] = run[n] end
 end
-local hasPaint = next(Paint) ~= nil
+local hasPaint = #W.paint > 0
 
 local function column(x, z)
 	local base = -D + fbm(x / 700, z / 700) * 30
@@ -932,12 +1086,32 @@ local function column(x, z)
 		h = h * (1 - weight) + sum
 		if weight < 0.5 then brush = 0 end
 	end
+	for _, o in W.volcanoes do
+		local R, H, cr, bottom = o[3], o[4], o[5], o[6]
+		local d = sqrt((x - o[1]) ^ 2 + (z - o[2]) ^ 2)
+		if d >= R * 1.3 then continue end
+		local y = if d < R then H * (1 - d / R) ^ 1.4 else -D * sm((d - R) / (R * 0.3))
+		if d < R then y += fbm(x / 45, z / 45) * H * 0.22 * sm((d - cr) / cr) * (1 - d / R) end
+		if y > h then
+			h = y
+			if d < R * 0.95 then brush = 5 end
+		end
+		if d < cr * 1.4 then
+			h = bottom + (h - bottom) * sm((d - cr) / (cr * 0.4))
+			brush = 5
+		end
+	end
 	local paved = false
 	for _, c in W.cities do
 		if c.bridge then continue end
 		local dx, dz = x - c.x, z - c.z
 		local u, v = dx * c.cos - dz * c.sin, dx * c.sin + dz * c.cos
 		local out = max(abs(u) - c.hx, abs(v) - c.hz, 0)
+		if c.path and out < 40 then
+			local best = math.huge
+			for _, g in c.path do best = min(best, segDist(x, z, g[1], g[2], g[3], g[4])) end
+			out = max(best - c.pad, 0)
+		end
 		if out < 40 then
 			local w = 1 - sm((out - 8) / 32)
 			h = h * (1 - w) + (CITY_Y - 2) * w
@@ -1198,7 +1372,7 @@ local function buildObjects()
 			part.Name = style[1]
 			part.Anchored = true
 			part.Size = Vector3.new(p[4], p[7] - p[6], p[5])
-			part.CFrame = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3])
+			part.CFrame = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3]) * CFrame.Angles(0, p[8] or 0, 0)
 			part.Material = Enum.Material[style[2]]
 			part.Color = Color3.fromRGB(style[3], style[4], style[5])
 			part.TopSurface = Enum.SurfaceType.Smooth
@@ -1206,6 +1380,18 @@ local function buildObjects()
 			part.Parent = city
 			if count % 500 == 0 then task.wait() end
 		end
+	end
+	local volcanoes = newFolder("Volcanoes", root)
+	for index, v in W.lava do
+		local part = Instance.new("Part")
+		part.Name = "Lava" .. index
+		part.Shape = Enum.PartType.Cylinder
+		part.Anchored = true
+		part.Size = Vector3.new(v[5], v[4], v[4])
+		part.CFrame = CFrame.new(v[1], v[2], v[3]) * CFrame.Angles(0, 0, math.pi / 2)
+		part.Material = Enum.Material.Neon
+		part.Color = Color3.fromRGB(255, 120, 20)
+		part.Parent = volcanoes
 	end
 	local spawns = newFolder("SpawnPoints", root)
 	local buildings = newFolder("BuildingSpawns", root)
@@ -1264,7 +1450,7 @@ const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
-const FIELDS = ['layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','iceWidth','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
+const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','biome','trenches','trenchDepth','caves','reefs','tunnels','iceWidth','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 
@@ -1286,7 +1472,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {...editState($('layout').value,$('seed').value),layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,iceWidth:num('iceWidth',0,1500),currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,iceWidth:num('iceWidth',0,1500),currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
@@ -1351,6 +1537,11 @@ const draw = () => {
   geo.setAttribute('color',new THREE.BufferAttribute(cols,3));
   geo.computeVertexNormals();
   group.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true})));
+  for (const [x,y,z,width,thick] of world.lava) {
+    const pool = new THREE.Mesh(new THREE.CylinderGeometry(width/2,width/2,thick,28),new THREE.MeshBasicMaterial({color:0xff7814}));
+    pool.position.set(x,y,z);
+    group.add(pool);
+  }
   const {noise} = MapCore.sampler(world);
   for (const [x,y,z,angle,A,tube,sy] of world.arches) {
     const g = new THREE.TorusGeometry(A,tube,14,40,Math.PI), p = g.attributes.position, tint = new Float32Array(p.count*3);
@@ -1375,9 +1566,9 @@ const draw = () => {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial(),count);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0,1,0), p = new THREE.Vector3(), s = new THREE.Vector3();
     let n = 0;
-    for (const c of world.cities) for (const [k,u,v,w,d,lo,hi] of c.parts) {
+    for (const c of world.cities) for (const [k,u,v,w,d,lo,hi,rot=0] of c.parts) {
       p.set(c.x+u*c.cos+v*c.sin,MapCore.CITY_Y+(lo+hi)/2,c.z-u*c.sin+v*c.cos);
-      q.setFromAxisAngle(up,c.angle);
+      q.setFromAxisAngle(up,c.angle+rot);
       mesh.setMatrixAt(n,m.compose(p,q,s.set(w,hi-lo,d)));
       mesh.setColorAt(n,color.set(PART_COLORS[k-1]));
       n++;
@@ -1468,7 +1659,7 @@ function editState(layout,seed) {
     paints[key] = new Map();
     for (const [start,...codes] of stored.paint) codes.forEach((c,i) => paints[key].set(start+i,c));
   }
-  return {edits:stored.islands,paint:paints[key]};
+  return {edits:stored.islands,paint:paints[key],volcanoes:stored.volcanoes ||= [],roads:stored.roads ||= []};
 }
 const persistEdits = () => {
   const key = editKey($('layout').value,$('seed').value);
@@ -1518,9 +1709,13 @@ const show = () => {
     pen.save();
     pen.translate(toView(c.x),toView(c.z));
     pen.rotate(-c.angle);
-    for (const [kind,u,v,w,d] of c.parts) {
+    for (const [kind,u,v,w,d,,,rot=0] of c.parts) {
+      pen.save();
+      pen.translate(u*k,v*k);
+      pen.rotate(-rot);
       pen.fillStyle = '#'+PART_COLORS[kind-1].toString(16).padStart(6,'0');
-      pen.fillRect((u-w/2)*k,(v-d/2)*k,Math.max(0.6,w*k),Math.max(0.6,d*k));
+      pen.fillRect(-w*k/2,-d*k/2,Math.max(0.6,w*k),Math.max(0.6,d*k));
+      pen.restore();
     }
     pen.restore();
   }
@@ -1532,7 +1727,31 @@ const show = () => {
     pen.lineTo(toView(x+Math.cos(angle)*A),toView(z+Math.sin(angle)*A));
     pen.stroke();
   }
-  if (tool === 'move') {
+  for (const [x,,z,width] of world.lava) {
+    pen.fillStyle = '#ff7814';
+    pen.beginPath(); pen.arc(toView(x),toView(z),Math.max(2,width/2*k),0,Math.PI*2); pen.fill();
+  }
+  if (tool === 'volcano') {
+    editState($('layout').value,$('seed').value).volcanoes.forEach((v,i) => {
+      const now = drag && drag.volcano === i ? drag.now : {x:v.x*world.size,z:v.z*world.size,r:v.r*world.size};
+      pen.lineWidth = 1.5;
+      pen.strokeStyle = i === selected ? '#c4ff4d' : '#ffffff';
+      pen.beginPath(); pen.arc(toView(now.x),toView(now.z),now.r*k,0,Math.PI*2); pen.stroke();
+      const [hx,hz] = handle(now);
+      pen.fillStyle = '#c4ff4d';
+      pen.fillRect(hx-6,hz-6,12,12);
+    });
+  } else if (tool === 'city') {
+    if (pending.length) {
+      const S = world.size, line = pending.map(p => [toView(p[0]*S),toView(p[1]*S)]);
+      pen.strokeStyle = '#c4ff4d';
+      pen.lineWidth = Math.max(3,Number($('edRoad').value)*k);
+      pen.lineJoin = pen.lineCap = 'round';
+      pen.beginPath(); pen.moveTo(...line[0]); line.slice(1).forEach(p => pen.lineTo(...p)); pen.stroke();
+      pen.fillStyle = '#ffffff';
+      for (const [px,pz] of line) pen.fillRect(px-4,pz-4,8,8);
+    }
+  } else if (tool === 'move') {
     pen.font = '13px system-ui';
     pen.textAlign = 'center';
     for (const isl of world.islands) {
@@ -1631,10 +1850,47 @@ const commit = (isl,x,z,r) => {
   regenerate();
 };
 
+let selected = -1;
+const pending = [];
+const volcanoList = () => editState($('layout').value,$('seed').value).volcanoes;
+const clampRadius = r => Math.max(world.size*0.015,Math.min(world.size*0.2,r));
+const volcanoCommit = (i,now) => {
+  Object.assign(volcanoList()[i],{x:now.x/world.size,z:now.z/world.size,r:now.r/world.size});
+  persistEdits();
+  regenerate();
+};
+const volcanoAt = (x,z) => volcanoList().findIndex(v => Math.hypot(v.x*world.size-x,v.z*world.size-z) < v.r*world.size);
+const snapPoint = (x,z) => {
+  const S = world.size, grab = S/VIEW*14;
+  const roads = editState($('layout').value,$('seed').value).roads;
+  let best = null, dist = grab;
+  for (const road of roads) for (const [px,pz] of road.pts) {
+    const d = Math.hypot(px*S-x,pz*S-z);
+    if (d < dist) { dist = d; best = [px,pz]; }
+  }
+  return best || [x/S,z/S];
+};
+
 canvas.onpointerdown = e => {
   canvas.setPointerCapture(e.pointerId);
   const [x,z] = spot(e);
-  if (tool === 'move') {
+  if (tool === 'city') {
+    pending.push(snapPoint(x,z));
+  } else if (tool === 'volcano') {
+    const list = volcanoList(), S = world.size;
+    let i = list.findIndex(v => { const [hx,hz] = handle({x:v.x*S,z:v.z*S,r:v.r*S}); return Math.hypot(toView(x)-hx,toView(z)-hz) < 16; }), mode = 'size';
+    if (i < 0) { i = volcanoAt(x,z); mode = 'move'; }
+    if (i < 0) {
+      list.push({x:x/S,z:z/S,r:clampRadius(Number($('edSize').value))/S});
+      selected = list.length-1;
+      persistEdits();
+      regenerate();
+    } else {
+      selected = i;
+      const v = list[i];
+      drag = {volcano:i,mode,x,z,was:{x:v.x*S,z:v.z*S,r:v.r*S},now:{x:v.x*S,z:v.z*S,r:v.r*S}};
+    }
+  } else if (tool === 'move') {
     const grab = world.size/VIEW*16;
     let isl = world.islands.find(i => { const [hx,hz] = handle(i); return Math.hypot(toView(x)-hx,toView(z)-hz) < 16; }), mode = 'size';
     if (!isl) { isl = islandAt(x,z); mode = 'move'; }
@@ -1650,7 +1906,11 @@ canvas.onpointerdown = e => {
 canvas.onpointermove = e => {
   const [x,z] = spot(e);
   hover = [x,z];
-  if (drag && drag.isl) {
+  if (drag && drag.volcano !== undefined) {
+    const {was} = drag;
+    if (drag.mode === 'move') drag.now = {x:was.x+x-drag.x,z:was.z+z-drag.z,r:was.r};
+    else drag.now = {x:was.x,z:was.z,r:clampRadius(Math.hypot(x-was.x,z-was.z)/1.018)};
+  } else if (drag && drag.isl) {
     const {isl} = drag;
     if (drag.mode === 'move') drag.now = {x:isl.x+x-drag.x,z:isl.z+z-drag.z,r:isl.r};
     else drag.now = {x:isl.x,z:isl.z,r:Math.max(80,Math.min(world.size*0.3,Math.hypot(x-isl.x,z-isl.z)/1.018))};
@@ -1662,7 +1922,10 @@ canvas.onpointermove = e => {
 canvas.onpointerup = canvas.onpointercancel = () => {
   const done = drag;
   drag = null;
-  if (done && done.isl) {
+  if (done && done.volcano !== undefined) {
+    const {was,now} = done;
+    if (now.x !== was.x || now.z !== was.z || now.r !== was.r) volcanoCommit(done.volcano,now);
+  } else if (done && done.isl) {
     const {isl,now} = done;
     if (now.x !== isl.x || now.z !== isl.z || now.r !== isl.r) commit(isl,now.x,now.z,now.r);
   } else if (done) persistEdits();
@@ -1672,6 +1935,15 @@ canvas.onpointerleave = () => { hover = null; if (!drag) show(); };
 let wheelTimer, wheeling = null;
 canvas.addEventListener('wheel',e => {
   e.preventDefault();
+  if (tool === 'volcano') {
+    const i = volcanoAt(...spot(e));
+    if (i < 0) return;
+    const v = volcanoList()[i], S = world.size;
+    selected = i;
+    volcanoCommit(i,{x:v.x*S,z:v.z*S,r:clampRadius(v.r*S*(e.deltaY < 0 ? 1.08 : 0.92))});
+    return;
+  }
+  if (tool === 'city') return;
   if (tool !== 'move') {
     $('edSize').value = Number($('edSize').value)-Math.sign(e.deltaY)*20;
     sliders();
@@ -1699,13 +1971,37 @@ const sliders = () => {
 $('edSize').oninput = $('edHeight').oninput = () => { sliders(); show(); };
 for (const button of $('edTools').children) button.onclick = () => {
   tool = button.dataset.tool;
+  $('edVolcano').hidden = tool !== 'volcano';
+  $('edCity').hidden = tool !== 'city';
   for (const other of $('edTools').children) other.classList.toggle('on',other === button);
   if (tool === 'mountain' && Number($('edHeight').value) < 120) $('edHeight').value = 200;
   if (tool === 'auto' || tool === 'draw') $('edHeight').value = Math.min(80,Number($('edHeight').value));
   sliders();
   show();
 };
+$('edDelete').onclick = () => {
+  const list = volcanoList();
+  if (!list[selected]) return;
+  list.splice(selected,1);
+  selected = -1;
+  persistEdits();
+  regenerate();
+};
+$('edFinish').onclick = () => {
+  if (pending.length < 2) { $('state').textContent = 'Click at least two road points first.'; return; }
+  editState($('layout').value,$('seed').value).roads.push({pts:pending.splice(0),w:Number($('edRoad').value),lot:Number($('edLot').value),rows:Number($('edRows').value),side:Number($('edSide').value)});
+  persistEdits();
+  regenerate();
+};
+$('edRemoveCity').onclick = () => {
+  if (!editState($('layout').value,$('seed').value).roads.pop()) return;
+  persistEdits();
+  regenerate();
+};
+$('autoCities').onchange = () => regenerate();
+$('edRoad').oninput = () => show();
 $('edUndo').onclick = () => {
+  if (tool === 'city' && pending.length) { pending.pop(); show(); return; }
   const stroke = strokes.pop();
   if (!stroke) return;
   for (const [index,code] of stroke) if (code === undefined) world.paintMap.delete(index); else world.paintMap.set(index,code);
@@ -1738,7 +2034,7 @@ $('edClose').onclick = () => {
   $('ed').classList.remove('open');
   if (stale) build(false);
 };
-for (const id of ['layout','seed','size']) $(id).addEventListener('change',() => { strokes.length = 0; if ($('ed').classList.contains('open')) regenerate(); });
+for (const id of ['layout','seed','size']) $(id).addEventListener('change',() => { strokes.length = 0; pending.length = 0; selected = -1; if ($('ed').classList.contains('open')) regenerate(); });
 
 $('generate').onclick = () => build(true);
 $('random').onclick = () => { $('seed').value = Math.floor(Math.random()*1000000); strokes.length = 0; build(true); };
