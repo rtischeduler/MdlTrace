@@ -7672,12 +7672,36 @@ function liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag = false, s
       setPose(parts);
     };
     const under = k => floorY - (lowest(samples[k]) + y) > 0.001 * f.H;
+    const pitch = k => {
+      const c = new THREE.Vector3(), v = new THREE.Vector3();
+      for (const q of samples[k]) c.add(v.copy(q.v).applyMatrix4(q.m.matrixWorld));
+      c.divideScalar(samples[k].length).sub(order[k].p.group.getWorldPosition(v));
+      return c.length() > 1e-6 ? Math.asin(Math.max(-1, Math.min(1, c.y / c.length()))) * 180 / Math.PI : 0;
+    };
+    const MAX = 45;
     for (let k = 0; k < order.length; k++) {
       if (!samples[k].length) continue;
-      let lo = -35, hi = 45;
-      bs[k] = lo;
+      // Start from lying flat (level with the floor), then settle: droop if it hovers, rise if it sinks in.
+      bs[k] = 0;
       apply();
-      if (!under(k)) continue;
+      const p0 = pitch(k);
+      bs[k] = 10;
+      apply();
+      const slope = (pitch(k) - p0) / 10;
+      const flat = Math.abs(slope) > 1e-3 ? Math.max(-MAX, Math.min(MAX, -p0 / slope)) : 0;
+      bs[k] = flat;
+      apply();
+      let lo, hi;
+      if (under(k)) {
+        lo = flat;
+        hi = MAX;
+      } else {
+        lo = -MAX;
+        hi = flat;
+        bs[k] = lo;
+        apply();
+        if (!under(k)) continue;
+      }
       for (let i = 0; i < 8; i++) {
         const mid = (lo + hi) / 2;
         bs[k] = mid;
