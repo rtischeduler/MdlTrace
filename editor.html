@@ -275,6 +275,7 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
           <label class="check"><input type="checkbox" data-walk="ground"> Keep feet on the ground</label>
           <label class="check"><input type="checkbox" data-walk="tailFloor"> Keep tail off the floor</label>
+          <label class="check"><input type="checkbox" data-walk="tailDrag"> Drag tail on the ground (always touching the grid)</label>
           <label class="check"><input type="checkbox" data-walk="robot"> Robot: head and neck only turn left/right, fingers stay straight</label>
           <label class="check"><input type="checkbox" data-walk="tailLock"> Manual tail: generators never touch the tail</label>
           <button id="tailClear" type="button">Clear manual tail keys</button>
@@ -7287,6 +7288,7 @@ const WALK_FIELDS = [
   ['look', 'Head and neck look up °', -40, 40, 1, 0],
   ['tailUp', 'Tail lean up (total °, negative = down)', -60, 90, 1, 0, TAILK],
   ['tailSide', 'Tail lean sideways (total °)', -60, 60, 1, 0, TAILK],
+  ['tailSwing', 'Tail swing lift ° (needs Drag tail; 0 = stays on the ground)', 0, 30, 1, 0, ['walk', 'sprint', 'idle']],
   ['tail', 'Tail sway °', 0, 40, 1, 12, true],
   ['idleWaist', 'Idle waist sway °', 0, 15, 0.5, 4, 'idle'],
   ['idleLeg', 'Idle thigh and knee sway °', 0, 20, 0.5, 5, 'idle'],
@@ -7386,7 +7388,7 @@ function newClip(name) {
 function newAnim() {
   return {
     clips: [newClip('Walk')], cur: 0, auto: true, skip: {},
-    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, tailFloor: true, jiggle: true, robot: false, tailLock: false, swVert: false},
+    walk: {...Object.fromEntries(WALK_FIELDS.map(f => [f[0], f[5]])), ground: true, tailFloor: true, tailDrag: false, jiggle: true, robot: false, tailLock: false, swVert: false},
     jig: {...Object.fromEntries(JIGGLE_FIELDS.map(f => [f[0], f[5]])), tail: true, head: true, jaw: true, legs: false, arms: false, extras: true}
   };
 }
@@ -7654,21 +7656,29 @@ function fingerCurler(f) {
 }
 
 // Lifts the tail just enough to clear the floor, by bisection so neighbouring keyframes never jump.
-function liftTail(parts, y, f, tailAng, tailS, up, right, tails) {
+function liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag = false, swing = 0) {
   const turn = (axis, deg) => new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
   const low = () => Math.min(0, f.floor) - (lowest(tailS) + y) > 0.001 * f.H;
-  if (!low()) return;
   const bend = boost => {
     for (const a of tailAng) parts[a.p.key] = {q: a.world.clone().invert().multiply(turn(up, a.au).multiply(turn(right, a.ar - boost / tails))).multiply(a.world).toArray()};
     setPose(parts);
   };
-  let lo = 0, hi = 70;
-  for (let i = 0; i < 10; i++) {
+  if (!drag && !low()) return;
+  // Drag: find the lift where the tail just touches the floor, then add the swing lift on top.
+  let lo = drag ? -70 : 0, hi = 70;
+  if (drag) {
+    bend(lo);
+    if (!low()) {
+      bend(lo + swing);
+      return;
+    }
+  }
+  for (let i = 0; i < (drag ? 12 : 10); i++) {
     const mid = (lo + hi) / 2;
     bend(mid);
     if (low()) lo = mid; else hi = mid;
   }
-  bend(hi);
+  bend(hi + swing);
 }
 
 // Softens sudden height changes of the body as the planted foot swaps.
@@ -7918,8 +7928,9 @@ function buildCycle(kind, w) {
     if (walking) {
       y += w.bob * f.H * (0.5 - 0.5 * c2);
     } else y += -0.004 * f.H * (0.5 - 0.5 * c1);
-    if (w.tailFloor && tailAng.length && tailS.length) {
-      liftTail(parts, y, f, tailAng, tailS, up, right, tails);
+    if ((w.tailFloor || w.tailDrag) && tailAng.length && tailS.length) {
+      const swing = w.tailDrag ? w.tailSwing * Math.abs(Math.sin(2 * Math.PI * (walking ? 1 : w.idleTailSpeed) * u)) : 0;
+      liftTail(parts, y, f, tailAng, tailS, up, right, tails, !!w.tailDrag, swing);
     }
     for (const p of state.parts.filter(q => !q.parent)) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
@@ -8308,8 +8319,9 @@ function buildAction(kind, w) {
     y += dip;
     if (grounded && stomp) plantLegs(parts, y, f);
     y += w.height * f.H;
-    if (w.tailFloor && tailAng.length && tailS.length) {
-      liftTail(parts, y, f, tailAng, tailS, up, right, tails);
+    const drag = !!w.tailDrag && kind !== 'whip';
+    if ((w.tailFloor || drag) && tailAng.length && tailS.length) {
+      liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag, 0);
     }
     for (const p of kind === 'bite' || kind === 'breath' || kind === 'missiles' ? [] : roots) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
