@@ -20,6 +20,7 @@ label{display:grid;grid-template-columns:1fr 130px;align-items:center;gap:8px;fo
 input,select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%;min-width:0}
 input[type=checkbox]{width:auto;justify-self:start}
 button{background:#1d2623;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.on{background:var(--accent);color:#111a05;border-color:var(--accent);font-weight:600}
 button.primary{background:var(--accent);color:#111a05;border-color:var(--accent);font-weight:600}
 .row{display:flex;gap:6px;flex-wrap:wrap}
 .note{font-size:12px;color:var(--muted)}
@@ -57,6 +58,11 @@ canvas{display:block}
     </section>
     <div class="row"><button id="gen" class="primary" type="button">Generate</button><button id="rand" type="button">New random</button></div>
     <section>
+      <h2>Preview damage state</h2>
+      <div class="row" id="states"><button type="button" data-s="1">1 Light</button><button type="button" data-s="2">2 Moderate</button><button type="button" data-s="3">3 Heavy</button><button type="button" data-s="4">4 Ruined</button></div>
+      <div class="note">Click a state to preview it; click it again to see the intact building.</div>
+    </section>
+    <section>
       <h2>Library (used by the Map Generator)</h2>
       <div class="row"><button id="addAll" type="button">Add all shown</button><button id="addSel" type="button">Add selected</button><button id="showLib" type="button">Show library</button><button id="clearLib" type="button">Clear</button></div>
       <div id="lib"></div>
@@ -65,9 +71,10 @@ canvas{display:block}
     <section>
       <h2>Export to Roblox</h2>
       <label>Export<select id="what"><option value="shown">Buildings shown</option><option value="lib">Library</option></select></label>
-      <label>Make unions<input id="union" type="checkbox" checked></label>
+      <label>Make meshes (not unions)<input id="mesh" type="checkbox" checked></label>
+      <label>Include damage states<input id="dmg" type="checkbox" checked></label>
       <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
-      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> with two unions, <code>BuildingBase</code> (walls) and <code>Windows</code>.</div>
+      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from a few meshes per building (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>), far lighter than unions. The four damage states go in <code>Buildings.Damaged1</code> to <code>Damaged4</code>. Meshes need Studio's EditableMesh enabled; without it plain parts are used.</div>
       <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
       <div class="note">Uploads <code>Buildings/buildings.json</code> with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
@@ -79,52 +86,132 @@ canvas{display:block}
 
 <script id="runtime" type="text/plain">
 local W = __DATA__
+local AssetService = game:GetService("AssetService")
 local MATS = {Enum.Material.Concrete, Enum.Material.Glass, Enum.Material.Metal, Enum.Material.Brick, Enum.Material.SmoothPlastic, Enum.Material.Neon, Enum.Material.Slate}
 local band, rshift = bit32.band, bit32.rshift
+local SEG = 14
 
-local function makeBuilding(def, name, cf, s, parent, union)
-	local walls, windows = {}, {}
-	for _, p in def.p do
-		local part = Instance.new("Part")
-		part.Anchored = true
-		part.TopSurface = Enum.SurfaceType.Smooth
-		part.BottomSurface = Enum.SurfaceType.Smooth
-		part.Material = MATS[p[9] + 1]
-		part.Color = Color3.fromRGB(rshift(p[10], 16), band(rshift(p[10], 8), 255), band(p[10], 255))
-		local rel = CFrame.new(p[2] * s, p[3] * s, p[4] * s) * CFrame.Angles(0, p[8], 0)
-		if p[1] == 1 then
-			part.Shape = Enum.PartType.Cylinder
-			part.Size = Vector3.new(p[6] * s, p[5] * s, p[7] * s)
-			rel = rel * CFrame.Angles(0, 0, math.pi / 2)
-		else
-			part.Size = Vector3.new(p[5] * s, p[6] * s, p[7] * s)
+local useMesh = false
+if W.mesh then
+	useMesh = pcall(function() AssetService:CreateEditableMesh():Destroy() end)
+	if not useMesh then warn("EditableMesh is not available; building from plain parts instead.") end
+end
+
+local function tri(g, a, b, c, n)
+	if (b - a):Cross(c - b):Dot(n) < 0 then b, c = c, b end
+	local v = g.v
+	v[#v + 1] = a; v[#v + 1] = b; v[#v + 1] = c
+end
+
+local function addBox(g, cf, size)
+	local h = size / 2
+	for axis = 1, 3 do
+		local u, v = axis % 3 + 1, (axis + 1) % 3 + 1
+		for _, s in {1, -1} do
+			local function corner(du, dv)
+				local c = {0, 0, 0}
+				c[axis], c[u], c[v] = s, du, dv
+				return cf * Vector3.new(c[1] * h.X, c[2] * h.Y, c[3] * h.Z)
+			end
+			local nl = {0, 0, 0}
+			nl[axis] = s
+			local n = cf:VectorToWorldSpace(Vector3.new(nl[1], nl[2], nl[3]))
+			local a, b, c, d = corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)
+			tri(g, a, b, c, n); tri(g, a, c, d, n)
 		end
-		part.CFrame = cf * rel
-		table.insert(p[11] == 1 and windows or walls, part)
 	end
+end
+
+local function addCylinder(g, cf, size)
+	local r, hh = size.X / 2, size.Y / 2
+	local up = cf:VectorToWorldSpace(Vector3.yAxis)
+	for i = 0, SEG - 1 do
+		local a0, a1 = i / SEG * 2 * math.pi, (i + 1) / SEG * 2 * math.pi
+		local c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
+		local b0, b1 = cf * Vector3.new(c0 * r, -hh, s0 * r), cf * Vector3.new(c1 * r, -hh, s1 * r)
+		local t0, t1 = cf * Vector3.new(c0 * r, hh, s0 * r), cf * Vector3.new(c1 * r, hh, s1 * r)
+		local n = cf:VectorToWorldSpace(Vector3.new(math.cos((a0 + a1) / 2), 0, math.sin((a0 + a1) / 2)))
+		tri(g, b0, b1, t1, n); tri(g, b0, t1, t0, n)
+		tri(g, cf * Vector3.new(0, hh, 0), t0, t1, up)
+		tri(g, cf * Vector3.new(0, -hh, 0), b0, b1, -up)
+	end
+end
+
+local function style(part, p)
+	part.Anchored = true
+	part.Material = MATS[p[9] + 1]
+	part.Color = Color3.fromRGB(rshift(p[10], 16), band(rshift(p[10], 8), 255), band(p[10], 255))
+end
+
+local function build(list, name, cf, parent)
 	local model = Instance.new("Model")
 	model.Name = name
-	local function combine(parts, partName)
-		if #parts == 0 then return nil end
-		for _, part in parts do part.Name = partName; part.Parent = model end
-		if not union then return parts[1] end
-		local result = parts[1]
-		if #parts > 1 then
-			local ok, made = pcall(function() return result:UnionAsync(table.move(parts, 2, #parts, 1, {})) end)
-			if not ok then
-				warn("Union failed for " .. name .. " " .. partName .. ": " .. tostring(made))
-				return parts[1]
-			end
-			result = made
-			for _, part in parts do part:Destroy() end
+	local groups, order = {}, {}
+	for _, p in list do
+		local key = p[9] .. ":" .. p[10] .. ":" .. p[11]
+		local g = groups[key]
+		if not g then
+			g = {v = {}, prims = {}, p = p, vol = 0}
+			groups[key] = g
+			order[#order + 1] = g
 		end
-		result.Name = partName
-		result.Anchored = true
-		result.Parent = model
-		return result
+		g.prims[#g.prims + 1] = p
+		g.vol += p[5] * p[6] * p[7]
+		if useMesh then
+			local pcf = CFrame.new(p[2], p[3], p[4]) * CFrame.fromEulerAnglesYXZ(p[12] or 0, p[8], p[13] or 0)
+			local add = if p[1] == 1 then addCylinder else addBox
+			add(g, pcf, Vector3.new(p[5], p[6], p[7]))
+		end
 	end
-	model.PrimaryPart = combine(walls, "BuildingBase")
-	combine(windows, "Windows")
+	local main
+	for _, g in order do
+		if g.p[11] ~= 1 and (not main or g.vol > main.vol) then main = g end
+	end
+	for _, g in order do
+		local partName = g.p[11] == 1 and "Windows" or (g == main and "BuildingBase" or "Detail")
+		local made = false
+		if useMesh then
+			local lo, hi = Vector3.one * math.huge, Vector3.one * -math.huge
+			for _, v in g.v do lo, hi = lo:Min(v), hi:Max(v) end
+			local mid = (lo + hi) / 2
+			local em = AssetService:CreateEditableMesh()
+			for i = 1, #g.v, 3 do
+				em:AddTriangle(em:AddVertex(g.v[i] - mid), em:AddVertex(g.v[i + 1] - mid), em:AddVertex(g.v[i + 2] - mid))
+			end
+			local ok, part = pcall(function() return AssetService:CreateMeshPartAsync(Content.fromObject(em)) end)
+			if ok then
+				style(part, g.p)
+				part.Name = partName
+				part.CollisionFidelity = Enum.CollisionFidelity.Box
+				part.CFrame = cf * CFrame.new(mid)
+				part.Parent = model
+				if g == main then model.PrimaryPart = part end
+				made = true
+			else
+				warn("Mesh failed for " .. name .. " " .. partName .. ": " .. tostring(part))
+			end
+		end
+		if not made then
+			for _, p in g.prims do
+				local part = Instance.new("Part")
+				style(part, p)
+				part.TopSurface = Enum.SurfaceType.Smooth
+				part.BottomSurface = Enum.SurfaceType.Smooth
+				part.Name = partName
+				local rel = CFrame.new(p[2], p[3], p[4]) * CFrame.fromEulerAnglesYXZ(p[12] or 0, p[8], p[13] or 0)
+				if p[1] == 1 then
+					part.Shape = Enum.PartType.Cylinder
+					part.Size = Vector3.new(p[6], p[5], p[7])
+					rel = rel * CFrame.Angles(0, 0, math.pi / 2)
+				else
+					part.Size = Vector3.new(p[5], p[6], p[7])
+				end
+				part.CFrame = cf * rel
+				part.Parent = model
+				if g == main and not model.PrimaryPart then model.PrimaryPart = part end
+			end
+		end
+	end
 	model.Parent = parent
 	return model
 end
@@ -136,23 +223,32 @@ folder.Name = "Buildings"
 folder.Parent = workspace
 local count = #W.list
 local cols = math.ceil(math.sqrt(count))
-for i, def in W.list do
-	local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-	makeBuilding(def, def.n .. "_" .. i, CFrame.new(col * W.step, 0, row * W.step), 1, folder, W.union)
-	print(string.format("Building %d/%d", i, count))
+local rows = math.ceil(count / cols)
+for si = 0, W.states do
+	local sub = folder
+	if si > 0 then
+		sub = Instance.new("Folder")
+		sub.Name = "Damaged" .. si
+		sub.Parent = folder
+	end
+	for i, def in W.list do
+		local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
+		build(si == 0 and def.p or def.s[si], def.n .. "_" .. i, CFrame.new(col * W.step, 0, (row + si * (rows + 1)) * W.step), sub)
+	end
+	print(string.format("State %d/%d done", si, W.states))
 end
 print("Buildings finished")
 return true
 </script>
 
-<script src="buildgen.js?v=3"></script>
+<script src="buildgen.js?v=4"></script>
 
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const $ = id => document.getElementById(id);
-const IDS = ['shape','count','seed','style','crown','win','minH','maxH','minW','maxW','what','union'];
+const IDS = ['shape','count','seed','style','crown','win','minH','maxH','minW','maxW','what','mesh','dmg'];
 const SAVE = 'mdltrace.bgen', LIB = 'mdltrace.buildings', MAX_LIB = 60;
 try { const s = JSON.parse(localStorage.getItem(SAVE)) || {}; for (const id of IDS) if (id in s) { if ($(id).type === 'checkbox') $(id).checked = s[id]; else $(id).value = s[id]; } } catch {}
 const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(Object.fromEntries(IDS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value])))); } catch {} };
@@ -187,19 +283,22 @@ const resize = () => { const w = view.clientWidth, h = view.clientHeight; render
 new ResizeObserver(resize).observe(view);
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
-let shown = [], selected = new Set(), groups = [], marks = [];
+let shown = [], selected = new Set(), groups = [], marks = [], lvl = 0;
 const draw = (list, frame = true) => {
   shown = list; selected = new Set();
   root.clear(); groups = []; marks = [];
   const cols = Math.ceil(Math.sqrt(list.length)), step = Math.max(40, ...list.map(b => Math.max(b.w, b.d))) + 36;
   const rows = Math.ceil(list.length / cols);
+  let total = 0;
   list.forEach((b, i) => {
     const g = new THREE.Group();
     g.position.set((i % cols - (cols - 1) / 2) * step, 0, (Math.floor(i / cols) - (rows - 1) / 2) * step);
     g.userData.i = i;
-    for (const [k, x, y, z, sx, sy, sz, ry, m, c] of b.p) {
+    const ps = lvl ? BuildGen.damage(b, lvl) : b.p;
+    total += ps.length;
+    for (const [k, x, y, z, sx, sy, sz, ry, m, c, , pt, rl] of ps) {
       const mesh = new THREE.Mesh(k ? cylGeo : boxGeo, material(m, c));
-      mesh.position.set(x, y, z); mesh.rotation.y = ry; mesh.scale.set(sx, sy, sz);
+      mesh.position.set(x, y, z); mesh.rotation.order = 'YXZ'; mesh.rotation.set(pt || 0, ry, rl || 0); mesh.scale.set(sx, sy, sz);
       g.add(mesh);
     }
     const mark = new THREE.Mesh(new THREE.PlaneGeometry(b.w + 14, b.d + 14), new THREE.MeshBasicMaterial({color: 0xc4ff4d, transparent: true, opacity: 0.55}));
@@ -213,7 +312,7 @@ const draw = (list, frame = true) => {
     camera.position.set(span * 0.55 + 80, tall * 0.8 + span * 0.25, span * 0.85 + 120);
     controls.target.set(0, tall * 0.3, 0); controls.update();
   }
-  say(`${list.length} building${list.length === 1 ? '' : 's'}, ${list.reduce((a, b) => a + b.p.length, 0)} parts.`);
+  say(`${list.length} building${list.length === 1 ? '' : 's'}, ${total} parts${lvl ? ', ' + BuildGen.DAMAGE_NAMES[lvl - 1].toLowerCase() + ' damage' : ''}.`);
 };
 
 const generate = () => {
@@ -272,7 +371,9 @@ const lua = v => {
 const source = () => {
   const list = $('what').value === 'lib' ? loadLib() : (selected.size ? [...selected].map(i => shown[i]) : shown);
   if (!list.length) throw new Error('Nothing to export.');
-  const data = {union: $('union').checked, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 40), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), BuildGen.isWindow(p) ? 1 : 0])}))};
+  const row = p => { const r = [...p.slice(0, 10), BuildGen.isWindow(p) ? 1 : 0]; if (p.length > 11) r.push(p[11] || 0, p[12] || 0); return r; };
+  const dm = $('dmg').checked;
+  const data = {mesh: $('mesh').checked, states: dm ? 4 : 0, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row), s: dm ? [1, 2, 3, 4].map(L => BuildGen.damage(b, L).map(row)) : []}))};
   return $('runtime').textContent.trim().replace('__DATA__', () => lua(data)) + '\n';
 };
 const save = (name, text) => {
@@ -318,6 +419,11 @@ $('send').onclick = async () => {
     say(`Sent ${list.length} designs to Buildings/buildings.json.`);
   } catch (e) { say(e.message || String(e)); }
   finally { $('send').disabled = false; }
+};
+for (const btn of document.querySelectorAll('#states button')) btn.onclick = () => {
+  const s = Number(btn.dataset.s); lvl = lvl === s ? 0 : s;
+  for (const o of document.querySelectorAll('#states button')) o.classList.toggle('on', Number(o.dataset.s) === lvl);
+  draw(shown, false);
 };
 $('gen').onclick = generate;
 $('rand').onclick = () => { $('seed').value = Math.floor(Math.random() * 1000000); generate(); };

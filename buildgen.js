@@ -226,12 +226,64 @@ const BuildGen = (() => {
     return big.length ? big : b.p.slice(0, 1);
   };
 
+
+  // Four damage states (1 light .. 4 ruined), derived from an intact design: the top is sheared off, steel beams and rebar poke out,
+  // floor slabs hang from the break and rubble spills around the base. Rows are the usual primitive plus pitch and roll (indices 11, 12).
+  const DAMAGE_NAMES = ['Light', 'Moderate', 'Heavy', 'Ruined'];
+  const hashOf = b => { let h = 2166136261; for (const c of (b.name || '') + '|' + b.w + '|' + b.d + '|' + b.h + '|' + b.p.length) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
+  const shade = (c, f) => rgb(Math.min(255, (c >> 16 & 255) * f | 0), Math.min(255, (c >> 8 & 255) * f | 0), Math.min(255, (c & 255) * f | 0));
+  const damage = (b, level) => {
+    const L = Math.max(1, Math.min(4, level | 0)), rng = mulberry(hashOf(b) + L * 7907);
+    const yCut = b.h * (1 - [0.05, 0.13, 0.25, 0.4][L - 1]);
+    const out = [], row = (k, x, y, z, sx, sy, sz, ry, m, c, win, pt, rl) => [k, r2(x), r2(y), r2(z), r2(sx), r2(sy), r2(sz), r2(ry), m, c, win, r2(pt), r2(rl)];
+    let ex = 0, ez = 0, big = null, bigV = 0;
+    for (const p of b.p) {
+      let [k, x, y, z, sx, sy, sz, ry, m, c] = p;
+      const win = isWindow(p) ? 1 : 0, bot = y - sy / 2;
+      if (bot >= yCut - 0.01) continue;
+      if (win && rng() < 0.1 * L) continue; // blown-out windows
+      let cut = yCut;
+      if (Math.min(sx, sz) < 3 && sy > 6) cut += rng() * b.h * 0.05 * L; // slender columns break at ragged heights
+      if (y + sy / 2 > cut) {
+        sy = cut - bot; y = bot + sy / 2;
+        if (sx > 3 && sz > 3) { ex = Math.max(ex, Math.abs(x) + sx / 2); ez = Math.max(ez, Math.abs(z) + sz / 2); }
+      }
+      if (!win && sx * sy * sz > bigV) { bigV = sx * sy * sz; big = [m, c]; }
+      out.push(row(k, x, y, z, sx, sy, sz, ry, m, c, win, 0, 0));
+    }
+    ex = ex || b.w / 2; ez = ez || b.d / 2;
+    const wall = big || [0, rgb(150, 148, 142)], steel = [[2, rgb(96, 100, 108)], [2, rgb(112, 70, 50)], [2, rgb(70, 72, 78)]];
+    const at = (e, s) => (rng() * 2 - 1) * e * s;
+    for (let i = 0; i < 3 + 3 * L; i++) { // steel beams (web + flange) leaning out of the break
+      const len = 5 + rng() * (7 + 5 * L), pt = (rng() - 0.5) * 0.5, rl = (rng() - 0.5) * 0.5, s = steel[Math.floor(rng() * 3)], th = 1.4 + rng() * 1.2;
+      const y = yCut - 3 + len * Math.cos(Math.max(Math.abs(pt), Math.abs(rl))) / 2, x = at(ex, 0.85), z = at(ez, 0.85), yw = rng() * Math.PI;
+      out.push(row(0, x, y, z, 0.45, len, th, yw, s[0], s[1], 0, pt, rl), row(0, x, y, z, th, len, 0.45, yw, s[0], s[1], 0, pt, rl));
+    }
+    for (let i = 0; i < 4 * L; i++) { // rebar
+      const len = 3 + rng() * 6;
+      out.push(row(1, at(ex, 0.9), yCut - 1 + len / 2, at(ez, 0.9), 0.3, len, 0.3, 0, 2, rgb(84, 62, 50), 0, (rng() - 0.5) * 0.5, (rng() - 0.5) * 0.5));
+    }
+    for (let i = 0; i < L - 1; i++) { // floor slabs hanging off the break
+      const side = rng() < 0.5 ? -1 : 1;
+      out.push(row(0, side * ex * 0.55, yCut - 2 - rng() * 8, at(ez, 0.4), ex * (0.5 + rng() * 0.5), 0.9, ez * (0.4 + rng() * 0.5), 0, 0, shade(wall[1], 0.8), 0, (rng() - 0.5) * 0.15, side * (0.25 + rng() * 0.35)));
+    }
+    const dir = rng() * Math.PI * 2; // rubble piles up on the side the building fell towards
+    const rubble = (s, e) => {
+      const a = dir + (rng() + rng() - 1) * 1.5, ca = Math.cos(a), sa = Math.sin(a), edge = 1 / Math.max(Math.abs(ca) / (b.w / 2), Math.abs(sa) / (b.d / 2), 1e-6);
+      const sy = s * (0.35 + rng() * 0.6), sz = s * (0.6 + rng() * 0.7);
+      out.push(row(0, ca * (edge + e), Math.max(s, sy, sz) * 0.3, sa * (edge + e), s, sy, sz, rng() * Math.PI, wall[0], shade(wall[1], 0.75 + rng() * 0.4), 0, (rng() - 0.5) * 0.9, (rng() - 0.5) * 0.9));
+    };
+    for (let i = 0; i < 6 + 9 * L; i++) rubble(0.8 + rng() * (1.2 + L * 0.9), 1 + rng() * (3 + 3 * L));
+    for (let i = 0; i < L - 2; i++) rubble(5 + rng() * 3, 2 + rng() * 4); // big chunks
+    return out;
+  };
+
   const pack = list => {
-    const buildings = list.map((b, i) => ({name: b.name + '_' + (i + 1), w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), isWindow(p) ? 1 : 0])}));
+    const buildings = list.map((b, i) => ({name: b.name + '_' + (i + 1), w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), isWindow(p) ? 1 : 0]), damaged: [1, 2, 3, 4].map(L => damage(b, L))}));
     let id = 2166136261;
     for (const c of JSON.stringify(buildings)) id = Math.imul(id ^ c.charCodeAt(0), 16777619) >>> 0;
-    return {version: 1, id: id.toString(16), materials: MATS, fields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window'], buildings};
+    return {version: 1, id: id.toString(16), materials: MATS, fields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window'], damagedFields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window','pitch','roll'], states: DAMAGE_NAMES, buildings};
   };
   const library = () => { try { const l = JSON.parse(localStorage.getItem('mdltrace.buildings')); return Array.isArray(l) ? l : []; } catch { return []; } };
-  return {generate, place, lowDetail, pack, library, isWindow, DEFAULTS, MATS};
+  return {generate, place, lowDetail, pack, library, isWindow, damage, DAMAGE_NAMES, DEFAULTS, MATS};
 })();

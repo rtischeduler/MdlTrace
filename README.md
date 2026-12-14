@@ -94,7 +94,7 @@ City blocks vary in size and are cut into uneven lots, so foundations differ in 
 
 ## Building Generator
 
-Makes towers and flatter buildings (warehouses, malls, L-shaped low-rises, office slabs), each with walls and windows kept apart so they become two unions (`BuildingBase` and `Windows`) and the windows can be lights later. Save designs to the library to use them on the map; with an empty library the Map Generator makes its own set. The map preview draws them as simple blocks, fitted to each building lot. Exporting writes `Buildings/buildings.json` to KO-Rescript (from the map, placements go in `Map/map.json` as `buildingSet` and `buildingPlacements`: design, x, y, z, yaw, horizontal scale, height scale).
+Makes towers and flatter buildings (warehouses, malls, L-shaped low-rises, office slabs), each with walls and windows kept apart so they become a few meshes (`BuildingBase`, `Detail`, `Windows`) instead of laggy unions and the windows can be lights later. Save designs to the library to use them on the map; with an empty library the Map Generator makes its own set. The map preview draws them as simple blocks, fitted to each building lot. Exporting writes `Buildings/buildings.json` to KO-Rescript (from the map, placements go in `Map/map.json` as `buildingSet` and `buildingPlacements`: design, x, y, z, yaw, horizontal scale, height scale).
 
 ## Showa Mechagodzilla preset, Robot mode and Manual tail
 
@@ -106,3 +106,6 @@ Makes towers and flatter buildings (warehouses, malls, L-shaped low-rises, offic
 ## Roblox remodel
 
 Options -> **Roblox remodel** (on by default) rebuilds every detected part from Roblox-style primitives while keeping the same rig: same parts, joints, parents and poses. Round areas become unions of spheres that are then fused and smoothed into one soft surface (like a Studio union that was smoothed out), only clearly square sections become boxes, and anything that stuck out of the old surface (teeth, claws, horns, rough edges) becomes a crisp sharp cone on top of the smooth body. Dorsal plates become single spikes, and tails, fingers and toes end in a point. Each part also gets spheres reaching its own joint and its parent's joint, so the pieces stay one solid when the rig bends. Colours are taken from the original texture, one flat colour per primitive. Turn it off to get the traced original surface back.
+
+
+Building damage states: every building also gets four damaged versions (light, moderate, heavy, ruined) with the top sheared off, steel beams and rebar poking out, hanging slabs and rubble around the base. The Building Generator previews them with four buttons, exports them as `Buildings.Damaged1` to `Damaged4`, and `Buildings/buildings.json` carries them as `damaged` (rows have extra `pitch` and `roll`, see `damagedFields`).
