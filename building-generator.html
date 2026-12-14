@@ -59,7 +59,7 @@ canvas{display:block}
     <div class="row"><button id="gen" class="primary" type="button">Generate</button><button id="rand" type="button">New random</button></div>
     <section>
       <h2>Preview damage state</h2>
-      <div class="row" id="states"><button type="button" data-s="1">1 Light</button><button type="button" data-s="2">2 Moderate</button><button type="button" data-s="3">3 Heavy</button><button type="button" data-s="4">4 Ruined</button></div>
+      <div class="row" id="states" style="flex-wrap:wrap"><button type="button" data-s="1">1 Light</button><button type="button" data-s="2">2 Moderate</button><button type="button" data-s="3">3 Heavy</button><button type="button" data-s="4">4 Ruined</button><button type="button" data-s="5">5 Wrecked</button><button type="button" data-s="6">6 Gutted</button><button type="button" data-s="7">7 Collapsed</button></div>
       <div class="note">Click a state to preview it; click it again to see the intact building.</div>
     </section>
     <section>
@@ -74,7 +74,7 @@ canvas{display:block}
       <label>Make meshes (not unions)<input id="mesh" type="checkbox" checked></label>
       <label>Include damage states<input id="dmg" type="checkbox" checked></label>
       <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
-      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from a few meshes per building (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>), far lighter than unions. The four damage states go in <code>Buildings.Damaged1</code> to <code>Damaged4</code>. Meshes need Studio's EditableMesh enabled; without it plain parts are used.</div>
+      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from a few meshes per building (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>), far lighter than unions. The seven damage states go in <code>Buildings.Damaged1</code> to <code>Damaged7</code>. Meshes need Studio's EditableMesh enabled; without it plain parts are used.</div>
       <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
       <div class="note">Uploads <code>Buildings/buildings.json</code> with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
@@ -241,7 +241,7 @@ print("Buildings finished")
 return true
 </script>
 
-<script src="buildgen.js?v=4"></script>
+<script src="buildgen.js?v=5"></script>
 
 <script type="module">
 import * as THREE from 'three';
@@ -373,7 +373,7 @@ const source = () => {
   if (!list.length) throw new Error('Nothing to export.');
   const row = p => { const r = [...p.slice(0, 10), BuildGen.isWindow(p) ? 1 : 0]; if (p.length > 11) r.push(p[11] || 0, p[12] || 0); return r; };
   const dm = $('dmg').checked;
-  const data = {mesh: $('mesh').checked, states: dm ? 4 : 0, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row), s: dm ? [1, 2, 3, 4].map(L => BuildGen.damage(b, L).map(row)) : []}))};
+  const data = {mesh: $('mesh').checked, states: dm ? BuildGen.DAMAGE_NAMES.length : 0, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row), s: dm ? BuildGen.DAMAGE_NAMES.map((_, i) => BuildGen.damage(b, i + 1).map(row)) : []}))};
   return $('runtime').textContent.trim().replace('__DATA__', () => lua(data)) + '\n';
 };
 const save = (name, text) => {
