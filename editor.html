@@ -7678,30 +7678,33 @@ function liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag = false, s
       c.divideScalar(samples[k].length).sub(order[k].p.group.getWorldPosition(v));
       return c.length() > 1e-6 ? Math.asin(Math.max(-1, Math.min(1, c.y / c.length()))) * 180 / Math.PI : 0;
     };
-    const MAX = 45;
+    const MAX = 45, STEEP = 30;
     for (let k = 0; k < order.length; k++) {
       if (!samples[k].length) continue;
-      // Start from lying flat (level with the floor), then settle: droop if it hovers, rise if it sinks in.
-      bs[k] = 0;
-      apply();
-      const p0 = pitch(k);
-      bs[k] = 10;
-      apply();
-      const slope = (pitch(k) - p0) / 10;
-      const flat = Math.abs(slope) > 1e-3 ? Math.max(-MAX, Math.min(MAX, -p0 / slope)) : 0;
+      // Measure this segment lying level, so its distance above the floor and its length are known.
+      const levelTo = deg => {
+        bs[k] = 0;
+        apply();
+        const p0 = pitch(k);
+        bs[k] = 10;
+        apply();
+        const slope = (pitch(k) - p0) / 10;
+        return Math.abs(slope) > 1e-3 ? Math.max(-MAX, Math.min(MAX, (deg - p0) / slope)) : 0;
+      };
+      const flat = levelTo(0);
       bs[k] = flat;
       apply();
-      let lo, hi;
-      if (under(k)) {
-        lo = flat;
-        hi = MAX;
-      } else {
-        lo = -MAX;
-        hi = flat;
-        bs[k] = lo;
-        apply();
-        if (!under(k)) continue;
-      }
+      const gap = lowest(samples[k]) + y - floorY;
+      const c = new THREE.Vector3(), v = new THREE.Vector3();
+      for (const q of samples[k]) c.add(v.copy(q.v).applyMatrix4(q.m.matrixWorld));
+      const len = 2 * c.divideScalar(samples[k].length).distanceTo(order[k].p.group.getWorldPosition(v));
+      // Slope down that would just land at the end of this segment, never steeper than STEEP.
+      const drop = gap > 0 && len > 1e-6 ? Math.min(STEEP, Math.asin(Math.min(1, gap / len)) * 180 / Math.PI) : 0;
+      bs[k] = drop ? levelTo(-drop) : flat;
+      apply();
+      if (!under(k)) continue;
+      // Still sinking in: rise just enough to rest on the floor.
+      let lo = bs[k], hi = MAX;
       for (let i = 0; i < 8; i++) {
         const mid = (lo + hi) / 2;
         bs[k] = mid;
