@@ -77,8 +77,8 @@ const BuildGen = (() => {
     }
   };
 
-  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin', warehouse:'Warehouse', mall:'Mall', lowrise:'Lowrise', slab:'Slab'};
-  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin','warehouse','mall','lowrise','lowrise','slab','slab'];
+  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin', warehouse:'Warehouse', mall:'Mall', lowrise:'Lowrise', slab:'Slab', factory:'Factory', courtyard:'Courtyard', campus:'Campus', depot:'Depot', terraced:'Terraced'};
+  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin','warehouse','mall','lowrise','lowrise','slab','slab','factory','courtyard','campus','depot','terraced'];
 
   const make = (shape, o, rng) => {
     const pick = a => a[Math.floor(rng() * a.length)];
@@ -133,6 +133,43 @@ const BuildGen = (() => {
       const y0 = podium(0, 0, W * 2, W * 1.6, 16 + rng() * 8, false, pal, out);
       const top = shaft({x: W * 0.15, z: 0, w: W, d, y0, h: lowest - y0, round, maxF: 24}, pal, win, out);
       crown(kind, W * 0.15, top, 0, W, d, round, pal, out);
+    } else if (shape === 'factory') {
+      const w = W * 2.2, d = W * 1.5, h = flat(12, 18), n = 4 + Math.floor(rng() * 3), tw = w / n;
+      out.push(box(0, h / 2, 0, w, h, d, pal.wall), box(0, h + 0.4, 0, w + 1, 0.8, d + 1, pal.trim));
+      for (let i = 0; i < n; i++) {
+        const x = -w / 2 + tw * (i + 0.5);
+        out.push(box(x, h + 2.8, 0, tw * 0.9, 4, d * 0.96, pal.base), box(x - tw * 0.2, h + 5.2, 0, tw * 0.45, 2.4, d * 0.9, [1, pal.glass, 1]));
+      }
+      for (const side of [1, -1]) out.push(box(0, h * 0.58, side * d / 2, w * 0.9, h * 0.24, 0.6, [1, pal.glass, 1]));
+      for (const x of [-w * 0.38, w * 0.4]) out.push(cyl(x, h + 12, -d * 0.3, 4, 24, pal.trim));
+      out.push(box(w * 0.3, 5, d / 2 + 2, w * 0.25, 10, 4, pal.base));
+    } else if (shape === 'courtyard') {
+      const w = W * 2, d = W * 1.7, t = W * 0.5, h = flat(22, 38);
+      shaft({x: 0, z: -d / 2 + t / 2, w, d: t, y0: 0, h, round: false, maxF: 7}, pal, 'ribbon', out);
+      for (const s of [1, -1]) shaft({x: s * (w / 2 - t / 2), z: t / 2, w: t, d: d - t, y0: 0, h: h * 0.85, round: false, maxF: 7}, pal, 'ribbon', out);
+      out.push(box(0, 4, d / 2 - 1, w * 0.3, 0.8, 5, pal.trim), box(0, 0.3, t / 2, w - t * 2, 0.6, d - t, pal.base));
+    } else if (shape === 'campus') {
+      const bw = W * 0.8, bd = W * 0.7, gap = W * 0.3, hs = [flat(14, 30), flat(14, 30), flat(14, 30), flat(14, 30)];
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+        const x = (i - 0.5) * (bw + gap), z = (j - 0.5) * (bd + gap);
+        const top = shaft({x, z, w: bw, d: bd, y0: 0, h: hs[i * 2 + j], round: false, maxF: 6}, pal, 'ribbon', out);
+        if (i === j) crown('flat', x, top, z, bw, bd, false, pal, out);
+      }
+      for (const j of [0, 1]) { const z = (j - 0.5) * (bd + gap); out.push(box(0, 8, z, gap + 2, 4, 5, pal.trim), box(0, 8, z, gap + 2.2, 2.6, 5.2, [1, pal.glass, 1])); }
+      for (const i of [0, 1]) { const x = (i - 0.5) * (bw + gap); out.push(box(x, 8, 0, 5, 4, gap + 2, pal.trim), box(x, 8, 0, 5.2, 2.6, gap + 2.2, [1, pal.glass, 1])); }
+    } else if (shape === 'depot') {
+      const w = W * 2.2, sd = W * 0.45, n = 3, h = flat(8, 12);
+      for (let i = 0; i < n; i++) {
+        const z = (i - (n - 1) / 2) * (sd + 5);
+        out.push(box(0, h / 2, z, w, h, sd, pal.wall), box(0, h + 0.5, z, w + 1, 1, sd + 1, pal.trim));
+        for (let k = 0; k < 5; k++) out.push(box(-w / 2 + w * (k + 0.5) / 5, h * 0.4, z + sd / 2, w / 8, h * 0.6, 0.6, [1, pal.glass, 1]));
+      }
+      out.push(box(0, 0.3, 0, w + 4, 0.6, (n - 1) * (sd + 5) + sd + 4, pal.base));
+    } else if (shape === 'terraced') {
+      const w = W * 2.4, d = W * 1.6, f = [1, 0.78, 0.56];
+      let y = 0;
+      for (let i = 0; i < 3; i++) y = shaft({x: 0, z: 0, w: w * f[i], d: d * f[i], y0: y, h: flat(9, 14), round: false, maxF: 3}, pal, i === 0 ? 'curtain' : 'ribbon', out);
+      crown('flat', 0, y, 0, w * f[2], d * f[2], false, pal, out);
     } else {
       const w = W * 0.8, round = rng() < 0.4, gap = W * 0.62;
       const y0 = podium(0, 0, W * 2.9, W * 1.2, 7, false, pal, out);
