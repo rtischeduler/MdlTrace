@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MdlTrace Building Generator</title>
+<style>
+:root{--bg:#0a0c0c;--panel:#101413;--panel2:#161c1a;--line:#232c29;--text:#e6eee9;--muted:#8896a0;--accent:#c4ff4d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+#app{display:grid;grid-template-columns:340px minmax(0,1fr);height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px;min-height:0}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:18px}
+header a{color:var(--accent);text-decoration:none}
+section{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;flex:none}
+h2{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+label{display:grid;grid-template-columns:1fr 130px;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+input,select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%;min-width:0}
+input[type=checkbox]{width:auto;justify-self:start}
+button{background:#1d2623;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.primary{background:var(--accent);color:#111a05;border-color:var(--accent);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.note{font-size:12px;color:var(--muted)}
+#lib{display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto}
+#lib div{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+#lib button{padding:2px 8px}
+main{position:relative;min-width:0;min-height:0}
+canvas{display:block}
+#hint{position:absolute;top:10px;left:10px;font-size:12px;color:var(--muted);pointer-events:none}
+@media (max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:60vh auto;height:auto}main{order:-1}aside{overflow:visible}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <header><h1>Building Generator</h1><a href="index.html">Menu</a></header>
+    <section>
+      <h2>Shape</h2>
+      <label>Shape<select id="shape"><option value="auto">Auto (mix of everything)</option><option value="block">Blocky tower</option><option value="cylinder">Cylinder tower</option><option value="stepped">Stepped blocks</option><option value="roundStepped">Stepped cylinders</option><option value="podium">Podium + tower</option><option value="twin">Twin towers</option></select></label>
+      <label>How many<input id="count" type="number" value="12" min="1" max="40"></label>
+      <label>Seed<input id="seed" type="number" value="1" min="0" max="2000000000"></label>
+      <label>Style<select id="style"><option value="mixed">Mixed</option><option value="glass">Glass curtain wall</option><option value="concrete">Concrete</option><option value="brick">Brick</option><option value="dark">Dark with lit windows</option><option value="sand">Sandstone</option></select></label>
+      <label>Roof<select id="crown"><option value="auto">Auto</option><option value="flat">Flat with machinery</option><option value="spire">Spire</option><option value="dome">Dome (round towers)</option><option value="crown">Neon crown</option></select></label>
+      <label>Windows<select id="win"><option value="auto">Auto</option><option value="ribbon">Window bands</option><option value="curtain">Glass with fins</option></select></label>
+    </section>
+    <section>
+      <h2>Size (studs)</h2>
+      <label>Min height<input id="minH" type="number" value="140" min="40" max="900" step="10"></label>
+      <label>Max height<input id="maxH" type="number" value="340" min="40" max="900" step="10"></label>
+      <label>Min width<input id="minW" type="number" value="36" min="12" max="200" step="2"></label>
+      <label>Max width<input id="maxW" type="number" value="70" min="12" max="200" step="2"></label>
+    </section>
+    <div class="row"><button id="gen" class="primary" type="button">Generate</button><button id="rand" type="button">New random</button></div>
+    <section>
+      <h2>Library (used by the Map Generator)</h2>
+      <div class="row"><button id="addAll" type="button">Add all shown</button><button id="addSel" type="button">Add selected</button><button id="showLib" type="button">Show library</button><button id="clearLib" type="button">Clear</button></div>
+      <div id="lib"></div>
+      <div class="note">Click a building in the preview to select it. Saved buildings are placed on the Map Generator's building lots.</div>
+    </section>
+    <section>
+      <h2>Export to Roblox</h2>
+      <label>Export<select id="what"><option value="shown">Buildings shown</option><option value="lib">Library</option></select></label>
+      <label>Make unions<input id="union" type="checkbox" checked></label>
+      <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
+      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes one union inside <code>Workspace.Buildings</code>. If a union fails, that building stays a Model of parts.</div>
+      <div class="note" id="state" aria-live="polite"></div>
+    </section>
+  </aside>
+  <main id="view"><div id="hint">Drag to orbit, scroll to zoom, click a building to select it.</div></main>
+</div>
+
+<script id="runtime" type="text/plain">
+local W = __DATA__
+local MATS = {Enum.Material.Concrete, Enum.Material.Glass, Enum.Material.Metal, Enum.Material.Brick, Enum.Material.SmoothPlastic, Enum.Material.Neon, Enum.Material.Slate}
+local band, rshift = bit32.band, bit32.rshift
+
+local function makeBuilding(def, name, cf, s, parent, union)
+	local parts = {}
+	for _, p in def.p do
+		local part = Instance.new("Part")
+		part.Anchored = true
+		part.TopSurface = Enum.SurfaceType.Smooth
+		part.BottomSurface = Enum.SurfaceType.Smooth
+		part.Material = MATS[p[9] + 1]
+		part.Color = Color3.fromRGB(rshift(p[10], 16), band(rshift(p[10], 8), 255), band(p[10], 255))
+		local rel = CFrame.new(p[2] * s, p[3] * s, p[4] * s) * CFrame.Angles(0, p[8], 0)
+		if p[1] == 1 then
+			part.Shape = Enum.PartType.Cylinder
+			part.Size = Vector3.new(p[6] * s, p[5] * s, p[7] * s)
+			rel = rel * CFrame.Angles(0, 0, math.pi / 2)
+		else
+			part.Size = Vector3.new(p[5] * s, p[6] * s, p[7] * s)
+		end
+		part.CFrame = cf * rel
+		part.Parent = parent
+		table.insert(parts, part)
+	end
+	if union and #parts > 1 then
+		local first = parts[1]
+		local rest = table.move(parts, 2, #parts, 1, {})
+		local ok, result = pcall(function() return first:UnionAsync(rest) end)
+		if ok and result then
+			result.Name = name
+			result.Anchored = true
+			result.Parent = parent
+			for _, part in parts do part:Destroy() end
+			return result
+		end
+		warn("Union failed for " .. name .. ": " .. tostring(result))
+	end
+	local model = Instance.new("Model")
+	model.Name = name
+	for _, part in parts do part.Parent = model end
+	model.Parent = parent
+	return model
+end
+
+local old = workspace:FindFirstChild("Buildings")
+if old then old:Destroy() end
+local folder = Instance.new("Folder")
+folder.Name = "Buildings"
+folder.Parent = workspace
+local count = #W.list
+local cols = math.ceil(math.sqrt(count))
+for i, def in W.list do
+	local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
+	makeBuilding(def, def.n .. "_" .. i, CFrame.new(col * W.step, 0, row * W.step), 1, folder, W.union)
+	print(string.format("Building %d/%d", i, count))
+end
+print("Buildings finished")
+return true
+</script>
+
+<script>
+// Pure generator: every building is a list of primitives [kind, x, y, z, sx, sy, sz, yaw, material, rgb].
+// kind 0 = box, 1 = cylinder (sy = height, sx = sz = diameter). The base sits at y = 0, centred on x/z = 0.
+const BuildGen = (() => {
+  const MATS = ['Concrete','Glass','Metal','Brick','SmoothPlastic','Neon','Slate'];
+  const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
+  const r2 = v => Math.round(v * 100) / 100;
+  const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const PALS = {
+    glass:    {win:'curtain', wall:[1,rgb(45,78,104)],  glass:rgb(60,110,150),  trim:[2,rgb(190,198,208)], base:[0,rgb(120,126,132)], accent:rgb(110,220,255)},
+    concrete: {win:'ribbon',  wall:[0,rgb(176,172,164)], glass:rgb(70,100,120),  trim:[0,rgb(125,122,116)], base:[0,rgb(140,137,130)], accent:rgb(255,200,90)},
+    brick:    {win:'ribbon',  wall:[3,rgb(150,82,62)],   glass:rgb(40,56,70),    trim:[0,rgb(220,210,190)], base:[3,rgb(110,62,48)],   accent:rgb(255,170,60)},
+    dark:     {win:'ribbon',  wall:[6,rgb(52,56,64)],    glass:rgb(255,196,110), trim:[2,rgb(24,26,30)],    base:[6,rgb(36,38,44)],    accent:rgb(255,60,120)},
+    sand:     {win:'ribbon',  wall:[0,rgb(205,184,142)], glass:rgb(60,86,96),    trim:[0,rgb(240,236,226)], base:[0,rgb(170,150,112)], accent:rgb(60,220,200)}
+  };
+  const P = (k, x, y, z, sx, sy, sz, ry, m) => [k, r2(x), r2(y), r2(z), r2(sx), r2(sy), r2(sz), r2(ry), m[0], m[1]];
+  const box = (x, y, z, sx, sy, sz, m, ry = 0) => P(0, x, y, z, sx, sy, sz, ry, m);
+  const cyl = (x, y, z, dia, h, m) => P(1, x, y, z, dia, h, dia, 0, m);
+  const solid = (round, x, y, z, w, d, h, m) => round ? cyl(x, y, z, w, h, m) : box(x, y, z, w, h, d, m);
+
+  // One tower section: core, window bands or glass fins, corner columns, roof slab. Returns the y of its top.
+  const shaft = (o, pal, win, out) => {
+    const {x, z, w, d, y0, h, round, maxF} = o;
+    const floors = Math.max(3, Math.min(maxF, Math.round(h / 6))), fh = h / floors;
+    const glass = [1, pal.glass];
+    out.push(solid(round, x, y0 + h / 2, z, w, d, h, pal.wall));
+    if (win === 'ribbon') {
+      for (let i = 0; i < floors; i++) {
+        const lobby = i === 0, rh = lobby ? fh * 0.8 : fh * 0.5;
+        out.push(solid(round, x, y0 + fh * i + (lobby ? fh * 0.4 + 0.2 : fh * 0.5), z, w + 0.5, d + 0.5, rh, glass));
+      }
+    } else {
+      for (let i = 4; i < floors; i += 4) out.push(solid(round, x, y0 + fh * i, z, w + 1, d + 1, 0.9, pal.trim));
+    }
+    if (round) {
+      const n = Math.max(8, Math.min(18, Math.round(Math.PI * w / 5)));
+      for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; out.push(box(x + Math.cos(a) * w / 2, y0 + h / 2, z + Math.sin(a) * w / 2, 0.9, h, 0.9, pal.trim, Math.PI / 2 - a)); }
+    } else {
+      for (const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]) out.push(box(x + sx * w / 2, y0 + h / 2, z + sz * d / 2, 1.6, h, 1.6, pal.trim));
+      if (win === 'curtain') {
+        const nx = Math.min(5, Math.floor(w / 9)), nz = Math.min(5, Math.floor(d / 9));
+        for (let i = 1; i <= nx; i++) { const u = -w / 2 + w * i / (nx + 1); out.push(box(x + u, y0 + h / 2, z + d / 2, 0.6, h, 0.5, pal.trim), box(x + u, y0 + h / 2, z - d / 2, 0.6, h, 0.5, pal.trim)); }
+        for (let i = 1; i <= nz; i++) { const v = -d / 2 + d * i / (nz + 1); out.push(box(x + w / 2, y0 + h / 2, z + v, 0.5, h, 0.6, pal.trim), box(x - w / 2, y0 + h / 2, z + v, 0.5, h, 0.6, pal.trim)); }
+      }
+    }
+    out.push(solid(round, x, y0 + h + 0.6, z, w + 1.2, d + 1.2, 1.2, pal.trim));
+    return y0 + h + 1.2;
+  };
+
+  const podium = (x, z, w, d, h, round, pal, out) => {
+    out.push(solid(round, x, h / 2, z, w, d, h, pal.base));
+    out.push(solid(round, x, h * 0.45, z, w + 0.5, d + 0.5, h * 0.4, [1, pal.glass]));
+    out.push(solid(round, x, h + 0.6, z, w + 1.2, d + 1.2, 1.2, pal.trim));
+    return h + 1.2;
+  };
+
+  const crown = (kind, x, y, z, w, d, round, pal, out) => {
+    const s = round ? w : Math.min(w, d), anten = [2, pal.accent];
+    if (kind === 'dome' && !round) kind = 'spire';
+    if (kind === 'flat') {
+      out.push(solid(round, x, y + 2.5, z, w * 0.45, d * 0.45, 5, pal.trim));
+      out.push(cyl(x + w * 0.22, y + 1.8, z - d * 0.18, Math.max(2, w * 0.16), 3.6, pal.base));
+    } else if (kind === 'spire') {
+      out.push(solid(round, x, y + 4, z, s * 0.6, s * 0.6, 8, pal.trim));
+      out.push(solid(round, x, y + 15, z, s * 0.3, s * 0.3, 14, pal.trim));
+      out.push(cyl(x, y + 37, z, 1.2, 30, anten));
+    } else if (kind === 'dome') {
+      let cy = y;
+      [[0.92, 2.2], [0.72, 2.4], [0.48, 2.6], [0.2, 3]].forEach(([f, h], i) => { out.push(cyl(x, cy + h / 2, z, w * f, h, i < 3 ? [1, pal.glass] : pal.trim)); cy += h; });
+      out.push(cyl(x, cy + 5, z, 1, 10, anten));
+    } else {
+      if (round) out.push(cyl(x, y + 0.5, z, w + 1.4, 1, [5, pal.accent]), cyl(x, y + 6, z, w * 0.5, 10, [1, pal.glass]));
+      else {
+        for (const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]) out.push(box(x + sx * w / 2, y + 5, z + sz * d / 2, 1.2, 10, 1.2, [5, pal.accent]));
+        out.push(box(x, y + 10.4, z, w + 1.4, 0.8, d + 1.4, [5, pal.accent]));
+      }
+    }
+  };
+
+  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin'};
+  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin'];
+
+  const make = (shape, o, rng) => {
+    const pick = a => a[Math.floor(rng() * a.length)];
+    const pal = PALS[o.style === 'mixed' ? pick(Object.keys(PALS)) : o.style];
+    const win = o.win === 'auto' ? pal.win : o.win;
+    const H = o.minH + rng() * (o.maxH - o.minH), W = o.minW + rng() * (o.maxW - o.minW);
+    const kind = o.crown === 'auto' ? pick(['flat', 'spire', 'crown', 'dome']) : o.crown;
+    const out = [];
+    const D = W * (0.75 + rng() * 0.5);
+    const lowest = Math.max(60, H);
+    if (shape === 'block' || shape === 'cylinder') {
+      const round = shape === 'cylinder', d = round ? W : D;
+      let y0 = 0;
+      if (rng() < 0.65) y0 = podium(0, 0, W + 14 + rng() * 12, d + 14 + rng() * 12, 10 + rng() * 8, round, pal, out);
+      const top = shaft({x: 0, z: 0, w: W, d, y0, h: lowest - y0, round, maxF: 26}, pal, win, out);
+      crown(kind, 0, top, 0, W, d, round, pal, out);
+    } else if (shape === 'stepped' || shape === 'roundStepped') {
+      const round = shape === 'roundStepped', n = 3 + Math.floor(rng() * 2);
+      const share = [0.42, 0.28, 0.2, 0.1].slice(0, n), sum = share.reduce((a, b) => a + b, 0);
+      const f = [1, 0.78, 0.6, 0.44];
+      let y = 0, x = 0, z = 0, last = [W, round ? W : D];
+      for (let i = 0; i < n; i++) {
+        const w = W * f[i], d = round ? w : D * f[i];
+        if (i) { x += (rng() - 0.5) * (last[0] - w) * 0.6; z += (rng() - 0.5) * (last[1] - d) * 0.6; }
+        y = shaft({x, z, w, d, y0: y, h: lowest * share[i] / sum, round, maxF: 11}, pal, win, out);
+        last = [w, d];
+      }
+      crown(kind, x, y, z, last[0], last[1], round, pal, out);
+    } else if (shape === 'podium') {
+      const round = rng() < 0.5, d = round ? W : W * 0.9;
+      const y0 = podium(0, 0, W * 2, W * 1.6, 16 + rng() * 8, false, pal, out);
+      const top = shaft({x: W * 0.15, z: 0, w: W, d, y0, h: lowest - y0, round, maxF: 24}, pal, win, out);
+      crown(kind, W * 0.15, top, 0, W, d, round, pal, out);
+    } else {
+      const w = W * 0.8, round = rng() < 0.4, gap = W * 0.62;
+      const y0 = podium(0, 0, W * 2.9, W * 1.2, 7, false, pal, out);
+      const h2 = lowest * (0.85 + rng() * 0.1);
+      const t1 = shaft({x: -gap, z: 0, w, d: w, y0, h: lowest - y0, round, maxF: 16}, pal, win, out);
+      const t2 = shaft({x: gap, z: 0, w, d: w, y0, h: h2 - y0, round, maxF: 16}, pal, win, out);
+      crown(kind, -gap, t1, 0, w, w, round, pal, out);
+      crown(kind, gap, t2, 0, w, w, round, pal, out);
+      const yb = y0 + (h2 - y0) * 0.68, len = gap * 2 - w + 2;
+      out.push(box(0, yb, 0, len, 6, W * 0.35, pal.trim), box(0, yb, 0, len, 3.6, W * 0.35 + 0.5, [1, pal.glass]));
+    }
+    let hx = 0, hz = 0, hy = 0;
+    for (const p of out) { hx = Math.max(hx, Math.abs(p[1]) + p[4] / 2); hz = Math.max(hz, Math.abs(p[3]) + p[6] / 2); hy = Math.max(hy, p[2] + p[5] / 2); }
+    return {name: NAMES[shape], shape, w: r2(hx * 2), d: r2(hz * 2), h: r2(hy), p: out};
+  };
+
+  const generate = o => {
+    const list = [];
+    for (let i = 0; i < o.count; i++) {
+      const rng = mulberry(o.seed * 1009 + i * 7919 + 13);
+      const shape = o.shape === 'auto' ? SHAPES[Math.floor(rng() * SHAPES.length)] : o.shape;
+      list.push(make(shape, o, rng));
+    }
+    return list;
+  };
+  return {generate, MATS};
+})();
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const IDS = ['shape','count','seed','style','crown','win','minH','maxH','minW','maxW','what','union'];
+const SAVE = 'mdltrace.bgen', LIB = 'mdltrace.buildings', MAX_LIB = 60;
+try { const s = JSON.parse(localStorage.getItem(SAVE)) || {}; for (const id of IDS) if (id in s) { if ($(id).type === 'checkbox') $(id).checked = s[id]; else $(id).value = s[id]; } } catch {}
+const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(Object.fromEntries(IDS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value])))); } catch {} };
+const loadLib = () => { try { const l = JSON.parse(localStorage.getItem(LIB)); return Array.isArray(l) ? l : []; } catch { return []; } };
+const saveLib = l => { try { localStorage.setItem(LIB, JSON.stringify(l)); return true; } catch { return false; } };
+const say = t => { $('state').textContent = t; };
+const num = (id, lo, hi) => { const v = Number($(id).value); const c = Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo)); $(id).value = c; return c; };
+
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0c0c);
+scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x20281f, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(200, 400, 150); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(50, 1, 1, 6000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+const root = new THREE.Group(); scene.add(root);
+const boxGeo = new THREE.BoxGeometry(1, 1, 1), cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
+const mats = new Map();
+const material = (m, c) => {
+  const key = m + '_' + c;
+  if (!mats.has(key)) {
+    const color = new THREE.Color(c);
+    mats.set(key, m === 5 ? new THREE.MeshBasicMaterial({color}) : new THREE.MeshStandardMaterial({color, roughness: m === 1 ? 0.15 : m === 2 ? 0.35 : 0.85, metalness: m === 1 ? 0.55 : m === 2 ? 0.7 : 0}));
+  }
+  return mats.get(key);
+};
+const resize = () => { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+new ResizeObserver(resize).observe(view);
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+let shown = [], selected = new Set(), groups = [], marks = [];
+const draw = (list, frame = true) => {
+  shown = list; selected = new Set();
+  root.clear(); groups = []; marks = [];
+  const cols = Math.ceil(Math.sqrt(list.length)), step = Math.max(40, ...list.map(b => Math.max(b.w, b.d))) + 36;
+  const rows = Math.ceil(list.length / cols);
+  list.forEach((b, i) => {
+    const g = new THREE.Group();
+    g.position.set((i % cols - (cols - 1) / 2) * step, 0, (Math.floor(i / cols) - (rows - 1) / 2) * step);
+    g.userData.i = i;
+    for (const [k, x, y, z, sx, sy, sz, ry, m, c] of b.p) {
+      const mesh = new THREE.Mesh(k ? cylGeo : boxGeo, material(m, c));
+      mesh.position.set(x, y, z); mesh.rotation.y = ry; mesh.scale.set(sx, sy, sz);
+      g.add(mesh);
+    }
+    const mark = new THREE.Mesh(new THREE.PlaneGeometry(b.w + 14, b.d + 14), new THREE.MeshBasicMaterial({color: 0xc4ff4d, transparent: true, opacity: 0.55}));
+    mark.rotation.x = -Math.PI / 2; mark.position.y = 0.2; mark.visible = false;
+    g.add(mark); marks.push(mark); groups.push(g); root.add(g);
+  });
+  const ground = new THREE.GridHelper(step * Math.max(cols, rows) + 200, Math.max(cols, rows) * 4 + 8, 0x2f3a36, 0x1a2220);
+  root.add(ground);
+  if (frame) {
+    const span = step * Math.max(cols, rows), tall = Math.max(...list.map(b => b.h));
+    camera.position.set(span * 0.55 + 80, tall * 0.8 + span * 0.25, span * 0.85 + 120);
+    controls.target.set(0, tall * 0.3, 0); controls.update();
+  }
+  say(`${list.length} building${list.length === 1 ? '' : 's'}, ${list.reduce((a, b) => a + b.p.length, 0)} parts.`);
+};
+
+const generate = () => {
+  persist();
+  draw(BuildGen.generate({shape: $('shape').value, count: Math.floor(num('count', 1, 40)), seed: Math.floor(num('seed', 0, 2e9)), style: $('style').value, crown: $('crown').value, win: $('win').value, minH: num('minH', 40, 900), maxH: Math.max(num('maxH', 40, 900), num('minH', 40, 900)), minW: num('minW', 12, 200), maxW: Math.max(num('maxW', 12, 200), num('minW', 12, 200))}));
+};
+
+// Click (not drag) to select a building.
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObjects(groups, true).find(h => h.object.geometry !== undefined && h.object.material.type !== 'MeshBasicMaterial' || h.object.material.color?.getHex() !== 0xc4ff4d);
+  if (!hit) return;
+  let o = hit.object; while (o && o.userData.i === undefined) o = o.parent;
+  if (!o) return;
+  const i = o.userData.i;
+  if (selected.has(i)) selected.delete(i); else selected.add(i);
+  marks[i].visible = selected.has(i);
+  say(`${selected.size} selected.`);
+});
+
+const renderLib = () => {
+  const lib = loadLib();
+  $('lib').replaceChildren(...lib.map((b, i) => {
+    const row = document.createElement('div');
+    const t = document.createElement('span'); t.textContent = `${b.name} ${Math.round(b.w)}x${Math.round(b.d)}x${Math.round(b.h)} (${b.p.length} parts)`;
+    const x = document.createElement('button'); x.type = 'button'; x.textContent = 'x';
+    x.onclick = () => { lib.splice(i, 1); saveLib(lib); renderLib(); };
+    row.append(t, x); return row;
+  }));
+  if (!lib.length) { const n = document.createElement('div'); n.textContent = 'Nothing saved yet.'; $('lib').append(n); }
+};
+const add = list => {
+  const lib = loadLib();
+  const room = MAX_LIB - lib.length;
+  if (!list.length) return say('Nothing to add.');
+  lib.push(...list.slice(0, Math.max(0, room)).map(b => ({name: b.name, w: b.w, d: b.d, h: b.h, p: b.p})));
+  if (!saveLib(lib)) return say('The browser would not save the library (storage full).');
+  renderLib();
+  say(list.length > room ? `Library is full (${MAX_LIB}); added ${Math.max(0, room)}.` : `Added ${list.length}. Open the Map Generator to place them on building lots.`);
+};
+$('addAll').onclick = () => add(shown);
+$('addSel').onclick = () => add([...selected].map(i => shown[i]));
+$('showLib').onclick = () => { const l = loadLib(); if (l.length) draw(l); else say('The library is empty.'); };
+$('clearLib').onclick = () => { if (loadLib().length && confirm('Remove every saved building?')) { saveLib([]); renderLib(); } };
+
+const lua = v => {
+  if (Array.isArray(v)) return '{' + v.map(lua).join(',') + '}';
+  if (typeof v === 'object' && v) return '{' + Object.entries(v).map(([k, x]) => k + '=' + lua(x)).join(',') + '}';
+  return typeof v === 'string' ? JSON.stringify(v) : String(v);
+};
+const source = () => {
+  const list = $('what').value === 'lib' ? loadLib() : (selected.size ? [...selected].map(i => shown[i]) : shown);
+  if (!list.length) throw new Error('Nothing to export.');
+  const data = {union: $('union').checked, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 40), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p}))};
+  return $('runtime').textContent.trim().replace('__DATA__', () => lua(data)) + '\n';
+};
+const save = (name, text) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: 'text/plain'}));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+const attempt = fn => { try { fn(); } catch (e) { say(e.message); } };
+$('copy').onclick = () => attempt(async () => { try { await navigator.clipboard.writeText(source()); say('Script copied.'); } catch { say('Copy was blocked; use Download .lua.'); } });
+$('dlLua').onclick = () => attempt(() => save('buildings.lua', source()));
+$('dlModel').onclick = () => attempt(() => save('BuildingBuilder.rbxmx', `<roblox version="4"><Item class="ModuleScript" referent="R0"><Properties><string name="Name">BuildingBuilder</string><ProtectedString name="Source"><![CDATA[${source()}]]></ProtectedString></Properties></Item></roblox>`));
+
+$('gen').onclick = generate;
+$('rand').onclick = () => { $('seed').value = Math.floor(Math.random() * 1000000); generate(); };
+for (const id of IDS) $(id).addEventListener('change', generate);
+renderLib();
+resize();
+generate();
+</script>
+</body>
+</html>
