@@ -7671,50 +7671,81 @@ function liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag = false, s
       order.forEach((a, k) => { parts[a.p.key] = {q: quat(a, bs[k])}; });
       setPose(parts);
     };
-    const under = k => floorY - (lowest(samples[k]) + y) > 0.001 * f.H;
-    const pitch = k => {
+    // Shape: the first m segments tilt down by equal steps to reach the floor, the rest tilt back up by equal steps so
+    // the end of the tail lies level on the grid. m is the fewest segments that can reach, so most of the tail drags.
+    const n = order.length;
+    const all = samples.flat();
+    if (!all.length) return;
+    const sunk = () => floorY - (lowest(all) + y) > 0.001 * f.H;
+    const tailPitch = () => {
       const c = new THREE.Vector3(), v = new THREE.Vector3();
-      for (const q of samples[k]) c.add(v.copy(q.v).applyMatrix4(q.m.matrixWorld));
-      c.divideScalar(samples[k].length).sub(order[k].p.group.getWorldPosition(v));
+      for (const q of all) c.add(v.copy(q.v).applyMatrix4(q.m.matrixWorld));
+      c.divideScalar(all.length).sub(order[0].p.group.getWorldPosition(v));
       return c.length() > 1e-6 ? Math.asin(Math.max(-1, Math.min(1, c.y / c.length()))) * 180 / Math.PI : 0;
     };
-    const MAX = 45, STEEP = 30;
-    for (let k = 0; k < order.length; k++) {
+    // Which way is "up", and how steeply does the tail already point?
+    const ups = new Array(n).fill(0);
+    let dirn = 1;
+    const setUps = () => { for (let k = 0; k < n; k++) bs[k] = dirn * ups[k]; apply(); };
+    setUps();
+    const pitch0 = tailPitch();
+    for (let k = 0; k < n; k++) ups[k] = 10 / n;
+    setUps();
+    if (tailPitch() < pitch0) dirn = -1;
+    ups.fill(0);
+    setUps();
+    const STEP = 12, REC = 25;
+    const shape = (m, d) => {
+      let left = m >= n ? 0 : m * d - pitch0;
+      for (let k = 0; k < n; k++) {
+        if (k < m) ups[k] = -d;
+        else {
+          // Level out straight after the descent, so the rest of the tail lies flat.
+          const r = Math.max(-REC, Math.min(REC, left));
+          ups[k] = r;
+          left -= r;
+        }
+      }
+      setUps();
+    };
+    let chosen = null;
+    for (let m = 1; m <= n && !chosen; m++) {
+      shape(m, STEP);
+      if (!sunk()) {
+        if (m === n) chosen = {m, d: STEP};
+        continue;
+      }
+      let lo = -STEP, hi = STEP;
+      shape(m, lo);
+      if (sunk()) {
+        chosen = {m, d: lo};
+        break;
+      }
+      for (let i = 0; i < 9; i++) {
+        const mid = (lo + hi) / 2;
+        shape(m, mid);
+        if (sunk()) hi = mid; else lo = mid;
+      }
+      chosen = {m, d: lo};
+    }
+    shape(chosen.m, chosen.d);
+    // Nothing may sink into the floor: lift any segment still below it, base first.
+    for (let k = 0; k < n; k++) {
       if (!samples[k].length) continue;
-      // Measure this segment lying level, so its distance above the floor and its length are known.
-      const levelTo = deg => {
-        bs[k] = 0;
-        apply();
-        const p0 = pitch(k);
-        bs[k] = 10;
-        apply();
-        const slope = (pitch(k) - p0) / 10;
-        return Math.abs(slope) > 1e-3 ? Math.max(-MAX, Math.min(MAX, (deg - p0) / slope)) : 0;
-      };
-      const flat = levelTo(0);
-      bs[k] = flat;
-      apply();
-      const gap = lowest(samples[k]) + y - floorY;
-      const c = new THREE.Vector3(), v = new THREE.Vector3();
-      for (const q of samples[k]) c.add(v.copy(q.v).applyMatrix4(q.m.matrixWorld));
-      const len = 2 * c.divideScalar(samples[k].length).distanceTo(order[k].p.group.getWorldPosition(v));
-      // Slope down that would just land at the end of this segment, never steeper than STEEP.
-      const drop = gap > 0 && len > 1e-6 ? Math.min(STEEP, Math.asin(Math.min(1, gap / len)) * 180 / Math.PI) : 0;
-      bs[k] = drop ? levelTo(-drop) : flat;
-      apply();
-      if (!under(k)) continue;
-      // Still sinking in: rise just enough to rest on the floor.
-      let lo = bs[k], hi = MAX;
+      const low = () => floorY - (lowest(samples[k]) + y) > 0.001 * f.H;
+      if (!low()) continue;
+      let lo = ups[k], hi = ups[k] + 30;
       for (let i = 0; i < 8; i++) {
         const mid = (lo + hi) / 2;
-        bs[k] = mid;
-        apply();
-        if (under(k)) lo = mid; else hi = mid;
+        ups[k] = mid;
+        setUps();
+        if (low()) lo = mid; else hi = mid;
       }
-      bs[k] = hi;
+      ups[k] = hi;
+      setUps();
     }
-    for (let k = 0; k < order.length; k++) bs[k] += swing / order.length;
-    apply();
+    for (let k = 0; k < n; k++) ups[k] += swing / n;
+    setUps();
     return;
   }
   const low = () => floorY - (lowest(tailS) + y) > 0.001 * f.H;
