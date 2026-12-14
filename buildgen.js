@@ -1,0 +1,178 @@
+// Pure generator: every building is a list of primitives [kind, x, y, z, sx, sy, sz, yaw, material, rgb].
+// kind 0 = box, 1 = cylinder (sy = height, sx = sz = diameter). The base sits at y = 0, centred on x/z = 0.
+const BuildGen = (() => {
+  const MATS = ['Concrete','Glass','Metal','Brick','SmoothPlastic','Neon','Slate'];
+  const rgb = (r, g, b) => (r << 16) | (g << 8) | b;
+  const r2 = v => Math.round(v * 100) / 100;
+  const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const PALS = {
+    glass:    {win:'curtain', wall:[2,rgb(45,78,104)],  glass:rgb(60,110,150),  trim:[2,rgb(190,198,208)], base:[0,rgb(120,126,132)], accent:rgb(110,220,255)},
+    concrete: {win:'ribbon',  wall:[0,rgb(176,172,164)], glass:rgb(70,100,120),  trim:[0,rgb(125,122,116)], base:[0,rgb(140,137,130)], accent:rgb(255,200,90)},
+    brick:    {win:'ribbon',  wall:[3,rgb(150,82,62)],   glass:rgb(40,56,70),    trim:[0,rgb(220,210,190)], base:[3,rgb(110,62,48)],   accent:rgb(255,170,60)},
+    dark:     {win:'ribbon',  wall:[6,rgb(52,56,64)],    glass:rgb(255,196,110), trim:[2,rgb(24,26,30)],    base:[6,rgb(36,38,44)],    accent:rgb(255,60,120)},
+    sand:     {win:'ribbon',  wall:[0,rgb(205,184,142)], glass:rgb(60,86,96),    trim:[0,rgb(240,236,226)], base:[0,rgb(170,150,112)], accent:rgb(60,220,200)}
+  };
+  const P = (k, x, y, z, sx, sy, sz, ry, m) => [k, r2(x), r2(y), r2(z), r2(sx), r2(sy), r2(sz), r2(ry), m[0], m[1], m[2] || 0];
+  const box = (x, y, z, sx, sy, sz, m, ry = 0) => P(0, x, y, z, sx, sy, sz, ry, m);
+  const cyl = (x, y, z, dia, h, m) => P(1, x, y, z, dia, h, dia, 0, m);
+  const solid = (round, x, y, z, w, d, h, m) => round ? cyl(x, y, z, w, h, m) : box(x, y, z, w, h, d, m);
+
+  // One tower section: core, window bands or glass fins, corner columns, roof slab. Returns the y of its top.
+  const shaft = (o, pal, win, out) => {
+    const {x, z, w, d, y0, h, round, maxF} = o;
+    const floors = Math.max(3, Math.min(maxF, Math.round(h / 6))), fh = h / floors;
+    const glass = [1, pal.glass, 1];
+    out.push(solid(round, x, y0 + h / 2, z, w, d, h, pal.wall));
+    if (win === 'ribbon') {
+      for (let i = 0; i < floors; i++) {
+        const lobby = i === 0, rh = lobby ? fh * 0.8 : fh * 0.5;
+        out.push(solid(round, x, y0 + fh * i + (lobby ? fh * 0.4 + 0.2 : fh * 0.5), z, w + 0.5, d + 0.5, rh, glass));
+      }
+    } else {
+      for (let i = 0; i < floors; i++) out.push(solid(round, x, y0 + fh * (i + 0.5), z, w + 0.4, d + 0.4, fh * 0.72, glass));
+      for (let i = 4; i < floors; i += 4) out.push(solid(round, x, y0 + fh * i, z, w + 1, d + 1, 0.9, pal.trim));
+    }
+    if (round) {
+      const n = Math.max(8, Math.min(18, Math.round(Math.PI * w / 5)));
+      for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; out.push(box(x + Math.cos(a) * w / 2, y0 + h / 2, z + Math.sin(a) * w / 2, 0.9, h, 0.9, pal.trim, Math.PI / 2 - a)); }
+    } else {
+      for (const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]) out.push(box(x + sx * w / 2, y0 + h / 2, z + sz * d / 2, 1.6, h, 1.6, pal.trim));
+      if (win === 'curtain') {
+        const nx = Math.min(5, Math.floor(w / 9)), nz = Math.min(5, Math.floor(d / 9));
+        for (let i = 1; i <= nx; i++) { const u = -w / 2 + w * i / (nx + 1); out.push(box(x + u, y0 + h / 2, z + d / 2, 0.6, h, 0.8, pal.trim), box(x + u, y0 + h / 2, z - d / 2, 0.6, h, 0.8, pal.trim)); }
+        for (let i = 1; i <= nz; i++) { const v = -d / 2 + d * i / (nz + 1); out.push(box(x + w / 2, y0 + h / 2, z + v, 0.8, h, 0.6, pal.trim), box(x - w / 2, y0 + h / 2, z + v, 0.8, h, 0.6, pal.trim)); }
+      }
+    }
+    out.push(solid(round, x, y0 + h + 0.6, z, w + 1.2, d + 1.2, 1.2, pal.trim));
+    return y0 + h + 1.2;
+  };
+
+  const podium = (x, z, w, d, h, round, pal, out) => {
+    out.push(solid(round, x, h / 2, z, w, d, h, pal.base));
+    out.push(solid(round, x, h * 0.45, z, w + 0.5, d + 0.5, h * 0.4, [1, pal.glass, 1]));
+    out.push(solid(round, x, h + 0.6, z, w + 1.2, d + 1.2, 1.2, pal.trim));
+    return h + 1.2;
+  };
+
+  const crown = (kind, x, y, z, w, d, round, pal, out) => {
+    const s = round ? w : Math.min(w, d), anten = [2, pal.accent];
+    if (kind === 'dome' && !round) kind = 'spire';
+    if (kind === 'flat') {
+      out.push(solid(round, x, y + 2.5, z, w * 0.45, d * 0.45, 5, pal.trim));
+      out.push(cyl(x + w * 0.22, y + 1.8, z - d * 0.18, Math.max(2, w * 0.16), 3.6, pal.base));
+    } else if (kind === 'spire') {
+      out.push(solid(round, x, y + 4, z, s * 0.6, s * 0.6, 8, pal.trim));
+      out.push(solid(round, x, y + 15, z, s * 0.3, s * 0.3, 14, pal.trim));
+      out.push(cyl(x, y + 37, z, 1.2, 30, anten));
+    } else if (kind === 'dome') {
+      let cy = y;
+      [[0.92, 2.2], [0.72, 2.4], [0.48, 2.6], [0.2, 3]].forEach(([f, h], i) => { out.push(cyl(x, cy + h / 2, z, w * f, h, i < 3 ? [1, pal.glass, 1] : pal.trim)); cy += h; });
+      out.push(cyl(x, cy + 5, z, 1, 10, anten));
+    } else {
+      if (round) out.push(cyl(x, y + 0.5, z, w + 1.4, 1, [5, pal.accent]), cyl(x, y + 6, z, w * 0.5, 10, [1, pal.glass, 1]));
+      else {
+        for (const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]) out.push(box(x + sx * w / 2, y + 5, z + sz * d / 2, 1.2, 10, 1.2, [5, pal.accent]));
+        out.push(box(x, y + 10.4, z, w + 1.4, 0.8, d + 1.4, [5, pal.accent]));
+      }
+    }
+  };
+
+  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin'};
+  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin'];
+
+  const make = (shape, o, rng) => {
+    const pick = a => a[Math.floor(rng() * a.length)];
+    const pal = PALS[o.style === 'mixed' ? pick(Object.keys(PALS)) : o.style];
+    const win = o.win === 'auto' ? pal.win : o.win;
+    const H = o.minH + rng() * (o.maxH - o.minH), W = o.minW + rng() * (o.maxW - o.minW);
+    const kind = o.crown === 'auto' ? pick(['flat', 'spire', 'crown', 'dome']) : o.crown;
+    const out = [];
+    const D = W * (0.75 + rng() * 0.5);
+    const lowest = Math.max(60, H);
+    if (shape === 'block' || shape === 'cylinder') {
+      const round = shape === 'cylinder', d = round ? W : D;
+      let y0 = 0;
+      if (rng() < 0.65) y0 = podium(0, 0, W + 14 + rng() * 12, d + 14 + rng() * 12, 10 + rng() * 8, round, pal, out);
+      const top = shaft({x: 0, z: 0, w: W, d, y0, h: lowest - y0, round, maxF: 26}, pal, win, out);
+      crown(kind, 0, top, 0, W, d, round, pal, out);
+    } else if (shape === 'stepped' || shape === 'roundStepped') {
+      const round = shape === 'roundStepped', n = 3 + Math.floor(rng() * 2);
+      const share = [0.42, 0.28, 0.2, 0.1].slice(0, n), sum = share.reduce((a, b) => a + b, 0);
+      const f = [1, 0.78, 0.6, 0.44];
+      let y = 0, x = 0, z = 0, last = [W, round ? W : D];
+      for (let i = 0; i < n; i++) {
+        const w = W * f[i], d = round ? w : D * f[i];
+        if (i) { x += (rng() - 0.5) * (last[0] - w) * 0.6; z += (rng() - 0.5) * (last[1] - d) * 0.6; }
+        y = shaft({x, z, w, d, y0: y, h: lowest * share[i] / sum, round, maxF: 11}, pal, win, out);
+        last = [w, d];
+      }
+      crown(kind, x, y, z, last[0], last[1], round, pal, out);
+    } else if (shape === 'podium') {
+      const round = rng() < 0.5, d = round ? W : W * 0.9;
+      const y0 = podium(0, 0, W * 2, W * 1.6, 16 + rng() * 8, false, pal, out);
+      const top = shaft({x: W * 0.15, z: 0, w: W, d, y0, h: lowest - y0, round, maxF: 24}, pal, win, out);
+      crown(kind, W * 0.15, top, 0, W, d, round, pal, out);
+    } else {
+      const w = W * 0.8, round = rng() < 0.4, gap = W * 0.62;
+      const y0 = podium(0, 0, W * 2.9, W * 1.2, 7, false, pal, out);
+      const h2 = lowest * (0.85 + rng() * 0.1);
+      const t1 = shaft({x: -gap, z: 0, w, d: w, y0, h: lowest - y0, round, maxF: 16}, pal, win, out);
+      const t2 = shaft({x: gap, z: 0, w, d: w, y0, h: h2 - y0, round, maxF: 16}, pal, win, out);
+      crown(kind, -gap, t1, 0, w, w, round, pal, out);
+      crown(kind, gap, t2, 0, w, w, round, pal, out);
+      const yb = y0 + (h2 - y0) * 0.68, len = gap * 2 - w + 2;
+      out.push(box(0, yb, 0, len, 6, W * 0.35, pal.trim), box(0, yb, 0, len, 3.6, W * 0.35 + 0.5, [1, pal.glass, 1]));
+    }
+    let hx = 0, hz = 0, hy = 0;
+    for (const p of out) { hx = Math.max(hx, Math.abs(p[1]) + p[4] / 2); hz = Math.max(hz, Math.abs(p[3]) + p[6] / 2); hy = Math.max(hy, p[2] + p[5] / 2); }
+    return {name: NAMES[shape], shape, w: r2(hx * 2), d: r2(hz * 2), h: r2(hy), p: out};
+  };
+
+  const generate = o => {
+    const list = [];
+    for (let i = 0; i < o.count; i++) {
+      const rng = mulberry(o.seed * 1009 + i * 7919 + 13);
+      const shape = o.shape === 'auto' ? SHAPES[Math.floor(rng() * SHAPES.length)] : o.shape;
+      list.push(make(shape, o, rng));
+    }
+    return list;
+  };
+  // Window flag; designs saved before it existed count their glass as windows.
+  const isWindow = p => (p[10] === undefined ? p[8] === 1 : p[10] === 1);
+  const DEFAULTS = {shape:'auto', count:24, seed:1, style:'mixed', crown:'auto', win:'auto', minH:90, maxH:220, minW:24, maxW:48};
+
+  // One design per lot [x, y, z, width, depth, angle]: the best fitting of a few random picks, turned if that fits better.
+  // Returns [design, x, y, z, yaw, horizontal scale, height scale].
+  const place = (lots, designs, seed) => {
+    if (!designs.length) return [];
+    const rng = mulberry((seed | 0) * 31 + 5);
+    return lots.map(([x, y, z, w, d, a]) => {
+      let best = null;
+      for (let t = 0; t < 6; t++) {
+        const i = Math.floor(rng() * designs.length), b = designs[i];
+        for (const turn of [0, 1]) {
+          const s = Math.min((w - 1) / (turn ? b.d : b.w), (d - 1) / (turn ? b.w : b.d), 1);
+          if (!best || s > best.s) best = {i, s, turn};
+        }
+      }
+      const sy = Math.min(1, Math.max(best.s, 0.45 + rng() * 0.2));
+      const r3 = v => Math.round(v * 1000) / 1000;
+      return [best.i, x, y, z, r3(a + best.turn * Math.PI / 2), r3(best.s), r3(sy)];
+    });
+  };
+
+  // Preview stand-in: only the chunky walls, no windows, fins or roof details.
+  const lowDetail = b => {
+    const big = b.p.filter(p => !isWindow(p) && p[4] >= b.w * 0.2 && p[6] >= b.d * 0.2 && p[5] >= 4);
+    return big.length ? big : b.p.slice(0, 1);
+  };
+
+  const pack = list => {
+    const buildings = list.map((b, i) => ({name: b.name + '_' + (i + 1), w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), isWindow(p) ? 1 : 0])}));
+    let id = 2166136261;
+    for (const c of JSON.stringify(buildings)) id = Math.imul(id ^ c.charCodeAt(0), 16777619) >>> 0;
+    return {version: 1, id: id.toString(16), materials: MATS, fields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window'], buildings};
+  };
+  const library = () => { try { const l = JSON.parse(localStorage.getItem('mdltrace.buildings')); return Array.isArray(l) ? l : []; } catch { return []; } };
+  return {generate, place, lowDetail, pack, library, isWindow, DEFAULTS, MATS};
+})();
