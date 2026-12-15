@@ -70,11 +70,15 @@ Dorsals, teeth, toe nails and tongues are split into their own meshes that stay 
 
 Options -> **Highlight cuts** shows dorsals in magenta, teeth in cyan, tongues in green and claws in orange. It is display only.
 
+## Colour tones
+
+On by default (Export tab). The model's texture is read once to find its colour tones, and every mesh is split into one flat, untextured mesh per tone; triangles that straddle two tones are subdivided so the border follows the paint. Dorsals, teeth, tongue, claws and black areas get their own entries. Each entry has only a colour and a Roblox material, with a preview ball, and the viewer draws remade versions of those materials scaled to the export height. Choose **Original texture** to see the source model.
+
 ## Export to Roblox
 
 The Export tab sends the open model to `rtischeduler/KO-Rescript` under `Kaijus/<Name>/`: one `.glb` per mesh, the textures as shown in the viewer, and every animation baked at 30 fps. It needs a GitHub token belonging to the repository owner with contents write access to KO-Rescript. The token is never part of the code; it is only kept in this browser if you tick "Remember on this device". Then run the "Convert Kaiju" workflow in KO-Rescript.
 
-**Include animations** turns animation export on or off, and the list beside it picks one clip or all of them. Clips already in KO-Rescript are kept when the parts and height match. With Auto-texture set to **Roblox materials**, meshes are split by colour, exported without textures, and each entry in `kaiju.json` has a `material` field.
+**Include animations** turns animation export on or off, and the list beside it picks one clip or all of them. Clips already in KO-Rescript are kept when the parts and height match. With Colour tones set to **Recolour**, meshes are split by colour tone, exported without textures, and each entry in `kaiju.json` has a `color` and a `material` field.
 
 Tick "Has a beam" on the Export tab if the kaiju fires a beam. Pick the part the beam starts on (the head is chosen for you) and set the start position in studs from the middle of that part: Right, Up and Forward. An orange dot in the viewer shows the spot and follows the part during animations. Drag the move arrows on the dot to place it anywhere (the numbers update as you drag), or type the numbers; the arrows show while the model is at rest. The beam color and width are sent too. The position goes into `kaiju.json` as `beam`, and the converter builds the `BeamStart`/`BeamEnd` attachments and beams from it, so the game's beam attack uses the real beam.
 

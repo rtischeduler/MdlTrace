@@ -305,21 +305,14 @@ details[open]>summary{margin-bottom:8px}
 
       <div class="pane" data-pane="export" hidden>
         <section class="card">
-          <h2>Auto-texture</h2>
+          <h2>Colour tones</h2>
           <select id="texMode" aria-label="Texture">
+            <option value="tones">Recolour (no textures)</option>
             <option value="off">Original texture</option>
-            <option value="flat">Clean colours</option>
-            <option value="roblox">Roblox materials</option>
           </select>
-          <div class="slider"><label for="tex_colors">Colours</label><output id="tex_colorsOut">10</output><input id="tex_colors" type="range" min="2" max="24" step="1" value="10"></div>
-          <div class="slider"><label for="tex_clean">Mark removal</label><output id="tex_cleanOut">3</output><input id="tex_clean" type="range" min="0" max="8" step="1" value="3"></div>
-          <div class="slider"><label for="tex_fade">Colour fade</label><output id="tex_fadeOut">4</output><input id="tex_fade" type="range" min="0" max="12" step="1" value="4"></div>
-          <div class="slider"><label for="tex_detail">Surface detail</label><output id="tex_detailOut">6</output><input id="tex_detail" type="range" min="0" max="10" step="1" value="6"></div>
           <select id="texAll" aria-label="Set all materials" hidden></select>
           <div id="texTones" style="display:flex;flex-direction:column;gap:6px"></div>
-          <div id="texPalette" style="display:flex;flex-direction:column;gap:4px"></div>
-          <button id="texSave" type="button">Download textures and palette</button>
-          <p class="hint">Colours are read from the model's texture, so fins, teeth, eyes and tongue keep their own spots. Roblox materials are a preview look.</p>
+          <p class="hint">Each colour tone becomes its own flat mesh with a Roblox material. Hover or tap a preview to find that tone on the model. The material previews are remakes, so Studio will look a little different.</p>
         </section>
         <section class="card">
           <h2>Export to Roblox</h2>
@@ -448,7 +441,7 @@ details[open]>summary{margin-bottom:8px}
         <div id="optMenu" class="glass" hidden>
           <button id="space" title="Gizmo space">Local</button>
           <label class="check"><input id="snap" type="checkbox"> Snap 15°</label>
-          <label class="check"><input id="colors" type="checkbox" checked> Part colors</label>
+          <label class="check"><input id="colors" type="checkbox"> Part colors</label>
           <label class="check"><input id="joints" type="checkbox" checked> Joints</label>
           <label class="check"><input id="tpose" type="checkbox" checked> T-pose rigs</label>
           <label class="check"><input id="remodel" type="checkbox" checked> Roblox remodel</label>
@@ -603,7 +596,7 @@ document.addEventListener('click', e => { if (!optMenu.hidden && !optMenu.contai
 
 const state = {
   fix: {on: false, smooth: 2, bulge: 0.6},
-  tex: {mode: 'off', colors: 10, clean: 3, fade: 4, detail: 6, picks: {}, tones: {}},
+  tex: {v: 2, mode: 'tones', picks: {}},
   next: null,
   source: null,
   name: '',
@@ -5164,6 +5157,7 @@ async function applyTriangles() {
     now += next.index.count / 3;
     all += count / 3;
   }
+  if (state.tex.mode !== 'off') applyColorMode();
   note.textContent = now.toLocaleString() + ' of ' + all.toLocaleString() + ' triangles shown. Part borders and the overall shape are protected, so some models stop short of the slider value.';
 }
 function creaseGeometry(full, idx) {
@@ -5477,11 +5471,17 @@ function applyColorMode() {
   const on = el.colors.checked;
   const textured = state.tex.mode !== 'off' && state.parts.length > 0;
   if (textured) autoBuild();
+  else { clearPieces(); auto.sig = ''; auto.groups = []; }
   const show = $('#dorsalShow').checked, fins = new Set(), cuts = new Set();
   for (const p of state.parts) for (const m of p.meshes) {
     if (m.userData.dorsal) fins.add(m.userData.dorsal);
     if (m.userData.cut) cuts.add(m.userData.cut.toLowerCase());
-    m.material = show && m.userData.dorsal ? DORSAL_SHOW : show && m.userData.cut ? CUT_SHOW[m.userData.cut] : on ? p.colorMat : textured ? autoMaterial(m.userData.orig) : m.userData.orig;
+    const over = show && m.userData.dorsal ? DORSAL_SHOW : show && m.userData.cut ? CUT_SHOW[m.userData.cut] : on ? p.colorMat : null;
+    m.material = over || (textured ? HIDDEN : m.userData.orig);
+  }
+  for (const piece of auto.pieces) {
+    piece.visible = !on && !(show && (piece.userData.host.userData.dorsal || piece.userData.host.userData.cut));
+    piece.material = toneMaterial(piece.userData.tone);
   }
   $('#dorsalCount').textContent = state.parts.length ? '(' + [fins.size + ' dorsals', ...cuts].join(', ') + ')' : '';
   autoPanel();
@@ -6063,16 +6063,23 @@ el.colors.addEventListener('change', applyColorMode);
 $('#darkSolid').addEventListener('change', () => { scheduleDetect(); saveSoon(); });
 $('#dorsalShow').addEventListener('change', () => { applyColorMode(); saveSoon(); });
 
-// ---- Auto-texture: flat colours taken from the model's own texture, optionally finished as Roblox materials ----
-// name: [roughness, metalness, grain, glow]. A preview approximation, not Roblox's own material textures.
+// ---- Colour tones: the texture is read once, meshes are split into one flat mesh per tone, finished as Roblox materials ----
 const RBX = {
-  SmoothPlastic: [0.45, 0, 0, 0], Plastic: [0.6, 0, 0.04, 0], Slate: [0.85, 0, 0.16, 0], Rock: [0.9, 0, 0.22, 0], Basalt: [0.8, 0, 0.2, 0],
-  Granite: [0.6, 0, 0.18, 0], Sand: [1, 0, 0.12, 0], Pebble: [0.85, 0, 0.2, 0], Concrete: [0.95, 0, 0.1, 0], Fabric: [1, 0, 0.1, 0],
-  Leather: [0.7, 0, 0.1, 0], Wood: [0.75, 0, 0.1, 0], Metal: [0.35, 0.8, 0.03, 0], Foil: [0.2, 0.9, 0.08, 0], Ice: [0.12, 0.1, 0.04, 0],
-  Glass: [0.05, 0, 0, 0], Neon: [0.4, 0, 0, 1], CrackedLava: [0.8, 0, 0.2, 0.35]
+  SmoothPlastic: {r: 0.4, m: 0, p: 0}, Plastic: {r: 0.55, m: 0, p: 1, s: 0.12, b: 0.15}, Slate: {r: 0.85, m: 0, p: 2, s: 1.6, b: 1.2},
+  Rock: {r: 0.9, m: 0, p: 3, s: 2.2, b: 1.8}, Basalt: {r: 0.8, m: 0, p: 4, s: 1.4, b: 1.5}, Granite: {r: 0.55, m: 0, p: 5, s: 0.45, b: 0.4},
+  Marble: {r: 0.25, m: 0, p: 6, s: 3, b: 0}, Limestone: {r: 0.9, m: 0, p: 7, s: 1.2, b: 0.6}, Sandstone: {r: 0.95, m: 0, p: 8, s: 1.2, b: 0.7},
+  Sand: {r: 1, m: 0, p: 7, s: 0.3, b: 0.35}, Ground: {r: 1, m: 0, p: 3, s: 0.9, b: 0.9}, Mud: {r: 0.7, m: 0, p: 3, s: 1.6, b: 0.8},
+  Grass: {r: 1, m: 0, p: 9, s: 0.5, b: 0.9}, Snow: {r: 0.85, m: 0, p: 7, s: 1.8, b: 0.3}, Pebble: {r: 0.8, m: 0, p: 10, s: 0.9, b: 1.6},
+  Cobblestone: {r: 0.85, m: 0, p: 10, s: 2, b: 2}, Brick: {r: 0.9, m: 0, p: 11, s: 2, b: 1.2}, Concrete: {r: 0.95, m: 0, p: 7, s: 0.7, b: 0.4},
+  Asphalt: {r: 0.95, m: 0, p: 5, s: 0.35, b: 0.6}, Fabric: {r: 1, m: 0, p: 12, s: 0.45, b: 0.6}, Leather: {r: 0.65, m: 0, p: 13, s: 0.6, b: 0.8},
+  Wood: {r: 0.7, m: 0, p: 14, s: 1.5, b: 0.3}, WoodPlanks: {r: 0.7, m: 0, p: 15, s: 2, b: 0.8}, Metal: {r: 0.35, m: 0.8, p: 1, s: 0.25, b: 0.08},
+  CorrodedMetal: {r: 0.75, m: 0.5, p: 16, s: 2, b: 0.6}, DiamondPlate: {r: 0.35, m: 0.8, p: 17, s: 1.4, b: 1.5}, Foil: {r: 0.22, m: 0.9, p: 2, s: 1, b: 2.2},
+  Ice: {r: 0.08, m: 0.15, p: 18, s: 2.5, b: 0.25}, Glacier: {r: 0.25, m: 0.05, p: 2, s: 3, b: 1}, Glass: {r: 0.03, m: 0.1, p: 0, a: 0.5},
+  ForceField: {r: 0.3, m: 0, p: 19, s: 2, b: 0, a: 0.55}, Neon: {r: 0.4, m: 0, p: 0, glow: 1}, CrackedLava: {r: 0.85, m: 0, p: 20, s: 3, b: 1.4}
 };
+const FLAT_NAMES = {Dorsals: 'Dorsals', Teeth: 'Teeth', Tongue: 'Tongue', Claws: 'Claws', Dark: 'Black areas'};
+const MAX_TONES = 10;
 
-// sRGB to Lab, with lightness turned down so baked shading does not split one colour into several.
 function toLab(r, g, b) {
   const lin = c => (c /= 255) > 0.04045 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92;
   const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
@@ -6088,7 +6095,6 @@ function nearestColor(lab, centres) {
   return best;
 }
 
-// samples: [[r, g, b]]. Farthest-point seeds keep small but distinct colours (eyes, teeth, tongue) in the palette.
 function makePalette(samples, k) {
   if (!samples.length) return [];
   const labs = samples.map(c => toLab(...c));
@@ -6113,421 +6119,499 @@ function makePalette(samples, k) {
   return sums.map((s, c) => ({lab: centres[c], rgb: [3, 4, 5].map(a => Math.round(s[a] / (s[6] || 1))), n: s[6]})).filter(p => p.n).sort((a, b) => b.n - a.n);
 }
 
-// labels: one palette index per pixel, -1 outside the UV islands. Removes scratches and specks in place.
-function cleanLabels(labels, W, H, palette, strength) {
-  if (!strength) return labels;
-  const count = new Int32Array(palette.length);
-  for (let pass = 0; pass < Math.ceil(strength / 2); pass++) {
-    const from = labels.slice();
-    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-      const i = y * W + x;
-      if (from[i] < 0) continue;
-      let best = from[i], n = 0;
-      for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx++) {
-        const v = from[i + dy + dx];
-        if (v >= 0 && ++count[v] > n) { n = count[v]; best = v; }
-      }
-      for (let dy = -W; dy <= W; dy += W) for (let dx = -1; dx <= 1; dx++) { const v = from[i + dy + dx]; if (v >= 0) count[v] = 0; }
-      if (n >= 5) labels[i] = best;
-    }
-  }
-  const minArea = strength * strength * 12 * (W * H) / (1024 * 1024);
-  const seen = new Uint8Array(W * H), stack = [], blob = [];
-  for (let s = 0; s < W * H; s++) {
-    const own = labels[s];
-    if (own < 0 || seen[s]) continue;
-    seen[s] = 1; stack.push(s); blob.length = 0;
-    const around = new Map();
-    let x0 = W, x1 = 0, y0 = H, y1 = 0;
-    while (stack.length) {
-      const i = stack.pop(), x = i % W, y = (i - x) / W;
-      blob.push(i);
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
-        if (j < 0 || j >= W * H || labels[j] < 0) continue;
-        if (labels[j] !== own) around.set(labels[j], (around.get(labels[j]) || 0) + 1);
-        else if (!seen[j]) { seen[j] = 1; stack.push(j); }
-      }
-    }
-    if (blob.length >= minArea || !around.size) continue;
-    const to = [...around].sort((a, b) => b[1] - a[1])[0][0];
-    // A compact spot far brighter or more vivid than its surroundings is a tooth or an eye, not a scratch.
-    const a = palette[own].lab, b = palette[to].lab;
-    const stands = a[0] - b[0] > 18 || Math.hypot(a[1], a[2]) - Math.hypot(b[1], b[2]) > 25;
-    if (stands && blob.length > 6 && blob.length > 0.35 * (x1 - x0 + 1) * (y1 - y0 + 1)) continue;
-    for (const i of blob) labels[i] = to;
-  }
-  return labels;
-}
-
-// ---- tone helpers ----
-// Box blur of an interleaved 3-channel image that only averages pixels inside the mask.
-function maskBlur(src, mask, W, H, r) {
-  if (!r) return src;
-  let cur = Float32Array.from(src);
-  const pass = (step, stride, len, lines) => {
-    const next = Float32Array.from(cur), sum = [0, 0, 0];
-    for (let l = 0; l < lines; l++) {
-      let n = 0; sum.fill(0);
-      const add = (p, sign) => {
-        const i = l * stride + p * step;
-        if (!mask[i]) return;
-        n += sign;
-        for (let c = 0; c < 3; c++) sum[c] += sign * cur[i * 3 + c];
-      };
-      for (let p = 0; p < Math.min(r, len); p++) add(p, 1);
-      for (let p = 0; p < len; p++) {
-        if (p + r < len) add(p + r, 1);
-        if (p - r - 1 >= 0) add(p - r - 1, -1);
-        const i = l * stride + p * step;
-        if (mask[i]) for (let c = 0; c < 3; c++) next[i * 3 + c] = sum[c] / n;
-      }
-    }
-    cur = next;
-  };
-  // Two rounds give a soft ramp rather than a straight one.
-  for (let k = 0; k < 2; k++) { pass(1, W, W, H); pass(W, 1, H, W); }
-  return cur;
-}
-
-// Palette entries of a like hue (or like greys) form one tone. Returns arrays of palette indices.
-function toneGroups(palette) {
+function findTones(samples) {
+  const palette = makePalette(samples, 16);
   const tones = [];
   palette.forEach((p, i) => {
     const [L, a, b] = p.lab, grey = Math.hypot(a, b) < 10, hue = Math.atan2(b, a) * 180 / Math.PI;
-    const t = tones.find(t => t.grey === grey && Math.abs(t.L - L) < (grey ? 16 : 24) && (grey || Math.abs((hue - t.hue + 540) % 360 - 180) < 28));
-    if (t) t.list.push(i); else tones.push({grey, L, hue, list: [i]});
+    let t = tones.find(t => t.grey === grey && Math.abs(t.L - L) < (grey ? 16 : 24) && (grey || Math.abs((hue - t.hue + 540) % 360 - 180) < 28));
+    if (!t) tones.push(t = {grey, L, hue, lab: p.lab, list: [], n: 0, sum: [0, 0, 0]});
+    t.list.push(i);
+    t.n += p.n;
+    for (let c = 0; c < 3; c++) t.sum[c] += p.rgb[c] * p.n;
   });
-  return tones.map(t => t.list);
+  const total = samples.length || 1;
+  while (tones.length > 1) {
+    tones.sort((a, b) => b.n - a.n);
+    const near = t => tones.filter(o => o !== t).reduce((a, b) => gap2(b.lab, t.lab) < gap2(a.lab, t.lab) ? b : a);
+    let gone = tones.slice().reverse().find(t => t.n / total < 0.0008 || t.n / total < 0.006 && gap2(near(t).lab, t.lab) < 900);
+    if (!gone && tones.length > MAX_TONES) gone = tones[tones.length - 1];
+    if (!gone) break;
+    const into = near(gone);
+    into.list.push(...gone.list);
+    tones.splice(tones.indexOf(gone), 1);
+  }
+  const toneOfEntry = [];
+  tones.forEach((t, i) => {
+    for (const e of t.list) toneOfEntry[e] = i;
+    t.hex = hexOf(t.sum.map(x => Math.round(x / t.n)));
+  });
+  return {tones, centres: palette.map(p => p.lab), toneOfEntry};
 }
 
-// adj: brightness b, contrast c, saturation s (-100..100) and hue shift h (degrees). mean: the tone's average colour.
-function toneAdjust(rgb, mean, adj) {
-  if (!adj) return rgb;
-  const {b = 0, c = 0, s = 0, h = 0} = adj;
-  let [r, g, bl] = rgb.map((v, i) => Math.min(1, Math.max(0, (mean[i] + (v - mean[i]) * (1 + c / 100) + b * 1.27) / 255)));
-  const max = Math.max(r, g, bl), min = Math.min(r, g, bl), d = max - min, l = (max + min) / 2;
-  let hue = !d ? 0 : max === r ? (g - bl) / d : max === g ? (bl - r) / d + 2 : (r - g) / d + 4;
-  hue = (((hue * 60 + h) % 360) + 360) % 360;
-  const sat = Math.min(1, (d ? d / (1 - Math.abs(2 * l - 1)) : 0) * (1 + s / 100));
-  const k = n => (n + hue / 30) % 12, q = sat * Math.min(l, 1 - l);
-  return [0, 8, 4].map(n => Math.round(255 * (l - q * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))));
-}
-// ---- end tone helpers ----
-
-const auto = {tones: [], sig: '', sources: new Map(), palette: [], made: new Map()};
-const autoKey = m => (m.map ? m.map.uuid : m.emissiveMap ? m.emissiveMap.uuid : 'flat') + '|' + (m.color ? m.color.getHexString() : '');
+const auto = {sig: '', groups: [], made: new Map(), pieces: []};
 const colorMapOf = m => m.map || m.emissiveMap || null;
 const hexOf = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
+const rgbOf = hex => [1, 3, 5].map(a => parseInt(hex.slice(a, a + 2), 16));
 
-// Reads one source texture (tinted by its material colour) and masks it to the UVs the model really uses.
-function readSource(mat, geos) {
-  const map = colorMapOf(mat), img = map.image;
-  const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
-  const W = Math.max(1, Math.round(img.width * scale)), H = Math.max(1, Math.round(img.height * scale));
-  const canvas = Object.assign(document.createElement('canvas'), {width: W, height: H});
-  const g = canvas.getContext('2d', {willReadFrequently: true});
-  g.drawImage(img, 0, 0, W, H);
-  const data = g.getImageData(0, 0, W, H).data;
-  const tint = mat.map && mat.color ? new THREE.Color().copy(mat.color).convertLinearToSRGB() : null;
-  if (tint) for (let i = 0; i < data.length; i += 4) { data[i] *= tint.r; data[i + 1] *= tint.g; data[i + 2] *= tint.b; }
-  g.clearRect(0, 0, W, H);
-  g.fillStyle = g.strokeStyle = '#fff';
-  g.lineWidth = 2;
-  map.updateMatrix();
-  const v = new THREE.Vector2();
-  for (const geo of geos) {
-    const uv = geo.attributes[map.channel ? 'uv' + map.channel : 'uv'];
-    if (!uv) continue;
-    const idx = geo.index ? geo.index.array : null, n = idx ? idx.length : uv.count;
-    g.beginPath();
-    for (let t = 0; t + 2 < n; t += 3) {
-      const p = [0, 1, 2].map(k => {
-        v.fromBufferAttribute(uv, idx ? idx[t + k] : t + k).applyMatrix3(map.matrix);
-        return [v.x, map.flipY ? 1 - v.y : v.y];
-      });
-      const ox = Math.floor(Math.min(p[0][0], p[1][0], p[2][0]) + 1e-4), oy = Math.floor(Math.min(p[0][1], p[1][1], p[2][1]) + 1e-4);
-      p.forEach((q, k) => g[k ? 'lineTo' : 'moveTo']((q[0] - ox) * W, (q[1] - oy) * H));
-      g.closePath();
+function toneName(hex) {
+  const [r, g, b] = rgbOf(hex).map(v => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+  if (d < 0.09) return l < 0.14 ? 'Black' : l < 0.35 ? 'Dark grey' : l < 0.65 ? 'Grey' : l < 0.86 ? 'Light grey' : 'White';
+  const h = (60 * (max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4) + 360) % 360;
+  const name = h < 15 || h >= 345 ? 'red' : h < 45 ? (l < 0.45 ? 'brown' : 'orange') : h < 70 ? 'yellow' : h < 165 ? 'green' : h < 200 ? 'teal' : h < 255 ? 'blue' : h < 295 ? 'purple' : 'pink';
+  const full = (l < 0.3 ? 'Dark ' : l > 0.68 ? 'Light ' : '') + name;
+  return full[0].toUpperCase() + full.slice(1);
+}
+
+function colorReader(m) {
+  const orig = m.userData.orig, map = orig.map || orig.emissiveMap || null, geo = m.geometry;
+  const uv = map && geo.attributes[map.channel ? 'uv' + map.channel : 'uv'];
+  const col = orig.vertexColors ? geo.attributes.color : null;
+  let img = null;
+  if (uv && map.image && map.image.width) {
+    img = auto.images.get(map.image);
+    if (!img) {
+      const scale = Math.min(1, 1024 / Math.max(map.image.width, map.image.height));
+      const W = Math.max(1, Math.round(map.image.width * scale)), H = Math.max(1, Math.round(map.image.height * scale));
+      const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true});
+      g.drawImage(map.image, 0, 0, W, H);
+      auto.images.set(map.image, img = {W, H, data: g.getImageData(0, 0, W, H).data});
     }
-    g.fill();
-    g.stroke();
+    map.updateMatrix();
   }
-  const mask = g.getImageData(0, 0, W, H).data;
-  return {canvas, W, H, data, mask};
+  const base = (orig.map || !img) && orig.color ? orig.color : new THREE.Color(1, 1, 1);
+  const plain = srgbOf(base), flat = [plain.r, plain.g, plain.b].map(v => Math.round(Math.min(1, v) * 255));
+  const cut = orig.alphaTest > 0 ? orig.alphaTest * 255 : orig.transparent ? 24 : 0;
+  const c = new THREE.Color(), q = new THREE.Vector2();
+  return (ids, w) => {
+    if (!img && !col) return flat;
+    let rgb = flat;
+    if (img) {
+      q.set(0, 0);
+      for (let k = 0; k < 3; k++) { q.x += w[k] * uv.getX(ids[k]); q.y += w[k] * uv.getY(ids[k]); }
+      q.applyMatrix3(map.matrix);
+      const x = q.x - Math.floor(q.x);
+      let y = q.y - Math.floor(q.y);
+      if (map.flipY) y = 1 - y;
+      const i = (Math.min(img.H - 1, Math.floor(y * img.H)) * img.W + Math.min(img.W - 1, Math.floor(x * img.W))) * 4;
+      if (cut && img.data[i + 3] * (orig.opacity ?? 1) < cut) return null;
+      rgb = [img.data[i], img.data[i + 1], img.data[i + 2]].map((v, a) => Math.round(v * flat[a] / 255));
+    }
+    if (col) {
+      c.setRGB(...[0, 1, 2].map(a => w[0] * col.getComponent(ids[0], a) + w[1] * col.getComponent(ids[1], a) + w[2] * col.getComponent(ids[2], a))).convertLinearToSRGB();
+      rgb = [c.r, c.g, c.b].map((v, a) => Math.round(Math.min(1, v) * rgb[a]));
+    }
+    return rgb;
+  };
+}
+
+const lattice = n => {
+  const out = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n - i; j++) out.push([(i + 1 / 3) / n, (j + 1 / 3) / n, 1 - (i + j + 2 / 3) / n]);
+  return out;
+};
+const SPOTS = lattice(3);
+
+function triangleIds(geo) {
+  const at = geo.attributes.position, ix = geo.index, total = ix ? ix.count : at.count;
+  const start = geo.drawRange.start, count = Math.floor(Math.min(geo.drawRange.count, total - start) / 3) * 3;
+  const ids = new Uint32Array(Math.max(0, count));
+  for (let i = 0; i < ids.length; i++) ids[i] = ix ? ix.getX(start + i) : start + i;
+  return ids;
+}
+
+function clearPieces() {
+  for (const m of auto.pieces) { m.parent && m.parent.remove(m); m.geometry.dispose(); }
+  auto.pieces.length = 0;
+  auto.made.forEach(m => m.dispose());
+  auto.made.clear();
+}
+
+function toneSettings(group) {
+  const picks = state.tex.picks;
+  let saved = picks[group.key];
+  if (!saved && group.lab) {
+    let best = 120;
+    for (const [key, value] of Object.entries(picks)) {
+      if (key[0] !== '#') continue;
+      const d = gap2(toLab(...rgbOf(key)), group.lab);
+      if (d < best) { best = d; saved = value; }
+    }
+  }
+  return {color: group.hex, material: 'SmoothPlastic', ...saved};
 }
 
 function autoBuild() {
-  const cfg = state.tex;
-  const groups = new Map();
-  for (const p of state.parts) for (const m of p.meshes) {
-    const mat = m.userData.orig, key = autoKey(mat);
-    if (mat.vertexColors) continue;
-    let e = groups.get(key);
-    if (!e) groups.set(key, e = {mat, geos: []});
-    if (!m.userData.ball) e.geos.push(m.geometry);
-  }
-  const sig = [state.id, cfg.colors, cfg.clean, ...[...groups.keys()].sort()].join();
+  const meshes = state.parts.flatMap(p => p.meshes);
+  const studs = Math.max(1, Number($('#rbxHeight').value) || 50);
+  const sig = [state.id, studs, ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
   if (sig === auto.sig) return;
-  auto.made.forEach(m => { for (const t of [m.map, m.roughnessMap, m.bumpMap, m.emissiveMap]) t && t.dispose(); m.dispose(); });
-  auto.made.clear();
-  auto.sources.clear();
-  const samples = [];
-  for (const [key, e] of groups) {
-    const map = colorMapOf(e.mat);
-    if (map && map.image && e.geos.length) {
-      const s = readSource(e.mat, e.geos);
-      auto.sources.set(key, s);
-      let used = 0;
-      for (let i = 0; i < s.mask.length; i += 4) if (s.mask[i + 3]) used++;
-      const every = Math.max(1, Math.floor(used / Math.max(1500, 24000 / groups.size)));
-      for (let i = 0, n = 0; i < s.mask.length; i += 4) if (s.mask[i + 3] && n++ % every === 0) samples.push([s.data[i], s.data[i + 1], s.data[i + 2]]);
-    } else {
-      const c = e.mat.color ? e.mat.color.clone().convertLinearToSRGB() : new THREE.Color(0.5, 0.5, 0.5);
-      const rgb = [c.r, c.g, c.b].map(x => Math.round(x * 255));
-      auto.sources.set(key, {rgb});
-      for (let i = 0; i < 200; i++) samples.push(rgb);
+  clearPieces();
+  auto.images = new Map();
+  auto.sig = sig;
+
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  const jobs = meshes.map(m => {
+    m.updateWorldMatrix(true, false);
+    const ids = triangleIds(m.geometry), at = m.geometry.attributes.position;
+    for (const id of ids) box.expandByPoint(v.fromBufferAttribute(at, id).applyMatrix4(m.matrixWorld));
+    const orig = m.userData.orig, fixed = orig.userData.dorsal ? 'Dorsals' : orig.userData.flat ? orig.name : null;
+    const area = new Float32Array(ids.length / 3), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let t = 0; t < area.length; t++) {
+      a.fromBufferAttribute(at, ids[t * 3]).applyMatrix4(m.matrixWorld);
+      b.fromBufferAttribute(at, ids[t * 3 + 1]).applyMatrix4(m.matrixWorld).sub(a);
+      c.fromBufferAttribute(at, ids[t * 3 + 2]).applyMatrix4(m.matrixWorld).sub(a);
+      area[t] = b.cross(c).length() / 2;
     }
+    return {m, ids, area, fixed, read: fixed ? null : colorReader(m)};
+  });
+  const scale = studs / Math.max(1e-6, box.max.y - box.min.y);
+
+  let total = 0, tris = 0;
+  for (const j of jobs) if (!j.fixed && !j.m.userData.ball) for (const a of j.area) { total += a; tris++; }
+  const step = total / 24000 || 1;
+  const samples = [];
+  let carry = step / 2;
+  for (const j of jobs) {
+    if (j.fixed || j.m.userData.ball) continue;
+    j.area.forEach((a, t) => {
+      carry += a;
+      for (let n = 0; carry >= step; n++, carry -= step) {
+        const u = (n * 0.618034 + t * 0.754877) % 1, w = (n * 0.414214 + t * 0.56984) % 1, s = Math.sqrt(u);
+        const rgb = j.read(j.ids.subarray(t * 3, t * 3 + 3), [1 - s, s * (1 - w), s * w]);
+        if (rgb) samples.push(rgb);
+      }
+    });
   }
-  auto.palette = makePalette(samples, cfg.colors);
-  auto.tones = toneGroups(auto.palette);
-  const centres = auto.palette.map(p => p.lab), cache = new Map();
-  const indexOf = (r, g, b) => {
-    const k = (r >> 2) << 12 | (g >> 2) << 6 | (b >> 2);
+  const found = findTones(samples);
+  const cache = new Map();
+  const toneAt = rgb => {
+    const k = (rgb[0] >> 2) << 12 | (rgb[1] >> 2) << 6 | (rgb[2] >> 2);
     let i = cache.get(k);
-    if (i === undefined) cache.set(k, i = nearestColor(toLab(r, g, b), centres));
+    if (i === undefined) cache.set(k, i = found.toneOfEntry[nearestColor(toLab(...rgb), found.centres)]);
     return i;
   };
-  for (const s of auto.sources.values()) {
-    if (s.rgb) { s.index = indexOf(...s.rgb); continue; }
-    const labels = new Int16Array(s.W * s.H).fill(-1);
-    for (let i = 0; i < labels.length; i++) if (s.mask[i * 4 + 3]) labels[i] = indexOf(s.data[i * 4], s.data[i * 4 + 1], s.data[i * 4 + 2]);
-    cleanLabels(labels, s.W, s.H, auto.palette, cfg.clean);
-    // Spread each island a few pixels outwards so seams do not show the background.
-    for (let pass = 0; pass < 6; pass++) {
-      const from = labels.slice();
-      for (let i = 0; i < labels.length; i++) if (from[i] < 0) for (const j of [i - 1, i + 1, i - s.W, i + s.W]) if (from[j] >= 0) { labels[i] = from[j]; break; }
+  const groups = found.tones.map(t => ({key: t.hex, hex: t.hex, lab: toLab(...rgbOf(t.hex)), name: toneName(t.hex), count: 0}));
+  const fixedGroups = new Map();
+  const groupFor = j => {
+    let i = fixedGroups.get(j.fixed);
+    if (i === undefined) {
+      const c = srgbOf(j.m.userData.orig.color);
+      const hex = hexOf([c.r, c.g, c.b].map(x => Math.round(Math.min(1, x) * 255)));
+      fixedGroups.set(j.fixed, i = groups.push({key: j.fixed, hex, name: FLAT_NAMES[j.fixed] || j.fixed, count: 0}) - 1);
     }
-    s.labels = labels;
-    s.inside = Uint8Array.from(labels, l => l >= 0 ? 1 : 0);
-    const lum = new Float32Array(labels.length * 3);
-    for (let i = 0; i < labels.length; i++) lum[i * 3] = 0.3 * s.data[i * 4] + 0.59 * s.data[i * 4 + 1] + 0.11 * s.data[i * 4 + 2];
-    const soft = maskBlur(lum, s.mask.filter((_, i) => i % 4 === 3), s.W, s.H, 6);
-    // Ratio of each pixel to its neighbourhood: keeps scales and creases, drops broad baked shading.
-    s.shade = Float32Array.from(labels, (_, i) => s.mask[i * 4 + 3] ? Math.min(1.25, Math.max(0.75, (lum[i * 3] + 8) / (soft[i * 3] + 8))) : 1);
-    s.alpha = new Uint8Array(labels.length).map((_, i) => s.data[i * 4 + 3]);
-    s.data = s.mask = null;
+    return i;
+  };
+
+  const depth = tris > 150000 ? 0 : tris > 60000 ? 1 : 2;
+  const smallest = total / 30000;
+  const vote = (j, ids, corners) => {
+    const count = new Map();
+    let clear = 0;
+    for (const s of SPOTS) {
+      const w = [0, 1, 2].map(k => s[0] * corners[0][k] + s[1] * corners[1][k] + s[2] * corners[2][k]);
+      const rgb = j.read(ids, w);
+      if (!rgb) { clear++; continue; }
+      const tone = toneAt(rgb);
+      count.set(tone, (count.get(tone) || 0) + 1);
+    }
+    let tone = -1, most = 0;
+    for (const [t, n] of count) if (n > most) { most = n; tone = t; }
+    if (clear > most) return {tone: -1, mixed: clear < SPOTS.length};
+    return {tone, mixed: most < SPOTS.length - 1};
+  };
+
+  for (const j of jobs) {
+    const leaves = [];
+    if (j.fixed) {
+      const g = groupFor(j);
+      for (let t = 0; t < j.area.length; t++) leaves.push({t, tone: g, w: null});
+    } else {
+      const split = (t, ids, corners, area, level) => {
+        const {tone, mixed} = vote(j, ids, corners);
+        if (mixed && level < depth && area > smallest) {
+          const [a, b, c] = corners, mid = (p, q) => p.map((x, k) => (x + q[k]) / 2);
+          const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+          for (const next of [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]) split(t, ids, next, area / 4, level + 1);
+        } else if (tone >= 0) leaves.push({t, tone, w: level ? corners : null});
+      };
+      for (let t = 0; t < j.area.length; t++) split(t, j.ids.subarray(t * 3, t * 3 + 3), [[1, 0, 0], [0, 1, 0], [0, 0, 1]], j.area[t], 0);
+      smoothTones(j, leaves);
+    }
+    buildPieces(j, leaves, groups, scale);
   }
-  auto.sig = sig;
+  auto.groups = groups.map((g, i) => ({...g, id: i})).filter(g => g.count);
 }
 
-const rawPick = i => ({color: hexOf(auto.palette[i].rgb), material: 'SmoothPlastic', ...state.tex.picks[i]});
-const rgbOf = hex => [1, 3, 5].map(a => parseInt(hex.slice(a, a + 2), 16));
-const toneOf = i => auto.tones.findIndex(t => t.includes(i));
-function toneMean(list) {
-  const n = list.reduce((a, i) => a + auto.palette[i].n, 0);
-  return [0, 1, 2].map(c => list.reduce((a, i) => a + rgbOf(rawPick(i).color)[c] * auto.palette[i].n, 0) / n);
-}
-function pickOf(i) {
-  const pick = rawPick(i), t = toneOf(i), adj = state.tex.tones[t];
-  if (adj) pick.color = hexOf(toneAdjust(rgbOf(pick.color), toneMean(auto.tones[t]), adj));
-  return pick;
-}
-
-function robloxMaterial(color, material, from) {
-  const look = RBX[material] || RBX.SmoothPlastic;
-  const mat = new THREE.MeshStandardMaterial({color, roughness: look[0], metalness: look[1], side: THREE.DoubleSide, transparent: from.transparent, opacity: from.opacity});
-  mat.emissive.copy(color).multiplyScalar(look[3]);
-  mat.name = from.name;
-  mat.userData.material = material;
-  return mat;
-}
-
-function robloxFlat(orig) {
-  const key = 'flat ' + orig.uuid;
-  let mat = auto.made.get(key);
-  if (!mat) {
-    const c = orig.color.clone().convertLinearToSRGB();
-    const i = auto.palette.length ? nearestColor(toLab(c.r * 255, c.g * 255, c.b * 255), auto.palette.map(p => p.lab)) : -1;
-    auto.made.set(key, mat = robloxMaterial(orig.color.clone(), i < 0 ? 'SmoothPlastic' : pickOf(i).material, orig));
+function smoothTones(j, leaves) {
+  const at = j.m.geometry.attributes.position, keys = new Map();
+  const key = id => {
+    let k = keys.get(id);
+    if (k === undefined) keys.set(id, k = [at.getX(id), at.getY(id), at.getZ(id)].map(x => Math.round(x * 1e4)).join());
+    return k;
+  };
+  const edges = new Map(), mine = new Map();
+  for (const leaf of leaves) {
+    if (leaf.w) continue;
+    const list = [0, 1, 2].map(k => [key(j.ids[leaf.t * 3 + k]), key(j.ids[leaf.t * 3 + (k + 1) % 3])].sort().join('|'));
+    mine.set(leaf, list);
+    for (const e of list) { if (!edges.has(e)) edges.set(e, []); edges.get(e).push(leaf); }
   }
-  return mat;
+  const change = [];
+  for (const [leaf, list] of mine) {
+    const near = list.flatMap(e => edges.get(e).filter(o => o !== leaf)).map(o => o.tone);
+    if (near.length >= 2 && !near.includes(leaf.tone)) {
+      const to = near.find((t, i) => near.indexOf(t) !== i);
+      if (to !== undefined) change.push([leaf, to]);
+    }
+  }
+  for (const [leaf, to] of change) leaf.tone = to;
 }
 
-function robloxSplit(m, ids, made) {
-  const orig = m.userData.orig;
-  if (orig.userData.dorsal || orig.userData.flat) return [{ids, mat: autoMaterial(orig)}];
-  const source = !orig.vertexColors && !orig.transparent && !(orig.alphaTest > 0) && auto.sources.get(autoKey(orig));
-  if (!source) return [{ids, mat: autoMaterial(orig)}];
-  const map = colorMapOf(orig), uv = map && m.geometry.attributes[map.channel ? 'uv' + map.channel : 'uv'];
-  if (!source.rgb && !uv) return [{ids, mat: autoMaterial(orig)}];
-  const labels = [], count = new Map(), v = new THREE.Vector2(), groups = new Map();
-  if (map) map.updateMatrix();
-  for (let t = 0; t < ids.length; t += 3) {
-    let label = source.rgb ? source.index : -1;
-    if (!source.rgb) {
-      let x = 0, y = 0;
+function buildPieces(j, leaves, groups, scale) {
+  const m = j.m, geo = m.geometry, at = geo.attributes.position;
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const nm = geo.attributes.normal, byTone = new Map();
+  for (const leaf of leaves) {
+    if (!byTone.has(leaf.tone)) byTone.set(leaf.tone, []);
+    byTone.get(leaf.tone).push(leaf);
+  }
+  const v = new THREE.Vector3();
+  for (const [tone, list] of byTone) {
+    const position = [], normal = [], spot = [], index = [], seen = new Map();
+    for (const leaf of list) {
       for (let k = 0; k < 3; k++) {
-        v.fromBufferAttribute(uv, ids[t + k]).applyMatrix3(map.matrix);
-        x += v.x / 3;
-        y += (map.flipY ? 1 - v.y : v.y) / 3;
+        const w = leaf.w ? leaf.w[k] : [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0];
+        const ids = [0, 1, 2].map(n => j.ids[leaf.t * 3 + n]);
+        const name = leaf.w ? ids.join() + ':' + w.join() : ids[k];
+        let id = seen.get(name);
+        if (id === undefined) {
+          seen.set(name, id = seen.size);
+          const p = [0, 0, 0], n = [0, 0, 0];
+          for (let c = 0; c < 3; c++) if (w[c]) for (let a = 0; a < 3; a++) { p[a] += w[c] * at.getComponent(ids[c], a); n[a] += w[c] * nm.getComponent(ids[c], a); }
+          position.push(...p);
+          const len = Math.hypot(...n) || 1;
+          normal.push(...n.map(x => x / len));
+          v.set(...p).applyMatrix4(m.matrixWorld).multiplyScalar(scale);
+          spot.push(v.x, v.y, v.z);
+        }
+        index.push(id);
       }
-      x -= Math.floor(x);
-      y -= Math.floor(y);
-      label = source.labels[Math.min(source.H - 1, Math.floor(y * source.H)) * source.W + Math.min(source.W - 1, Math.floor(x * source.W))];
     }
-    labels.push(label);
-    if (label >= 0) count.set(label, (count.get(label) || 0) + 1);
+    const piece = new THREE.BufferGeometry();
+    piece.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    piece.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+    piece.setAttribute('spot', new THREE.Float32BufferAttribute(spot, 3));
+    piece.setIndex(index);
+    const mesh = new THREE.Mesh(piece);
+    mesh.raycast = () => {};
+    mesh.userData.tone = tone;
+    mesh.userData.host = m;
+    m.add(mesh);
+    auto.pieces.push(mesh);
+    groups[tone].count += list.length;
   }
-  const common = [...count].reduce((a, b) => b[1] > a[1] ? b : a, [0, 0])[0];
-  labels.forEach((label, n) => {
-    if (label < 0) label = common;
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label).push(ids[n * 3], ids[n * 3 + 1], ids[n * 3 + 2]);
-  });
-  return [...groups].map(([label, list]) => {
-    if (!made.has(label)) made.set(label, robloxMaterial(new THREE.Color(pickOf(label).color), pickOf(label).material, orig));
-    return {ids: list, mat: made.get(label)};
-  });
 }
 
-function autoMaterial(orig) {
-  if (orig.userData.dorsal || orig.userData.flat) return state.tex.mode === 'roblox' ? robloxFlat(orig) : orig;
-  if (orig.vertexColors) return orig;
-  const key = autoKey(orig);
-  let mat = auto.made.get(key);
-  if (mat) return mat;
-  const s = auto.sources.get(key);
-  if (!s) return orig;
-  const rbx = state.tex.mode === 'roblox';
-  const picks = auto.palette.map((_, i) => pickOf(i));
-  const rgb = picks.map(p => [1, 3, 5].map(a => parseInt(p.color.slice(a, a + 2), 16)));
-  const look = picks.map(p => rbx ? RBX[p.material] || RBX.SmoothPlastic : [0.75, 0, 0, 0]);
-  mat = new THREE.MeshStandardMaterial({side: THREE.DoubleSide, transparent: orig.transparent, opacity: orig.opacity, alphaTest: orig.alphaTest, roughness: 1, metalness: 0});
-  if (s.rgb) {
-    const i = s.index;
-    mat.color.setStyle(picks[i].color);
-    mat.roughness = look[i][0];
-    mat.metalness = look[i][1];
-    mat.emissive.setStyle(picks[i].color).multiplyScalar(look[i][3]);
-  } else {
-    const src = colorMapOf(orig);
-    const texture = (paint, srgb) => {
-      const canvas = Object.assign(document.createElement('canvas'), {width: s.W, height: s.H});
-      const g = canvas.getContext('2d'), out = g.createImageData(s.W, s.H);
-      for (let i = 0; i < s.labels.length; i++) paint(out.data, i * 4, Math.max(0, s.labels[i]), i);
-      g.putImageData(out, 0, 0);
-      const t = new THREE.CanvasTexture(canvas);
-      t.flipY = src.flipY; t.wrapS = src.wrapS; t.wrapT = src.wrapT; t.channel = src.channel;
-      t.offset.copy(src.offset); t.repeat.copy(src.repeat); t.rotation = src.rotation; t.center.copy(src.center);
-      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-      return t;
-    };
-    const put = (d, o, r, g, b, a) => { d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = a; };
-    const flat = new Float32Array(s.labels.length * 3);
-    for (let i = 0; i < s.labels.length; i++) if (s.labels[i] >= 0) flat.set(rgb[s.labels[i]], i * 3);
-    const faded = maskBlur(flat, s.inside, s.W, s.H, Math.round(state.tex.fade * s.W / 1024));
-    const amount = rgb.map((_, i) => state.tex.detail / 6 * (1 + (state.tex.tones[toneOf(i)]?.c || 0) / 100));
-    mat.map = texture((d, o, l, i) => {
-      const f = 1 + (s.shade[i] - 1) * amount[l], base = s.labels[i] >= 0 ? faded : null;
-      put(d, o, ...(base ? [0, 1, 2].map(c => base[i * 3 + c] * f) : rgb[l]), s.alpha[i] || 255);
-    }, true);
-    if (rbx) {
-      mat.metalness = 1;
-      mat.roughnessMap = mat.metalnessMap = texture((d, o, l) => put(d, o, 0, look[l][0] * 255, look[l][1] * 255, 255));
-      if (look.some(x => x[2])) {
-        // Repeatable grain, a little coarser than one pixel.
-        mat.bumpMap = texture((d, o, l, i) => {
-          const h = Math.sin(((i % s.W) >> 2) * 127.1 + (Math.floor(i / s.W) >> 2) * 311.7) * 43758.5453;
-          const v = 128 + (h - Math.floor(h) - 0.5) * 255 * look[l][2] * 4;
-          put(d, o, v, v, v, 255);
-        });
-        mat.bumpScale = 1.5;
-      }
-      if (look.some(x => x[3])) {
-        mat.emissive.setRGB(1, 1, 1);
-        mat.emissiveMap = texture((d, o, l) => put(d, o, ...rgb[l].map(c => c * look[l][3]), 255), true);
-      }
-    }
+const HIDDEN = new THREE.MeshBasicMaterial({visible: false, side: THREE.DoubleSide});
+const PATTERN_GLSL = `
+varying vec3 vSpot;
+float mHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float mNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(mHash(i), mHash(i + vec3(1,0,0)), f.x), mix(mHash(i + vec3(0,1,0)), mHash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(mHash(i + vec3(0,0,1)), mHash(i + vec3(1,0,1)), f.x), mix(mHash(i + vec3(0,1,1)), mHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float mFbm(vec3 p) { return 0.55 * mNoise(p) + 0.3 * mNoise(p * 2.03) + 0.15 * mNoise(p * 4.11); }
+vec2 mCell(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  float a = 8.0, b = 8.0, id = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+    vec3 g = vec3(float(x), float(y), float(z));
+    vec3 r = g + vec3(mHash(i + g), mHash(i + g + 19.1), mHash(i + g + 47.7)) - f;
+    float d = dot(r, r);
+    if (d < a) { b = a; a = d; id = mHash(i + g + 7.3); } else if (d < b) b = d;
   }
-  auto.made.set(key, mat);
+  return vec2(sqrt(b) - sqrt(a), id);
+}
+vec3 mPattern(vec3 p) {
+  float h = 0.5, s = 1.0, e = 0.0;
+  #if PATTERN == 1
+    h = mFbm(p); s = 0.95 + 0.1 * h;
+  #elif PATTERN == 2
+    vec2 c = mCell(p * vec3(1.0, 2.2, 1.0)); h = 0.6 * c.y + 0.4 * mFbm(p * 2.0); s = 0.75 + 0.45 * h;
+  #elif PATTERN == 3
+    h = mFbm(p * 1.4); h = abs(h - 0.5) * 1.6 + 0.4 * mNoise(p * 5.0); s = 0.7 + 0.5 * h;
+  #elif PATTERN == 4
+    vec2 c = mCell(p * vec3(1.4, 0.35, 1.4)); h = smoothstep(0.0, 0.2, c.x) * (0.5 + 0.5 * c.y); s = 0.65 + 0.5 * h;
+  #elif PATTERN == 5
+    vec2 c = mCell(p); h = c.y; s = 0.62 + 0.75 * h;
+  #elif PATTERN == 6
+    float v = abs(sin((p.x + p.y * 0.6 + 2.2 * mFbm(p * 1.3)) * 3.14159)); s = 0.72 + 0.4 * smoothstep(0.0, 0.35, v);
+  #elif PATTERN == 7
+    h = mFbm(p * 1.6); s = 0.86 + 0.28 * h;
+  #elif PATTERN == 8
+    h = mFbm(vec3(p.x, p.y * 5.0, p.z)); s = 0.76 + 0.45 * h;
+  #elif PATTERN == 9
+    h = mNoise(p * vec3(3.0, 0.8, 3.0)) * 0.65 + 0.35 * mNoise(p * 7.0); s = 0.6 + 0.75 * h;
+  #elif PATTERN == 10
+    vec2 c = mCell(p); h = smoothstep(0.0, 0.35, c.x); s = mix(0.5, 0.8 + 0.4 * c.y, smoothstep(0.02, 0.12, c.x));
+  #elif PATTERN == 11 || PATTERN == 15
+    #if PATTERN == 11
+      vec2 q = vec2((p.x + p.z) * 1.0, p.y * 2.0);
+      q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 f = fract(q);
+      h = step(0.06, f.x) * step(0.12, f.y);
+    #else
+      vec2 q = vec2((p.x + p.z) * 0.35, p.y * 2.0);
+      q.x += mHash(vec3(floor(q.y)));
+      vec2 f = fract(q);
+      h = step(0.015, f.x) * step(0.07, f.y);
+    #endif
+    s = mix(0.55, 0.85 + 0.3 * mHash(vec3(floor(q), 1.0)), h) * (0.9 + 0.2 * mNoise(p * vec3(4.0, 14.0, 4.0)));
+  #elif PATTERN == 12
+    h = 0.5 + 0.25 * (sin(p.x * 18.85) * sin(p.y * 18.85) + sin(p.z * 18.85) * sin(p.y * 18.85)); s = 0.84 + 0.3 * h;
+  #elif PATTERN == 13
+    vec2 c = mCell(p * 2.0); h = smoothstep(0.0, 0.3, c.x); s = 0.82 + 0.22 * h;
+  #elif PATTERN == 14
+    float v = fract((length(p.xz + 0.6 * mFbm(p)) + 0.3 * mNoise(p * 2.0)) * 3.0); h = v; s = 0.72 + 0.4 * v;
+  #elif PATTERN == 16
+    h = mFbm(p * 1.8); e = smoothstep(0.5, 0.62, h); s = 0.85 + 0.3 * mNoise(p * 9.0);
+  #elif PATTERN == 17
+    vec2 q = vec2(p.x + p.z, p.y) * 2.0;
+    vec2 f = fract(q) - 0.5;
+    float turn = mod(floor(q.x) + floor(q.y), 2.0);
+    vec2 r = turn < 0.5 ? vec2(f.x + f.y, f.x - f.y) : vec2(f.x - f.y, f.x + f.y);
+    h = 1.0 - smoothstep(0.8, 1.0, length(r / vec2(0.55, 0.18))); s = 0.9 + 0.2 * h;
+  #elif PATTERN == 18
+    h = mFbm(p); s = 0.92 + 0.3 * smoothstep(0.55, 0.8, mFbm(p * 2.5));
+  #elif PATTERN == 19
+    e = smoothstep(0.82, 1.0, abs(sin((p.y * 2.0 + mFbm(p * 2.0) * 1.5) * 3.14159)));
+  #elif PATTERN == 20
+    vec2 c = mCell(p + 0.5 * mNoise(p * 2.0)); h = smoothstep(0.02, 0.25, c.x); e = 1.0 - smoothstep(0.03, 0.14, c.x); s = 0.35 + 0.35 * mFbm(p * 4.0);
+  #endif
+  return vec3(h, s, e);
+}
+vec3 mBump(vec3 n, vec3 pos, float h, float face) {
+  vec3 sx = dFdx(pos), sy = dFdy(pos), r1 = cross(sy, n), r2 = cross(n, sx);
+  float det = dot(sx, r1) * face;
+  vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+  return normalize(abs(det) * n - grad);
+}
+`;
+
+function robloxMaterial(color, material) {
+  const look = RBX[material] || RBX.SmoothPlastic;
+  const mat = new THREE.MeshStandardMaterial({color, roughness: look.r, metalness: look.m, side: THREE.DoubleSide, transparent: !!look.a, opacity: look.a || 1});
+  if (look.glow) mat.emissive.set(color);
+  mat.userData.material = RBX[material] ? material : 'SmoothPlastic';
+  if (!look.p) return mat;
+  mat.defines = {STANDARD: '', PATTERN: look.p};
+  const lift = look.p === 20 ? 'totalEmissiveRadiance += vec3(1.0, 0.25, 0.02) * rbx.z;'
+    : look.p === 19 ? 'totalEmissiveRadiance += diffuseColor.rgb * rbx.z;' : '';
+  const rust = look.p === 16 ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.08, 0.02), rbx.z);' : '';
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.spotScale = {value: 1 / (look.s || 1)};
+    shader.uniforms.bumpDepth = {value: (look.b || 0) * 0.02};
+    shader.vertexShader = 'attribute vec3 spot;\nvarying vec3 vSpot;\nuniform float spotScale;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot = spot * spotScale;');
+    shader.fragmentShader = 'uniform float bumpDepth;\n' + PATTERN_GLSL + shader.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 rbx = mPattern(vSpot);\ndiffuseColor.rgb *= rbx.y;\n' + rust)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = mBump(normal, -vViewPosition, rbx.x * bumpDepth * length(dFdx(vViewPosition)) / max(length(dFdx(vSpot)), 1e-5), faceDirection);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + lift);
+  };
+  mat.customProgramCacheKey = () => 'rbx' + look.p;
   return mat;
 }
 
-// Picks changed: repaint without reading the source textures again.
+function toneMaterial(tone) {
+  let mat = auto.made.get(tone);
+  if (!mat) {
+    const group = auto.groups.find(g => g.id === tone), pick = toneSettings(group);
+    auto.made.set(tone, mat = robloxMaterial(new THREE.Color(pick.color), pick.material));
+    mat.name = group.name;
+  }
+  return mat;
+}
+
 function autoRepaint() {
-  auto.made.forEach(m => { for (const t of [m.map, m.roughnessMap, m.bumpMap, m.emissiveMap]) t && t.dispose(); m.dispose(); });
+  auto.made.forEach(m => m.dispose());
   auto.made.clear();
   applyColorMode();
   saveSoon();
 }
 
-function autoPanel() {
-  const box = $('#texPalette');
-  box.textContent = '';
-  const tones = $('#texTones');
-  tones.textContent = '';
-  $('#texAll').hidden = state.tex.mode !== 'roblox';
-  if (state.tex.mode === 'off') return;
-  auto.tones.forEach((list, t) => {
-    const card = document.createElement('details');
-    const head = document.createElement('summary');
-    head.append('Tone ' + (t + 1) + ' ');
-    for (const i of list) {
-      const dot = document.createElement('span');
-      dot.style.cssText = 'display:inline-block;width:14px;height:14px;margin-right:3px;border-radius:3px;vertical-align:middle;background:' + pickOf(i).color;
-      head.append(dot);
-    }
-    card.append(head);
-    card.open = auto.open === t;
-    card.addEventListener('toggle', () => { if (card.open) auto.open = t; else if (auto.open === t) auto.open = -1; });
-    for (const [key, label, max] of [['b', 'Brightness', 60], ['c', 'Contrast', 100], ['h', 'Colour', 180], ['s', 'Saturation', 100]]) {
-      const wrap = document.createElement('div');
-      wrap.className = 'slider';
-      const value = state.tex.tones[t]?.[key] || 0;
-      const name = Object.assign(document.createElement('label'), {textContent: label});
-      const out = Object.assign(document.createElement('output'), {textContent: value});
-      const input = Object.assign(document.createElement('input'), {type: 'range', min: -max, max, step: 1, value});
-      input.setAttribute('aria-label', 'Tone ' + (t + 1) + ' ' + label);
-      input.addEventListener('input', () => { out.textContent = input.value; });
-      input.addEventListener('change', () => { state.tex.tones[t] = {...state.tex.tones[t], [key]: Number(input.value)}; autoRepaint(); });
-      wrap.append(name, out, input);
-      card.append(wrap);
-    }
-    tones.append(card);
-  });
-  auto.palette.forEach((_, i) => {
-    const pick = rawPick(i), row = document.createElement('div');
-    row.className = 'row';
-    const color = Object.assign(document.createElement('input'), {type: 'color', value: pick.color, title: 'Colour'});
-    color.addEventListener('change', () => { state.tex.picks[i] = {...state.tex.picks[i], color: color.value}; autoRepaint(); });
-    row.append(color);
-    if (state.tex.mode === 'roblox') {
-      const material = document.createElement('select');
-      material.append(...Object.keys(RBX).map(n => new Option(n, n)));
-      material.value = pick.material;
-      material.addEventListener('change', () => { state.tex.picks[i] = {...state.tex.picks[i], material: material.value}; autoRepaint(); });
-      row.append(material);
-    }
-    box.append(row);
-  });
+function autoSwatch(color, material, canvas) {
+  if (!auto.studio) {
+    const gl = new THREE.WebGLRenderer({antialias: true, alpha: true});
+    gl.setSize(96, 96);
+    gl.toneMapping = renderer.toneMapping;
+    const world = new THREE.Scene();
+    world.environment = new THREE.PMREMGenerator(gl).fromScene(new RoomEnvironment(), 0.04).texture;
+    const light = new THREE.DirectionalLight(0xffffff, 1.5);
+    light.position.set(2, 3, 4);
+    const geo = new THREE.SphereGeometry(1, 48, 32);
+    geo.setAttribute('spot', new THREE.BufferAttribute(geo.attributes.position.array.map(x => x * 2.5), 3));
+    const ball = new THREE.Mesh(geo);
+    world.add(light, ball);
+    const eye = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
+    eye.position.z = 4.3;
+    auto.studio = {gl, world, ball, eye};
+  }
+  const {gl, world, ball, eye} = auto.studio;
+  ball.material = robloxMaterial(new THREE.Color(color), material);
+  gl.render(world, eye);
+  canvas.width = canvas.height = 96;
+  canvas.getContext('2d').drawImage(gl.domElement, 0, 0);
+  ball.material.dispose();
 }
 
-function autoDownload() {
-  if (state.tex.mode === 'off' || !auto.palette.length) return say('Turn auto-texture on first.', 'bad');
-  const save = (name, href) => Object.assign(document.createElement('a'), {download: name, href}).click();
-  let n = 0;
-  for (const [key, s] of auto.sources) {
-    const mat = [...state.parts.flatMap(p => p.meshes)].map(m => m.userData.orig).find(m => autoKey(m) === key);
-    if (!s.rgb && mat) save('texture_' + ++n + '.png', autoMaterial(mat).map.image.toDataURL('image/png'));
+function autoPick(group, change) {
+  state.tex.picks[group.key] = {...toneSettings(group), ...change};
+}
+
+function autoPanel() {
+  const box = $('#texTones');
+  box.textContent = '';
+  const on = state.tex.mode !== 'off' && state.parts.length > 0;
+  $('#texAll').hidden = !on;
+  if (!on) return;
+  for (const group of auto.groups) {
+    const pick = toneSettings(group), row = document.createElement('div');
+    row.className = 'row';
+    row.style.cssText = 'align-items:center;flex-wrap:wrap;gap:6px';
+    const ball = document.createElement('canvas');
+    ball.style.cssText = 'width:40px;height:40px;flex:none';
+    autoSwatch(pick.color, pick.material, ball);
+    const color = Object.assign(document.createElement('input'), {type: 'color', value: pick.color, title: group.name});
+    color.setAttribute('aria-label', group.name + ' colour');
+    color.style.flex = 'none';
+    color.addEventListener('change', () => { autoPick(group, {color: color.value}); autoRepaint(); });
+    const material = document.createElement('select');
+    material.setAttribute('aria-label', group.name + ' material');
+    material.title = group.name;
+    material.append(...Object.keys(RBX).map(n => new Option(n, n)));
+    material.value = pick.material;
+    material.addEventListener('change', () => { autoPick(group, {material: material.value}); autoRepaint(); });
+    const name = Object.assign(document.createElement('span'), {textContent: group.name});
+    name.style.cssText = 'flex:1 0 100%;font-size:12px';
+    const flash = lit => {
+      const mat = toneMaterial(group.id), look = RBX[mat.userData.material];
+      mat.emissive.set(lit ? 0xff1fd1 : look.glow ? mat.color : 0x000000);
+    };
+    for (const el of [ball, name]) {
+      el.addEventListener('pointerenter', () => flash(true));
+      el.addEventListener('pointerleave', () => flash(false));
+    }
+    material.style.cssText = 'flex:1;min-width:0';
+    row.append(name, ball, color, material);
+    box.append(row);
   }
-  const list = auto.palette.map((_, i) => pickOf(i));
-  save('palette.json', 'data:application/json,' + encodeURIComponent(JSON.stringify(list, null, 2)));
 }
 
 function autoSync() {
   $('#texMode').value = state.tex.mode;
-  for (const key of ['colors', 'clean', 'fade', 'detail']) $('#tex_' + key).value = $('#tex_' + key + 'Out').textContent = state.tex[key];
 }
 
 $('#texMode').addEventListener('change', () => {
@@ -6536,24 +6620,12 @@ $('#texMode').addEventListener('change', () => {
   applyColorMode();
   saveSoon();
 });
-for (const key of ['colors', 'clean', 'fade', 'detail']) {
-  $('#tex_' + key).addEventListener('input', () => { $('#tex_' + key + 'Out').textContent = $('#tex_' + key).value; });
-  $('#tex_' + key).addEventListener('change', () => {
-    state.tex[key] = Number($('#tex_' + key).value);
-    if (key === 'fade' || key === 'detail') return autoRepaint();
-    state.tex.picks = {};
-    state.tex.tones = {};
-    applyColorMode();
-    saveSoon();
-  });
-}
-$('#texSave').addEventListener('click', autoDownload);
-
+$('#rbxHeight').addEventListener('change', () => applyColorMode());
 $('#texAll').append(new Option('Set all materials…', ''), ...Object.keys(RBX).map(n => new Option(n, n)));
 $('#texAll').addEventListener('change', () => {
   const material = $('#texAll').value;
   if (!material) return;
-  auto.palette.forEach((_, i) => { state.tex.picks[i] = {...state.tex.picks[i], material}; });
+  for (const group of auto.groups) autoPick(group, {material});
   $('#texAll').value = '';
   autoRepaint();
 });
@@ -9253,9 +9325,7 @@ function restoreSettings(saved) {
   for (const [box, on] of [[el.colors, v.colors], [$('#dorsalShow'), v.dorsals], [$('#darkSolid'), v.dark], [el.joints, v.joints], [$('#tpose'), v.tpose], [$('#remodel'), v.remodel], [el.snap, v.snap]]) if (on != null) box.checked = on;
   if (v.space) el.space.textContent = v.space;
   state.poses = v.poses ? structuredClone(v.poses) : {};
-  state.tex = {mode: 'off', colors: 10, clean: 3, fade: 4, detail: 6, ...structuredClone(v.tex || {})};
-  state.tex.tones = state.tex.tones || {};
-  state.tex.picks = state.tex.picks || {};
+  state.tex = v.tex && v.tex.v === 2 ? structuredClone(v.tex) : {v: 2, mode: 'tones', picks: {}};
   autoSync();
   state.fix = {on: false, smooth: 2, bulge: 0.6, ...v.fix};
   $('#fixOn').checked = state.fix.on;
@@ -9537,7 +9607,7 @@ async function buildKaiju() {
     const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI - Math.atan2(fx, fz));
     const turnBack = turn.clone().invert();
 
-    const raw = [], flats = new Map();
+    const raw = [];
     const whole = new THREE.Box3();
     const v = new THREE.Vector3();
     for (const p of parts) for (const m of p.meshes) {
@@ -9551,19 +9621,24 @@ async function buildKaiju() {
       for (let i = 0; i < count; i++) ids[i] = ix ? ix.getX(start + i) : start + i;
       if (m.matrixWorld.determinant() < 0) for (let i = 0; i < count; i += 3) [ids[i + 1], ids[i + 2]] = [ids[i + 2], ids[i + 1]];
       for (const id of ids) whole.expandByPoint(v.fromBufferAttribute(at, id).applyMatrix4(m.matrixWorld).applyQuaternion(turn));
-      if (state.tex.mode === 'roblox') for (const piece of robloxSplit(m, ids, flats)) raw.push({p, m, ...piece});
-      else raw.push({p, m, ids, mat: state.tex.mode !== 'off' ? autoMaterial(m.userData.orig) : m.userData.orig});
+      if (state.tex.mode === 'off') raw.push({p, m, geo, ids, mat: m.userData.orig});
+      else for (const piece of m.children) {
+        if (!auto.pieces.includes(piece)) continue;
+        const cut = triangleIds(piece.geometry);
+        if (m.matrixWorld.determinant() < 0) for (let i = 0; i < cut.length; i += 3) [cut[i + 1], cut[i + 2]] = [cut[i + 2], cut[i + 1]];
+        raw.push({p, m, geo: piece.geometry, ids: cut, mat: toneMaterial(piece.userData.tone)});
+      }
     }
     if (!raw.length) throw new Error('This model has nothing to export.');
     const scale = height * grown / Math.max(1e-6, whole.max.y - whole.min.y);
     const rootPart = parts.find(p => !p.parent);
     const rootBox = new THREE.Box3();
-    for (const r of raw) if (r.p === rootPart) for (const id of r.ids) rootBox.expandByPoint(v.fromBufferAttribute(r.m.geometry.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
+    for (const r of raw) if (r.p === rootPart) for (const id of r.ids) rootBox.expandByPoint(v.fromBufferAttribute(r.geo.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
     const mid = (rootBox.isEmpty() ? whole : rootBox).getCenter(new THREE.Vector3());
     let ground = whole.min.y;
     if (Number($('#lean').value)) {
       const feet = new THREE.Box3();
-      for (const r of raw) if (r.p.type === 'leg' || r.p.type === 'foot' || r.p.type === 'toe') for (const id of r.ids) feet.expandByPoint(v.fromBufferAttribute(r.m.geometry.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
+      for (const r of raw) if (r.p.type === 'leg' || r.p.type === 'foot' || r.p.type === 'toe') for (const id of r.ids) feet.expandByPoint(v.fromBufferAttribute(r.geo.attributes.position, id).applyMatrix4(r.m.matrixWorld).applyQuaternion(turn));
       if (!feet.isEmpty()) ground = feet.min.y;
     }
     const origin = new THREE.Vector3(mid.x, ground, mid.z);
@@ -9572,7 +9647,7 @@ async function buildKaiju() {
     const jobs = new Map();
     const boneBox = new Map(parts.map(p => [p, new THREE.Box3()]));
     for (const r of raw) {
-      const key = names.get(r.p) + '|' + r.mat.uuid + '|' + (r.m.geometry.attributes.color && r.mat.vertexColors ? 'v' : '') + (r.m.userData.dorsal ? '|dorsal' + r.m.userData.dorsal : '') + '|' + (r.m.userData.cut || '');
+      const key = names.get(r.p) + '|' + r.mat.uuid + '|' + (r.geo.attributes.color && r.mat.vertexColors ? 'v' : '') + (r.m.userData.dorsal ? '|dorsal' + r.m.userData.dorsal : '') + '|' + (r.m.userData.cut || '');
       if (!jobs.has(key)) jobs.set(key, {p: r.p, mat: r.mat, dorsal: r.m.userData.dorsal || 0, cut: r.m.userData.cut || '', items: []});
       jobs.get(key).items.push(r);
     }
@@ -9587,13 +9662,13 @@ async function buildKaiju() {
       await new Promise(r => setTimeout(r));
       let tex = baked.get(job.mat);
       if (!tex) baked.set(job.mat, tex = await bakeMaterial(job.mat));
-      const vertexColors = job.mat.vertexColors && !tex.map && job.items.every(r => r.m.geometry.attributes.color);
+      const vertexColors = job.mat.vertexColors && !tex.map && job.items.every(r => r.geo.attributes.color);
       if (tex.map) tex.map.updateMatrix();
 
       const palette = new Map();
       const corners = [];
       for (const r of job.items) {
-        const geo = r.m.geometry, at = geo.attributes.position, nm = geo.attributes.normal, col = geo.attributes.color;
+        const geo = r.geo, at = geo.attributes.position, nm = geo.attributes.normal, col = geo.attributes.color;
         const uv = tex.map ? geo.attributes[tex.map.channel ? 'uv' + tex.map.channel : 'uv'] : null;
         const normalMatrix = new THREE.Matrix3().getNormalMatrix(r.m.matrixWorld);
         for (let t = 0; t < r.ids.length; t += 3) {
@@ -9682,7 +9757,7 @@ async function buildKaiju() {
         files.set(file, glbBytes(meshName, new Float32Array(position), new Float32Array(normal), new Float32Array(coords), new Uint32Array(index)));
         meshes.push({
           name: meshName, file, bone, ...(job.dorsal ? {dorsal: job.dorsal, folder: 'Dorsals'} : job.cut ? {folder: job.cut} : {}), center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
-          textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: tex.transparency, alpha: tex.alpha, ...(job.mat.userData.material ? {material: job.mat.userData.material} : {})
+          textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: job.mat.userData.material ? 0 : tex.transparency, alpha: job.mat.userData.material ? false : tex.alpha, ...(job.mat.userData.material ? {material: job.mat.userData.material} : {})
         });
       }
     }
