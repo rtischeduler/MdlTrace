@@ -299,6 +299,23 @@ details[open]>summary{margin-bottom:8px}
 
       <div class="pane" data-pane="export" hidden>
         <section class="card">
+          <h2>Auto-texture</h2>
+          <select id="texMode" aria-label="Texture">
+            <option value="off">Original texture</option>
+            <option value="flat">Clean colours</option>
+            <option value="roblox">Roblox materials</option>
+          </select>
+          <div class="slider"><label for="tex_colors">Colours</label><output id="tex_colorsOut">10</output><input id="tex_colors" type="range" min="2" max="24" step="1" value="10"></div>
+          <div class="slider"><label for="tex_clean">Mark removal</label><output id="tex_cleanOut">3</output><input id="tex_clean" type="range" min="0" max="8" step="1" value="3"></div>
+          <div class="slider"><label for="tex_fade">Colour fade</label><output id="tex_fadeOut">4</output><input id="tex_fade" type="range" min="0" max="12" step="1" value="4"></div>
+          <div class="slider"><label for="tex_detail">Surface detail</label><output id="tex_detailOut">6</output><input id="tex_detail" type="range" min="0" max="10" step="1" value="6"></div>
+          <select id="texAll" aria-label="Set all materials" hidden></select>
+          <div id="texTones" style="display:flex;flex-direction:column;gap:6px"></div>
+          <div id="texPalette" style="display:flex;flex-direction:column;gap:4px"></div>
+          <button id="texSave" type="button">Download textures and palette</button>
+          <p class="hint">Colours are read from the model's texture, so fins, teeth, eyes and tongue keep their own spots. Roblox materials are a preview look.</p>
+        </section>
+        <section class="card">
           <h2>Export to Roblox</h2>
           <label for="rbxName">Kaiju name (empty = model name)</label>
           <input id="rbxName" type="text" autocomplete="off">
@@ -362,20 +379,6 @@ details[open]>summary{margin-bottom:8px}
           <div class="slider"><label for="fix_smooth">Smoothing</label><output id="fix_smoothOut">2</output><input id="fix_smooth" type="range" min="0" max="8" step="1" value="2"></div>
           <div class="slider"><label for="fix_bulge">Join fill bulge</label><output id="fix_bulgeOut">0.6</output><input id="fix_bulge" type="range" min="0" max="1.2" step="0.1" value="0.6"></div>
           <p class="hint">Join fills sit inside the neighbouring part and show only when the join moves.</p>
-        </section>
-        <section class="card">
-          <h2>Auto-texture</h2>
-          <select id="texMode" aria-label="Texture">
-            <option value="off">Original texture</option>
-            <option value="flat">Clean flat colours</option>
-            <option value="roblox">Roblox materials</option>
-          </select>
-          <div class="slider"><label for="tex_colors">Colours</label><output id="tex_colorsOut">10</output><input id="tex_colors" type="range" min="2" max="24" step="1" value="10"></div>
-          <div class="slider"><label for="tex_clean">Mark removal</label><output id="tex_cleanOut">3</output><input id="tex_clean" type="range" min="0" max="8" step="1" value="3"></div>
-          <select id="texAll" aria-label="Set all materials" hidden></select>
-          <div id="texPalette" style="display:flex;flex-direction:column;gap:4px"></div>
-          <button id="texSave" type="button">Download textures and palette</button>
-          <p class="hint">Colours are read from the model's texture, so fins, teeth, eyes and tongue keep their own spots. Roblox materials are a preview look.</p>
         </section>
         <section class="card">
           <h2>Performance</h2>
@@ -593,7 +596,7 @@ document.addEventListener('click', e => { if (!optMenu.hidden && !optMenu.contai
 
 const state = {
   fix: {on: false, smooth: 2, bulge: 0.6},
-  tex: {mode: 'off', colors: 10, clean: 3, picks: {}},
+  tex: {mode: 'off', colors: 10, clean: 3, fade: 4, detail: 6, picks: {}, tones: {}},
   next: null,
   source: null,
   name: '',
@@ -6150,7 +6153,62 @@ function cleanLabels(labels, W, H, palette, strength) {
   return labels;
 }
 
-const auto = {sig: '', sources: new Map(), palette: [], made: new Map()};
+// ---- tone helpers ----
+// Box blur of an interleaved 3-channel image that only averages pixels inside the mask.
+function maskBlur(src, mask, W, H, r) {
+  if (!r) return src;
+  let cur = Float32Array.from(src);
+  const pass = (step, stride, len, lines) => {
+    const next = Float32Array.from(cur), sum = [0, 0, 0];
+    for (let l = 0; l < lines; l++) {
+      let n = 0; sum.fill(0);
+      const add = (p, sign) => {
+        const i = l * stride + p * step;
+        if (!mask[i]) return;
+        n += sign;
+        for (let c = 0; c < 3; c++) sum[c] += sign * cur[i * 3 + c];
+      };
+      for (let p = 0; p < Math.min(r, len); p++) add(p, 1);
+      for (let p = 0; p < len; p++) {
+        if (p + r < len) add(p + r, 1);
+        if (p - r - 1 >= 0) add(p - r - 1, -1);
+        const i = l * stride + p * step;
+        if (mask[i]) for (let c = 0; c < 3; c++) next[i * 3 + c] = sum[c] / n;
+      }
+    }
+    cur = next;
+  };
+  // Two rounds give a soft ramp rather than a straight one.
+  for (let k = 0; k < 2; k++) { pass(1, W, W, H); pass(W, 1, H, W); }
+  return cur;
+}
+
+// Palette entries of a like hue (or like greys) form one tone. Returns arrays of palette indices.
+function toneGroups(palette) {
+  const tones = [];
+  palette.forEach((p, i) => {
+    const [L, a, b] = p.lab, grey = Math.hypot(a, b) < 10, hue = Math.atan2(b, a) * 180 / Math.PI;
+    const t = tones.find(t => t.grey === grey && Math.abs(t.L - L) < (grey ? 16 : 24) && (grey || Math.abs((hue - t.hue + 540) % 360 - 180) < 28));
+    if (t) t.list.push(i); else tones.push({grey, L, hue, list: [i]});
+  });
+  return tones.map(t => t.list);
+}
+
+// adj: brightness b, contrast c, saturation s (-100..100) and hue shift h (degrees). mean: the tone's average colour.
+function toneAdjust(rgb, mean, adj) {
+  if (!adj) return rgb;
+  const {b = 0, c = 0, s = 0, h = 0} = adj;
+  let [r, g, bl] = rgb.map((v, i) => Math.min(1, Math.max(0, (mean[i] + (v - mean[i]) * (1 + c / 100) + b * 1.27) / 255)));
+  const max = Math.max(r, g, bl), min = Math.min(r, g, bl), d = max - min, l = (max + min) / 2;
+  let hue = !d ? 0 : max === r ? (g - bl) / d : max === g ? (bl - r) / d + 2 : (r - g) / d + 4;
+  hue = (((hue * 60 + h) % 360) + 360) % 360;
+  const sat = Math.min(1, (d ? d / (1 - Math.abs(2 * l - 1)) : 0) * (1 + s / 100));
+  const k = n => (n + hue / 30) % 12, q = sat * Math.min(l, 1 - l);
+  return [0, 8, 4].map(n => Math.round(255 * (l - q * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))));
+}
+// ---- end tone helpers ----
+
+const auto = {tones: [], sig: '', sources: new Map(), palette: [], made: new Map()};
 const autoKey = m => (m.map ? m.map.uuid : m.emissiveMap ? m.emissiveMap.uuid : 'flat') + '|' + (m.color ? m.color.getHexString() : '');
 const colorMapOf = m => m.map || m.emissiveMap || null;
 const hexOf = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
@@ -6225,6 +6283,7 @@ function autoBuild() {
     }
   }
   auto.palette = makePalette(samples, cfg.colors);
+  auto.tones = toneGroups(auto.palette);
   const centres = auto.palette.map(p => p.lab), cache = new Map();
   const indexOf = (r, g, b) => {
     const k = (r >> 2) << 12 | (g >> 2) << 6 | (b >> 2);
@@ -6243,13 +6302,30 @@ function autoBuild() {
       for (let i = 0; i < labels.length; i++) if (from[i] < 0) for (const j of [i - 1, i + 1, i - s.W, i + s.W]) if (from[j] >= 0) { labels[i] = from[j]; break; }
     }
     s.labels = labels;
+    s.inside = Uint8Array.from(labels, l => l >= 0 ? 1 : 0);
+    const lum = new Float32Array(labels.length * 3);
+    for (let i = 0; i < labels.length; i++) lum[i * 3] = 0.3 * s.data[i * 4] + 0.59 * s.data[i * 4 + 1] + 0.11 * s.data[i * 4 + 2];
+    const soft = maskBlur(lum, s.mask.filter((_, i) => i % 4 === 3), s.W, s.H, 6);
+    // Ratio of each pixel to its neighbourhood: keeps scales and creases, drops broad baked shading.
+    s.shade = Float32Array.from(labels, (_, i) => s.mask[i * 4 + 3] ? Math.min(1.25, Math.max(0.75, (lum[i * 3] + 8) / (soft[i * 3] + 8))) : 1);
     s.alpha = new Uint8Array(labels.length).map((_, i) => s.data[i * 4 + 3]);
     s.data = s.mask = null;
   }
   auto.sig = sig;
 }
 
-const pickOf = i => ({color: hexOf(auto.palette[i].rgb), material: 'SmoothPlastic', ...state.tex.picks[i]});
+const rawPick = i => ({color: hexOf(auto.palette[i].rgb), material: 'SmoothPlastic', ...state.tex.picks[i]});
+const rgbOf = hex => [1, 3, 5].map(a => parseInt(hex.slice(a, a + 2), 16));
+const toneOf = i => auto.tones.findIndex(t => t.includes(i));
+function toneMean(list) {
+  const n = list.reduce((a, i) => a + auto.palette[i].n, 0);
+  return [0, 1, 2].map(c => list.reduce((a, i) => a + rgbOf(rawPick(i).color)[c] * auto.palette[i].n, 0) / n);
+}
+function pickOf(i) {
+  const pick = rawPick(i), t = toneOf(i), adj = state.tex.tones[t];
+  if (adj) pick.color = hexOf(toneAdjust(rgbOf(pick.color), toneMean(auto.tones[t]), adj));
+  return pick;
+}
 
 function robloxMaterial(color, material, from) {
   const look = RBX[material] || RBX.SmoothPlastic;
@@ -6341,7 +6417,14 @@ function autoMaterial(orig) {
       return t;
     };
     const put = (d, o, r, g, b, a) => { d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = a; };
-    mat.map = texture((d, o, l, i) => put(d, o, ...rgb[l], s.alpha[i] || 255), true);
+    const flat = new Float32Array(s.labels.length * 3);
+    for (let i = 0; i < s.labels.length; i++) if (s.labels[i] >= 0) flat.set(rgb[s.labels[i]], i * 3);
+    const faded = maskBlur(flat, s.inside, s.W, s.H, Math.round(state.tex.fade * s.W / 1024));
+    const amount = rgb.map((_, i) => state.tex.detail / 6 * (1 + (state.tex.tones[toneOf(i)]?.c || 0) / 100));
+    mat.map = texture((d, o, l, i) => {
+      const f = 1 + (s.shade[i] - 1) * amount[l], base = s.labels[i] >= 0 ? faded : null;
+      put(d, o, ...(base ? [0, 1, 2].map(c => base[i * 3 + c] * f) : rgb[l]), s.alpha[i] || 255);
+    }, true);
     if (rbx) {
       mat.metalness = 1;
       mat.roughnessMap = mat.metalnessMap = texture((d, o, l) => put(d, o, 0, look[l][0] * 255, look[l][1] * 255, 255));
@@ -6375,10 +6458,39 @@ function autoRepaint() {
 function autoPanel() {
   const box = $('#texPalette');
   box.textContent = '';
+  const tones = $('#texTones');
+  tones.textContent = '';
   $('#texAll').hidden = state.tex.mode !== 'roblox';
   if (state.tex.mode === 'off') return;
+  auto.tones.forEach((list, t) => {
+    const card = document.createElement('details');
+    const head = document.createElement('summary');
+    head.append('Tone ' + (t + 1) + ' ');
+    for (const i of list) {
+      const dot = document.createElement('span');
+      dot.style.cssText = 'display:inline-block;width:14px;height:14px;margin-right:3px;border-radius:3px;vertical-align:middle;background:' + pickOf(i).color;
+      head.append(dot);
+    }
+    card.append(head);
+    card.open = auto.open === t;
+    card.addEventListener('toggle', () => { if (card.open) auto.open = t; else if (auto.open === t) auto.open = -1; });
+    for (const [key, label, max] of [['b', 'Brightness', 60], ['c', 'Contrast', 100], ['h', 'Colour', 180], ['s', 'Saturation', 100]]) {
+      const wrap = document.createElement('div');
+      wrap.className = 'slider';
+      const value = state.tex.tones[t]?.[key] || 0;
+      const name = Object.assign(document.createElement('label'), {textContent: label});
+      const out = Object.assign(document.createElement('output'), {textContent: value});
+      const input = Object.assign(document.createElement('input'), {type: 'range', min: -max, max, step: 1, value});
+      input.setAttribute('aria-label', 'Tone ' + (t + 1) + ' ' + label);
+      input.addEventListener('input', () => { out.textContent = input.value; });
+      input.addEventListener('change', () => { state.tex.tones[t] = {...state.tex.tones[t], [key]: Number(input.value)}; autoRepaint(); });
+      wrap.append(name, out, input);
+      card.append(wrap);
+    }
+    tones.append(card);
+  });
   auto.palette.forEach((_, i) => {
-    const pick = pickOf(i), row = document.createElement('div');
+    const pick = rawPick(i), row = document.createElement('div');
     row.className = 'row';
     const color = Object.assign(document.createElement('input'), {type: 'color', value: pick.color, title: 'Colour'});
     color.addEventListener('change', () => { state.tex.picks[i] = {...state.tex.picks[i], color: color.value}; autoRepaint(); });
@@ -6408,7 +6520,7 @@ function autoDownload() {
 
 function autoSync() {
   $('#texMode').value = state.tex.mode;
-  for (const key of ['colors', 'clean']) $('#tex_' + key).value = $('#tex_' + key + 'Out').textContent = state.tex[key];
+  for (const key of ['colors', 'clean', 'fade', 'detail']) $('#tex_' + key).value = $('#tex_' + key + 'Out').textContent = state.tex[key];
 }
 
 $('#texMode').addEventListener('change', () => {
@@ -6417,11 +6529,13 @@ $('#texMode').addEventListener('change', () => {
   applyColorMode();
   saveSoon();
 });
-for (const key of ['colors', 'clean']) {
+for (const key of ['colors', 'clean', 'fade', 'detail']) {
   $('#tex_' + key).addEventListener('input', () => { $('#tex_' + key + 'Out').textContent = $('#tex_' + key).value; });
   $('#tex_' + key).addEventListener('change', () => {
     state.tex[key] = Number($('#tex_' + key).value);
+    if (key === 'fade' || key === 'detail') return autoRepaint();
     state.tex.picks = {};
+    state.tex.tones = {};
     applyColorMode();
     saveSoon();
   });
@@ -9018,7 +9132,8 @@ function restoreSettings(saved) {
   for (const [box, on] of [[el.colors, v.colors], [$('#dorsalShow'), v.dorsals], [$('#darkSolid'), v.dark], [el.joints, v.joints], [$('#tpose'), v.tpose], [$('#remodel'), v.remodel], [el.snap, v.snap]]) if (on != null) box.checked = on;
   if (v.space) el.space.textContent = v.space;
   state.poses = v.poses ? structuredClone(v.poses) : {};
-  state.tex = {mode: 'off', colors: 10, clean: 3, ...structuredClone(v.tex || {})};
+  state.tex = {mode: 'off', colors: 10, clean: 3, fade: 4, detail: 6, ...structuredClone(v.tex || {})};
+  state.tex.tones = state.tex.tones || {};
   state.tex.picks = state.tex.picks || {};
   autoSync();
   state.fix = {on: false, smooth: 2, bulge: 0.6, ...v.fix};
