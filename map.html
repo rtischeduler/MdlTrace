@@ -375,24 +375,31 @@ const MapCore = (() => {
     }
   };
   // Mesh asset ids, in the order trees refer to them.
-  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683742, 70, 150, 70], ["Normal Tree", 5714819818, 66, 122, 52]];
+  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130]];
   const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3 };
   const addTrees = (world, cfg) => {
-    const { column } = sampler(world), r = rng(world.seed * 17 + 3);
+    const { column } = sampler(world), ra = rng(world.seed * 17 + 3), rb = rng(world.seed * 29 + 11), rc = rng(world.seed * 43 + 5);
     world.treeHeight = cfg.treeHeight;
     world.treeKinds = TREES;
     world.islands.forEach((isl, i) => {
-      const kind = BIOME_TREE[isl.type];
-      if (!kind) return;
-      const want = Math.round(Math.max(3, Math.min(20, isl.r / 45)) * cfg.treeDensity), picked = [];
-      for (let attempt = 0; attempt < want * 40 && picked.length < want; attempt++) {
-        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r;
-        const x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
+      const base = BIOME_TREE[isl.type];
+      if (!base) return;
+      const want = Math.round(Math.min(450, Math.max(6, isl.r * isl.r / 2200)) * cfg.treeDensity), picked = [];
+      const spot = () => { const a = ra() * Math.PI * 2, d = Math.sqrt(rb()) * isl.r * 1.05; return [isl.x + Math.cos(a) * d, isl.z + Math.sin(a) * d]; };
+      const groves = [];
+      for (let k = 0; k < Math.max(1, Math.round(want / 25)); k++) groves.push([...spot(), 40 + rc() * 90]);
+      for (let attempt = 0; attempt < want * 30 && picked.length < want; attempt++) {
+        let x, z;
+        if (rc() < 0.7) {
+          const g = groves[Math.floor(rc() * groves.length)], a = ra() * Math.PI * 2, d = Math.sqrt(rb()) * g[2];
+          x = g[0] + Math.cos(a) * d; z = g[1] + Math.sin(a) * d;
+        } else [x, z] = spot();
+        const kind = base === 2 && rc() < 0.2 ? 3 : base === 3 && rc() < 0.08 ? 2 : base;
         const [h, island, paved, brush] = column(x, z);
         if (island !== i || paved || brush || h < (kind === 2 ? 3 : 8)) continue;
         const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
-        if (slope > 0.8 || picked.some(p => Math.hypot(p[2] - x, p[4] - z) < 18) || isl.spawns.some(p => Math.hypot(p[0] - x, p[2] - z) < 16)) continue;
-        picked.push([kind, i + 1, round(x), round(h), round(z), round(r() * Math.PI * 2), round(0.8 + r() * 0.4)]);
+        if (slope > 0.8 || picked.some(p => Math.hypot(p[2] - x, p[4] - z) < 11) || isl.spawns.some(p => Math.hypot(p[0] - x, p[2] - z) < 16)) continue;
+        picked.push([kind, i + 1, round(x), round(h), round(z), round(rc() * Math.PI * 2), round(0.7 + rc() * 0.6)]);
       }
       world.trees.push(...picked);
     });
@@ -403,13 +410,13 @@ const MapCore = (() => {
     const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), volcanoes: [], lava: [], trenches: [], reefs: [], caves: [], ice: cfg.layout === "kaiju" ? 0 : Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
     const kaiju = cfg.layout === "kaiju";
     const radii = [];
-    for (let i = 0; i < (kaiju ? 0 : cfg.islands); i++) radii.push(cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
+    for (let i = 0; i < (kaiju ? 0 : cfg.islands); i++) radii.push(r() < 0.22 ? 90 + r() * 80 : cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
     radii.sort((a, b) => b - a);
     if (radii.length) radii[0] = Math.max(cfg.minR, cfg.maxR);
     for (const want of radii) {
       let rad = Math.min(want, S * 0.27), placed = null;
       for (let attempt = 0; attempt < 400 && !placed; attempt++) {
-        if (attempt && attempt % 80 === 0) rad = Math.max(cfg.minR, rad * 0.82);
+        if (attempt && attempt % 80 === 0) rad = Math.max(Math.min(cfg.minR, want), rad * 0.82);
         const lim = half - rad * 1.3 - world.ice * 1.5;
         if (lim <= 0) { rad *= 0.8; continue; }
         const x = between(-lim, lim), z = between(-lim, lim);
@@ -432,6 +439,7 @@ const MapCore = (() => {
     if (cityCount) chosen.add(eligible[0]);
     const pool = eligible.slice(1);
     while (chosen.size < cityCount) chosen.add(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+    if (!kaiju && cfg.autoCities !== false && cfg.cityPct > 0) for (const i of world.islands) if (!chosen.has(i) && i.base >= 150 && i.base < 360 && r() < cfg.cityPct / 200) chosen.add(i);
     if (!kaiju) world.islands.forEach(isl => {
       const city = chosen.has(isl);
       const list = city ? ["tropical", "forest", "rocky", "desert"] : ["tropical", "forest", "rocky", "volcanic", "snowy", "desert"];
@@ -510,25 +518,26 @@ const MapCore = (() => {
     addTrees(world, cfg);
     return world;
   };
-  // Curved islands follow a spine of [x, z, half width] points, kept inside the island's radius.
-  // City and volcanic islands stay round, as do some of the others.
+  // Shaped islands follow a spine of [x, z, half width] points, kept inside the island's radius:
+  // ovals, crescents, gentle arcs and two-lobed islands. Big city islands stay round, as do a few others.
   const addShapes = world => {
     const r = rng(world.seed * 23 + 5);
     for (const isl of world.islands) {
-      if (isl.city || isl.type === "volcanic" || r() < 0.2) continue;
-      const kind = Math.floor(r() * 3), turn = r() * Math.PI * 2, cos = Math.cos(turn), sin = Math.sin(turn);
-      const flip = r() < 0.5 ? -1 : 1, sweep = kind ? 1.7 : 3.4 + r() * 1.1, spine = [];
+      if (isl.type === "volcanic" || (isl.city && isl.r >= 800) || r() < 0.2) continue;
+      const turn = r() * Math.PI * 2, cos = Math.cos(turn), sin = Math.sin(turn), flip = r() < 0.5 ? -1 : 1;
+      const kind = isl.city ? 0 : Math.floor(r() * 4), wid = isl.city ? 0.55 : 0.4 + r() * 0.12, sweep = kind === 1 ? 2.6 + r() : 1 + r() * 0.5, spine = [];
       for (let k = 0; k <= 12; k++) {
         const u = k / 6 - 1, a = u * sweep / 2;
-        let x, z, w;
-        if (kind === 0) { x = Math.sin(a) * 0.66; z = Math.cos(a) * 0.66; w = 0.3; }           // crescent
-        else if (kind === 1) { x = Math.sin(a) * 1.05; z = Math.cos(a) * 1.05 - 0.87; w = 0.32; }  // bent
-        else { x = u * 0.74; z = Math.sin(u * Math.PI) * 0.34; w = 0.26; }                         // S
+        let x, z, w = wid * (1 - 0.4 * u * u);
+        if (kind === 0) { x = u * 0.6; z = (1 - u * u) * 0.16; }                              // oval
+        else if (kind === 1) { x = Math.sin(a) * 0.66; z = Math.cos(a) * 0.66; w = 0.3 * (1 - 0.4 * u * u); } // crescent
+        else if (kind === 2) { x = Math.sin(a) * 0.95; z = (Math.cos(a) - 0.93) * 0.95; w = 0.34 * (1 - 0.4 * u * u); } // gentle arc
+        else { x = u * 0.6; z = 0; w = 0.42 * (0.8 - 0.2 * Math.cos(Math.PI * 2 * u)); }       // two lobes
         z *= flip;
-        spine.push([round((x * cos - z * sin) * isl.r), round((x * sin + z * cos) * isl.r), round(w * (1 - 0.4 * u * u) * isl.r)]);
+        spine.push([round((x * cos - z * sin) * isl.r), round((x * sin + z * cos) * isl.r), round(w * isl.r)]);
       }
       isl.spine = spine;
-      isl.peak *= 0.75;
+      if (isl.city) isl.axis = turn; else isl.peak *= 0.75;
     }
   };
   const addCity = (world, r, island, x, z, budgetX, budgetZ) => {
@@ -616,12 +625,12 @@ const MapCore = (() => {
     }
   };
   const planCity = (world, r, index, peaks) => {
-    const isl = world.islands[index], R = isl.r, S = world.size, turn = r() * Math.PI * 2;
+    const isl = world.islands[index], R = isl.r, S = world.size, roll = r() * Math.PI * 2, turn = isl.axis !== undefined ? isl.axis : roll;
     const count = R >= 1000 ? 3 + Math.floor(r() * 2) : R >= 800 ? 3 : R >= 500 ? 2 : 1;
     const at = (a, d) => [round(isl.x + Math.cos(a) * d * R), round(isl.z + Math.sin(a) * d * R)];
     const ridge = (a, b, w, top) => world.ridges.push([index + 1, ...a, ...b, round(w * R), round(top)]);
     const scale = Math.min(1, 0.45 + R / 1800);
-    const volcano = R >= 450 && (!peaks.length || r() < 0.45);
+    const volcano = R >= 450 && r() < 0.4;
     const mountain = (x, z, size) => {
       if (volcano) peaks.push({ x: x / S, z: z / S, r: size * R / S, h: round(Math.max(150, Math.min(380, isl.peak + size * R * 0.6))) });
       else ridge([x, z], [round(x + Math.cos(turn) * R * 0.08), round(z + Math.sin(turn) * R * 0.08)], size + 0.04, (170 + r() * 130) * scale);
@@ -1550,7 +1559,7 @@ local function buildTrees(parent)
 			tree.Name = info[1]
 			tree.Size = template.Size * (W.treeHeight * t[7] / template.Size.Y)
 			tree.CFrame = CFrame.new(t[3], t[4] - 1 + tree.Size.Y / 2, t[5]) * CFrame.Angles(0, t[6], 0)
-			tree.Color = Color3.fromRGB(info[3], info[4], info[5])
+			if info[6] then tree.TextureID = "rbxassetid://" .. info[6] else tree.Color = Color3.fromRGB(info[3], info[4], info[5]) end
 			tree.Anchored = true
 			tree.CanCollide = false
 			tree.CanTouch = false
