@@ -59,19 +59,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #toolbar button:hover{color:var(--text)}
 #toolbar button.on{background:var(--accent);color:var(--accent-ink)}
 #toolbar kbd{font:10px var(--mono);opacity:.6;margin-left:6px}
-#paintBar,#drawBar{position:absolute;top:64px;left:12px;z-index:2;width:220px;padding:12px;display:flex;flex-direction:column;gap:8px}
+#paintBar{position:absolute;top:64px;left:12px;z-index:2;width:220px;padding:12px;display:flex;flex-direction:column;gap:8px}
 #logPanel{position:absolute;inset:8px;z-index:6;padding:10px;display:flex;flex-direction:column;gap:8px}
 #logText{flex:1;min-height:0;width:100%;resize:none;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:11px/1.5 var(--mono);white-space:pre;user-select:text;-webkit-user-select:text}
-#drawBar{max-height:calc(100% - 76px);overflow:auto}
-#drawBar>*{flex-shrink:0}
-#shapeBox{position:absolute;right:8px;bottom:8px;z-index:4;width:170px;padding:8px;display:flex;flex-direction:column;gap:5px}
-#shapeBox[hidden]{display:none}
-#shapeBox .row>button{flex:1;padding:5px 4px}
-#shapeBox label{display:grid;grid-template-columns:46px 1fr;align-items:center;gap:6px;font-size:11px}
-#shapeBox input{min-width:0;width:100%}
-#drawBar input[type=color]{flex:1;min-width:0;padding:0}
-#pickParts{display:flex;flex-direction:column;gap:4px;max-height:140px;overflow:auto}
-@media (max-width:860px){#paintBar,#drawBar{width:170px;padding:8px;gap:5px}#paintBar .hint,#drawBar .hint{display:none}}
+@media (max-width:860px){#paintBar{width:170px;padding:8px;gap:5px}#paintBar .hint{display:none}}
 #optWrap{position:absolute;top:12px;right:12px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #optBtn{padding:8px 13px}
 #optMenu{padding:12px;display:flex;flex-direction:column;gap:10px;min-width:190px;animation:fade .15s ease}
@@ -424,7 +415,6 @@ details[open]>summary{margin-bottom:8px}
         <button data-tool="joint" title="Move the joint pivot without moving the mesh">Pivot<kbd>R</kbd></button>
         <button data-tool="scale" title="Resize the selected part">Scale<kbd>S</kbd></button>
         <button data-tool="paint" title="Brush surface from one part to another">Fix<kbd>B</kbd></button>
-        <button data-tool="draw" title="Draw your own part to recolour">Draw<kbd>D</kbd></button>
       </div>
       <div id="paintBar" class="glass" hidden>
         <label for="paintTarget">Move to</label>
@@ -434,34 +424,6 @@ details[open]>summary{margin-bottom:8px}
         <input id="paintSize" type="range" min="0.05" max="1.5" step="0.05" value="0.3">
         <div class="row"><button id="paintUndo" type="button">Undo</button><button id="paintClear" type="button">Clear all fixes</button></div>
         <p class="hint">Drag over the wrong area. Alt-click a part to choose it as the target. Drag empty space or right-drag to move the view.</p>
-      </div>
-      <div id="drawBar" class="glass" hidden>
-        <select id="drawPart" aria-label="Drawn part"></select>
-        <input id="drawName" type="text" aria-label="Part name" autocomplete="off">
-        <div class="row"><input id="drawColor" type="color" value="#e8dcc0" aria-label="Part colour"><select id="drawMaterial" aria-label="Part material" style="flex:1;min-width:0"></select></div>
-        <button id="shapeNew" type="button">+ Shape part</button>
-        <label class="check"><input id="drawAuto" type="checkbox" checked> auto-detect</label>
-        <label class="check"><input id="drawReveal" type="checkbox" checked> original texture</label>
-        <div class="row"><button id="drawAdd" class="on" type="button">Draw</button><button id="drawErase" type="button">Erase</button></div>
-        <label for="drawSize">Brush size</label>
-        <input id="drawSize" type="range" min="0.005" max="1" step="0.005" value="0.08" disabled>
-        <label>Select by colour</label>
-        <div class="row"><button id="pickDrop" type="button">Dropper</button><input id="pickA" type="color" aria-label="Colour 1" disabled><input id="pickB" type="color" aria-label="Colour 2" disabled><button id="pickReset" type="button">Reset</button></div>
-        <label for="pickSens">Colour sensitivity <span id="pickSensOut">12</span></label>
-        <input id="pickSens" type="range" min="2" max="40" step="1" value="12">
-        <label for="pickSpeck">Remove specks <span id="pickSpeckOut">5</span>%</label>
-        <input id="pickSpeck" type="range" min="0" max="50" step="1" value="5">
-        <details id="pickPartsBox"><summary>Body parts <span id="pickCount"></span></summary><div id="pickParts"></div></details>
-        <button id="pickApply" type="button" disabled>Apply colour matches</button>
-        <div class="row"><button id="drawUndo" type="button">Undo</button><button id="drawDelete" type="button">Delete part</button></div>
-        <p class="hint">With auto-detect on, point at a bump and click it. Turn it off to draw by hand. Drag empty space to move the view.</p>
-      </div>
-      <div id="shapeBox" class="glass" hidden>
-        <div class="row"><button id="shapeMove" class="on" type="button">Move</button><button id="shapeTurn" type="button">Turn</button><button id="shapeClose" type="button" aria-label="Close shape">✕</button></div>
-        <label>Length<input id="shapeL" type="range" min="1" max="100" value="55"></label>
-        <label>Width<input id="shapeW" type="range" min="1" max="100" value="18"></label>
-        <label>Depth<input id="shapeD" type="range" min="1" max="100" value="28"></label>
-        <div class="row"><button id="shapeApply" class="on" type="button">Apply</button><button id="shapeCut" type="button">Cut</button></div>
       </div>
       <div id="pivotBar" class="glass" hidden>
         <div class="row"><button id="resetPivots" type="button" title="Put every joint pivot back where it was detected">Reset pivots</button><button id="resetOffsets" type="button" title="Undo every Offset move, in every animation">Reset offsets</button></div>
@@ -5505,31 +5467,25 @@ const CUT_SHOW = {
   Claws: new THREE.MeshStandardMaterial({color: 0xff8a14, emissive: 0x80420a, roughness: 0.6, metalness: 0, side: THREE.DoubleSide})
 };
 
-function drawRevealing() {
-  return state.tool === 'draw' && $('#drawReveal').checked;
-}
-
 function applyColorMode() {
   const on = el.colors.checked;
   const textured = state.tex.mode !== 'off' && state.parts.length > 0;
   if (textured) autoBuild();
   else { clearPieces(); auto.sig = ''; auto.groups = []; }
-  const reveal = drawRevealing();
-  const show = !reveal && $('#dorsalShow').checked, fins = new Set(), cuts = new Set();
+  const show = $('#dorsalShow').checked, fins = new Set(), cuts = new Set();
   for (const p of state.parts) for (const m of p.meshes) {
     if (m.userData.dorsal) fins.add(m.userData.dorsal);
     if (m.userData.cut) cuts.add(m.userData.cut.toLowerCase());
     const over = show && m.userData.dorsal ? DORSAL_SHOW : show && m.userData.cut ? CUT_SHOW[m.userData.cut] : on ? p.colorMat : null;
-    m.material = reveal ? m.userData.orig : over || (textured ? HIDDEN : m.userData.orig);
+    m.material = over || (textured ? HIDDEN : m.userData.orig);
   }
   for (const piece of auto.pieces) {
-    piece.visible = !reveal && !on && !(show && (piece.userData.host.userData.dorsal || piece.userData.host.userData.cut));
+    piece.visible = !on && !(show && (piece.userData.host.userData.dorsal || piece.userData.host.userData.cut));
     piece.material = toneMaterial(piece.userData.tone);
   }
   $('#dorsalCount').textContent = state.parts.length ? '(' + [fins.size + ' dorsals', ...cuts].join(', ') + ')' : '';
   autoPanel();
   clipOptions();
-  if (state.tool === 'draw') drawShow(null);
 }
 
 function applyJointVisibility() {
@@ -5821,7 +5777,7 @@ function refreshScaleBar() {
 function syncGizmo() {
   const p = state.sel;
   if (state.tool === 'scale') refreshScaleBar();
-  if (!p || state.tool === 'select' || state.tool === 'paint' || state.tool === 'draw') {
+  if (!p || state.tool === 'select' || state.tool === 'paint') {
     transform.detach();
     return;
   }
@@ -5884,16 +5840,8 @@ function setTool(tool) {
   $('#scaleBar').hidden = tool !== 'scale';
   $('#pivotBar').hidden = tool !== 'joint' && tool !== 'offset';
   if (tool === 'scale') $('.panes').scrollTop = 0;
-  $('#drawBar').hidden = tool !== 'draw';
   if (tool === 'paint') select(null);
   else cursor.visible = false;
-  if (tool === 'draw') {
-    select(null);
-    if (state.tex.mode === 'off') { state.tex.mode = 'tones'; autoSync(); }
-    el.colors.checked = false;
-    applyColorMode();
-    drawFill();
-  } else if (was === 'draw') { shape.armed = false; shapeClose(); pickClear(); drawShow(null); draw.stroke = null; draw.hover = null; applyColorMode(); }
   document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
   if (tool === 'joint' && state.parts.length) say('Your pose is set aside while you move the pivot and comes back when you switch tools.');
   else if (!state.busy) say('');
@@ -5993,7 +5941,7 @@ renderer.domElement.addEventListener('pointerup', ev => {
   const quick = performance.now() - down.t < 600;
   const onGizmo = down.axis !== null && down.axis !== undefined;
   down = null;
-  if (moved > 5 || !quick || onGizmo || transform.dragging || state.tool === 'paint' || state.tool === 'draw') return;
+  if (moved > 5 || !quick || onGizmo || transform.dragging || state.tool === 'paint') return;
   const p = pick(ev);
   if (p) select(p);
   else if (state.tool === 'select') select(null);
@@ -6029,7 +5977,6 @@ window.addEventListener('keydown', ev => {
   else if (k === 'e') setTool('rotate');
   else if (k === 'r') setTool('joint');
   else if (k === 'b') setTool('paint');
-  else if (k === 'd') setTool('draw');
   else if (k === 's') setTool('scale');
   else if (k === 'o') setTool('offset');
   else if (k === 'escape') select(null);
@@ -6282,7 +6229,6 @@ function clearPieces() {
 }
 
 function toneSettings(group) {
-  if (group.custom) return {color: group.custom.color, material: group.custom.material};
   const picks = state.tex.picks;
   let saved = picks[group.key];
   if (!saved && group.lab) {
@@ -6299,7 +6245,7 @@ function toneSettings(group) {
 function autoBuild() {
   const meshes = state.parts.flatMap(p => p.meshes);
   const studs = Math.max(1, Number($('#rbxHeight').value) || 50);
-  const sig = [state.id, studs, customParts().length, ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
+  const sig = [state.id, studs, ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
   if (sig === auto.sig) return;
   clearPieces();
   auto.images = new Map();
@@ -6376,7 +6322,6 @@ function autoBuild() {
     return {tone, mixed: most < SPOTS.length - 1};
   };
 
-  const custom = markCustom(jobs, groups);
   for (const j of jobs) {
     const leaves = [];
     if (j.fixed) {
@@ -6394,85 +6339,10 @@ function autoBuild() {
       for (let t = 0; t < j.area.length; t++) split(t, j.ids.subarray(t * 3, t * 3 + 3), [[1, 0, 0], [0, 1, 0], [0, 0, 1]], j.area[t], 0);
       smoothTones(j, leaves);
     }
-    buildPieces(j, carveLeaves(j, leaves, custom), groups, scale);
+    buildPieces(j, leaves, groups, scale);
   }
   auto.groups = groups.map((g, i) => ({...g, id: i})).filter(g => g.count);
 }
-
-function markCustom(jobs, groups) {
-  const marked = new Map(), list = customParts().filter(c => c.tris.length || hasShapes(c));
-  if (!list.length) return {list, marked, ids: []};
-  const {V, T, nT} = state.data, owner = new Int32Array(nT).fill(-1);
-  const ids = list.map(c => groups.push({key: 'custom:' + c.id, hex: c.color, name: c.name, custom: c, count: 0}) - 1);
-  list.forEach((c, i) => {
-    if (c.nT !== nT) return;
-    for (const t of c.tris) owner[t] = i;
-    for (const op of c.ops || []) if (op.kind === 'tris' && op.add) for (const t of op.tris) owner[t] = i;
-  });
-  if (!owner.some(o => o >= 0)) return {list, marked, ids};
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let t = 0; t < nT; t++) if (owner[t] >= 0) for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) {
-    const x = V[T[t * 3 + k] * 3 + d];
-    lo[d] = Math.min(lo[d], x);
-    hi[d] = Math.max(hi[d], x);
-  }
-  const reach = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.03 + 1e-4;
-  const size = Math.max(reach, Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 24);
-  const cells = new Map(), tri = new THREE.Triangle(), box = new THREE.Box3();
-  const region = new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi)).expandByScalar(reach);
-  for (let t = 0; t < nT; t++) {
-    triCorners(t, tri);
-    box.makeEmpty().expandByPoint(tri.a).expandByPoint(tri.b).expandByPoint(tri.c).expandByScalar(reach);
-    if (!box.intersectsBox(region)) continue;
-    box.intersect(region);
-    for (let x = Math.floor(box.min.x / size); x <= Math.floor(box.max.x / size); x++)
-      for (let y = Math.floor(box.min.y / size); y <= Math.floor(box.max.y / size); y++)
-        for (let z = Math.floor(box.min.z / size); z <= Math.floor(box.max.z / size); z++) {
-          const key = x + ',' + y + ',' + z;
-          if (!cells.has(key)) cells.set(key, []);
-          cells.get(key).push(t);
-        }
-  }
-  const p = new THREE.Vector3(), q = new THREE.Vector3(), v = new THREE.Vector3();
-  for (const j of jobs) {
-    if (j.m.userData.ball) continue;
-    const at = j.m.geometry.attributes.position, pivot = j.m.userData.part.pivot, own = new Int32Array(j.area.length).fill(-1);
-
-    for (let t = 0; t < own.length; t++) {
-      p.set(0, 0, 0);
-      for (let k = 0; k < 3; k++) p.add(v.fromBufferAttribute(at, j.ids[t * 3 + k]));
-      p.divideScalar(3).add(pivot);
-      if (!region.containsPoint(p)) continue;
-      let best = reach * reach;
-      for (const d of cells.get(Math.floor(p.x / size) + ',' + Math.floor(p.y / size) + ',' + Math.floor(p.z / size)) || []) {
-        const gap = triCorners(d, tri).closestPointToPoint(p, q).distanceToSquared(p);
-        if (gap < best - 1e-10 || gap <= best + 1e-10 && owner[d] >= 0) { best = gap; own[t] = d; }
-      }
-    }
-    marked.set(j, own);
-  }
-  return {list, marked, ids};
-}
-
-function carveLeaves(j, leaves, custom) {
-  if (!custom.list.length || j.m.userData.ball) return leaves;
-  const at = j.m.geometry.attributes.position, pivot = j.m.userData.part.pivot, near = custom.marked.get(j), run = carver(custom.list);
-  const whole = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], out = [], v = new THREE.Vector3();
-  for (const leaf of leaves) {
-    const w = leaf.w || whole;
-    const points = w.map(weights => {
-      const p = new THREE.Vector3().copy(pivot);
-      for (let k = 0; k < 3; k++) if (weights[k]) p.addScaledVector(v.fromBufferAttribute(at, j.ids[leaf.t * 3 + k]), weights[k]);
-      return p;
-    });
-    const pieces = run(points, w, near ? near[leaf.t] : -1);
-    if (pieces.length === 1 && pieces[0].own < 0) out.push(leaf);
-    else for (const piece of pieces) out.push({t: leaf.t, tone: piece.own < 0 ? leaf.tone : custom.ids[piece.own], w: piece.w});
-  }
-  return out;
-}
-
-
 
 function smoothTones(j, leaves) {
   const at = j.m.geometry.attributes.position, keys = new Map();
@@ -6661,7 +6531,6 @@ function toneMaterial(tone) {
     const group = auto.groups.find(g => g.id === tone), pick = toneSettings(group);
     auto.made.set(tone, mat = robloxMaterial(new THREE.Color(pick.color), pick.material));
     mat.name = group.name;
-    if (group.custom) mat.userData.custom = safeName(group.name) || 'Custom';
   }
   return mat;
 }
@@ -6699,7 +6568,6 @@ function autoSwatch(color, material, canvas) {
 }
 
 function autoPick(group, change) {
-  if (group.custom) return Object.assign(group.custom, change);
   state.tex.picks[group.key] = {...toneSettings(group), ...change};
 }
 
@@ -7533,718 +7401,6 @@ window.addEventListener('keydown', ev => {
     ev.preventDefault();
     undoPaint();
   }
-});
-
-const draw = {stroke: null, hover: null, overlays: [], undo: [], mode: 'add', id: null, data: null, mesh: null};
-const drawUI = {bar: $('#drawBar'), part: $('#drawPart'), name: $('#drawName'), color: $('#drawColor'), material: $('#drawMaterial'), auto: $('#drawAuto'), add: $('#drawAdd'), erase: $('#drawErase'), size: $('#drawSize'), undo: $('#drawUndo'), del: $('#drawDelete')};
-
-const hasShapes = c => !!(c.ops && c.ops.some(o => o.kind !== 'tris'));
-const customParts = () => (state.tex.custom || []).filter(c => state.data && (c.nT === state.data.nT || hasShapes(c)));
-const currentCustom = () => customParts().find(c => c.id === drawUI.part.value);
-
-function drawMesh() {
-  const D = state.data;
-  if (draw.data === D) return draw.mesh;
-  const {V, T} = D, ids = state.an.wd.ids, n = D.nT;
-  const normal = new Float32Array(n * 3), centre = new Float32Array(n * 3), area = new Float32Array(n);
-  const tri = new THREE.Triangle(), v = new THREE.Vector3(), edges = new Map(), near = Array.from({length: n}, () => []);
-  let total = 0;
-  for (let t = 0; t < n; t++) {
-    triCorners(t, tri);
-    tri.getNormal(v).toArray(normal, t * 3);
-    tri.getMidpoint(v).toArray(centre, t * 3);
-    total += area[t] = tri.getArea();
-    for (let k = 0; k < 3; k++) {
-      const a = T[t * 3 + k], b = T[t * 3 + (k + 1) % 3], x = ids[a], y = ids[b];
-      if (x === y) continue;
-      const key = x < y ? x + ',' + y : y + ',' + x, other = edges.get(key);
-      if (other === undefined) { edges.set(key, t); continue; }
-      let dot = 0, side = 0;
-      for (let d = 0; d < 3; d++) {
-        dot += normal[t * 3 + d] * normal[other * 3 + d];
-        side += normal[other * 3 + d] * (centre[t * 3 + d] - centre[other * 3 + d]);
-      }
-      const bend = Math.acos(Math.max(-1, Math.min(1, dot)));
-      const e = {len: Math.hypot(V[a * 3] - V[b * 3], V[a * 3 + 1] - V[b * 3 + 1], V[a * 3 + 2] - V[b * 3 + 2]), concave: side > 0 ? bend : 0, bend};
-      near[t].push({...e, to: other});
-      near[other].push({...e, to: t});
-    }
-  }
-  draw.data = D;
-  return draw.mesh = {normal, centre, area, near, total};
-}
-
-function findBump(seed) {
-  const M = drawMesh(), {centre, area, near} = M;
-  const cap = M.total * 0.05, least = M.total * 0.0004;
-  const cost = new Map([[seed, 0]]), heap = [[0, seed]], inside = new Set(), order = [];
-  const push = item => {
-    heap.push(item);
-    for (let i = heap.length - 1; i > 0;) {
-      const up = (i - 1) >> 1;
-      if (heap[up][0] <= heap[i][0]) break;
-      [heap[up], heap[i]] = [heap[i], heap[up]];
-      i = up;
-    }
-  };
-  const pop = () => {
-    const top = heap[0], last = heap.pop();
-    if (heap.length) {
-      heap[0] = last;
-      for (let i = 0;;) {
-        let m = i;
-        for (const c of [i * 2 + 1, i * 2 + 2]) if (c < heap.length && heap[c][0] < heap[m][0]) m = c;
-        if (m === i) break;
-        [heap[m], heap[i]] = [heap[i], heap[m]];
-        i = m;
-      }
-    }
-    return top;
-  };
-  let size = 0, rim = 0, best = 0, score = Infinity;
-  while (heap.length && size < cap) {
-    const [d, t] = pop();
-    if (inside.has(t)) continue;
-    inside.add(t);
-    order.push(t);
-    size += area[t];
-    for (const e of near[t]) {
-      const w = e.len * Math.exp(-4 * e.concave) * (1 - 0.35 * Math.min(1, e.bend));
-      if (inside.has(e.to)) { rim -= w; continue; }
-      rim += w;
-      const step = Math.hypot(centre[e.to * 3] - centre[t * 3], centre[e.to * 3 + 1] - centre[t * 3 + 1], centre[e.to * 3 + 2] - centre[t * 3 + 2]);
-      const next = d + step * (1 + 12 * e.concave + 1.5 * e.bend * (e.concave ? 1 : 0));
-      if (next < (cost.get(e.to) ?? Infinity)) { cost.set(e.to, next); push([next, e.to]); }
-    }
-    const now = Math.max(0, rim) / Math.sqrt(size);
-    if (size >= least && now < score) { score = now; best = order.length; }
-  }
-  return order.slice(0, best || order.length);
-}
-
-function brushSurface(seed, point, radius) {
-  const {near} = drawMesh(), tri = new THREE.Triangle(), q = new THREE.Vector3();
-  const seen = new Set([seed]), queue = [seed];
-  while (queue.length) for (const e of near[queue.pop()]) {
-    if (seen.has(e.to) || triCorners(e.to, tri).closestPointToPoint(point, q).distanceTo(point) > radius) continue;
-    seen.add(e.to);
-    queue.push(e.to);
-  }
-  const {centre} = drawMesh(), mid = new THREE.Vector3();
-  return [...seen].filter(t => t === seed || mid.fromArray(centre, t * 3).distanceTo(point) <= radius);
-}
-
-function drawFound(hit) {
-  const tri = new THREE.Triangle(), q = new THREE.Vector3();
-  let seed = -1, best = Infinity;
-  for (const t of hit.part.tris) {
-    const d = triCorners(t, tri).closestPointToPoint(hit.local, q).distanceToSquared(hit.local);
-    if (d < best) { best = d; seed = t; }
-  }
-  if (seed < 0) return {seed, tris: []};
-  return {seed, tris: drawUI.auto.checked ? findBump(seed) : brushSurface(seed, hit.local, Number(drawUI.size.value))};
-}
-
-function drawShow(tris, color) {
-  for (const m of draw.overlays) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
-  draw.overlays.length = 0;
-  const reveal = drawRevealing(), c = reveal && currentCustom();
-  drawRegion(c);
-  if (pick_.data === state.data) drawLayer(pick_.found, 0x22e6ff, 0.65, -4);
-  drawLayer(tris, color, reveal ? 0.45 : 0.8, -3);
-}
-
-function drawLayer(tris, color, opacity, offset) {
-  if (!tris || !tris.length) return;
-  const {V, T} = state.data, want = new Set(tris);
-  for (const p of state.parts) {
-    const pos = [];
-    for (const t of p.tris) if (want.has(t)) for (let k = 0; k < 3; k++) {
-      const v = T[t * 3 + k] * 3;
-      pos.push(V[v] - p.pivot.x, V[v + 1] - p.pivot.y, V[v + 2] - p.pivot.z);
-    }
-    if (!pos.length) continue;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset}));
-    mesh.raycast = () => {};
-    p.body.add(mesh);
-    draw.overlays.push(mesh);
-  }
-}
-
-function drawFill() {
-  const list = customParts(), keep = draw.id || drawUI.part.value;
-  drawUI.part.textContent = '';
-  for (const c of list) drawUI.part.add(new Option(c.name, c.id));
-  drawUI.part.add(new Option('New part…', ''));
-  drawUI.part.value = list.some(c => c.id === keep) ? keep : '';
-  const c = currentCustom();
-  drawUI.name.value = c ? c.name : 'Wing bone' + (list.length ? ' ' + (list.length + 1) : '');
-  drawUI.color.value = c ? c.color : '#e8dcc0';
-  drawUI.material.value = c ? c.material : 'SmoothPlastic';
-  drawUI.del.disabled = !c;
-  drawUI.size.disabled = drawUI.auto.checked && draw.mode !== 'erase';
-  pickFill();
-  if (state.tool === 'draw') drawShow(null);
-}
-
-function drawCommit() {
-  state.tex.custom = state.tex.custom || [];
-  auto.sig = '';
-  draw.rev = (draw.rev || 0) + 1;
-  if (state.tex.mode === 'off') { state.tex.mode = 'tones'; autoSync(); }
-  applyColorMode();
-  drawFill();
-  saveSoon();
-}
-
-const drawSnapshot = () => draw.undo.push({data: state.data, custom: structuredClone(state.tex.custom || [])});
-
-function carveOp(op) {
-  const box = new THREE.Box3(), v = new THREE.Vector3();
-  if (op.kind === 'balls') {
-    const pts = op.pts.map(p => new THREE.Vector3().fromArray(p));
-    box.setFromPoints(pts).expandByScalar(op.r);
-    return {box, res: op.r * 0.5, sdf: p => {
-      let best = Infinity;
-      for (const q of pts) best = Math.min(best, q.distanceToSquared(p));
-      return Math.sqrt(best) - op.r;
-    }};
-  }
-  const centre = new THREE.Vector3().fromArray(op.p), turn = new THREE.Quaternion().fromArray(op.q).invert(), [a, b, d] = op.s;
-  box.setFromCenterAndSize(centre, v.setScalar(Math.hypot(b, a, d) * 2));
-  return {box, res: Math.min(a, d) * 0.8, sdf: p => {
-    v.copy(p).sub(centre).applyQuaternion(turn);
-    return (Math.hypot(v.x / a, Math.max(0, Math.abs(v.y) - (b - a)) / a, v.z / d) - 1) * Math.min(a, d);
-  }};
-}
-
-function carver(list) {
-  const nT = state.data.nT;
-  const prepared = list.map(c => {
-    const same = c.nT === nT;
-    return {
-      base: new Set(same ? c.tris : []),
-      ops: (c.ops || []).map(o => o.kind === 'tris' ? {set: new Set(same ? o.tris : []), add: o.add} : {...carveOp(o), add: o.add})
-    };
-  });
-  const bounds = new THREE.Box3(), centre = new THREE.Vector3();
-  const middle = (a, b) => ({p: a.p.clone().lerp(b.p, 0.5), w: a.w.map((x, k) => (x + b.w[k]) / 2)});
-  const cut = (piece, op, i, level, out) => {
-    const [a, b, c] = piece.v;
-    bounds.makeEmpty().expandByPoint(a.p).expandByPoint(b.p).expandByPoint(c.p);
-    if (!bounds.intersectsBox(op.box)) return out.push(piece);
-    centre.copy(a.p).add(b.p).add(c.p).divideScalar(3);
-    const radius = Math.sqrt(Math.max(...piece.v.map(x => x.p.distanceToSquared(centre))));
-    if (op.sdf(centre) > radius) return out.push(piece);
-    const value = piece.v.map(x => op.sdf(x.p)), own = op.add ? i : -1;
-    const lengths = [0, 1, 2].map(k => piece.v[k].p.distanceTo(piece.v[(k + 1) % 3].p));
-    const longest = lengths.indexOf(Math.max(...lengths));
-    if (value.every(x => x <= 0) && lengths[longest] <= op.res * 4) return out.push({v: piece.v, own});
-    if (lengths[longest] > op.res && level < 16) {
-      const from = piece.v[longest], to = piece.v[(longest + 1) % 3], apex = piece.v[(longest + 2) % 3], half = middle(from, to);
-      cut({v: [from, half, apex], own: piece.own}, op, i, level + 1, out);
-      return cut({v: [half, to, apex], own: piece.own}, op, i, level + 1, out);
-    }
-    const inside = [], outside = [];
-    for (let k = 0; k < 3; k++) {
-      const n = (k + 1) % 3, here = value[k] <= 0;
-      (here ? inside : outside).push(piece.v[k]);
-      if (here !== (value[n] <= 0)) {
-        const f = value[k] / (value[k] - value[n]), from = piece.v[k], to = piece.v[n];
-        const edge = {p: from.p.clone().lerp(to.p, f), w: from.w.map((x, m) => x + (to.w[m] - x) * f)};
-        inside.push(edge);
-        outside.push(edge);
-      }
-    }
-    for (const [polygon, owner] of [[inside, own], [outside, piece.own]])
-      for (let k = 2; k < polygon.length; k++) out.push({v: [polygon[0], polygon[k - 1], polygon[k]], own: owner});
-  };
-  return (points, weights, t) => {
-    let pieces = [{v: points.map((p, k) => ({p, w: weights[k]})), own: -1}];
-    prepared.forEach((entry, i) => {
-      if (entry.base.has(t)) for (const piece of pieces) piece.own = i;
-      for (const op of entry.ops) {
-        if (op.set) {
-          if (op.set.has(t)) for (const piece of pieces) piece.own = op.add ? i : piece.own === i ? -1 : piece.own;
-          continue;
-        }
-        const out = [];
-        for (const piece of pieces) if (op.add ? piece.own === i : piece.own !== i) out.push(piece);
-        else cut(piece, op, i, 0, out);
-        pieces = out;
-      }
-    });
-    return pieces.map(piece => ({own: piece.own, w: piece.v.map(x => x.w), p: piece.v.map(x => x.p)}));
-  };
-}
-
-const region = {key: '', meshes: []};
-
-function drawRegion(c) {
-  const key = c ? [c.id, draw.rev, c.tris.length, (c.ops || []).length].join() : '';
-  if (key === region.key && region.data === state.data && region.meshes.every(m => m.parent)) return;
-  for (const m of region.meshes) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
-  region.meshes.length = 0;
-  region.key = key;
-  region.data = state.data;
-  if (!c) return;
-  const run = carver([c]), tri = new THREE.Triangle(), whole = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], box = new THREE.Box3();
-  const reach = (c.ops || []).filter(o => o.add && o.kind !== 'tris').map(o => carveOp(o).box);
-  const listed = new Set(c.nT === state.data.nT ? c.tris.concat((c.ops || []).flatMap(o => o.add && o.kind === 'tris' ? o.tris : [])) : []);
-  for (const p of state.parts) {
-    const position = [];
-    for (const t of p.tris) {
-      triCorners(t, tri);
-      if (!listed.has(t)) {
-        box.makeEmpty().expandByPoint(tri.a).expandByPoint(tri.b).expandByPoint(tri.c);
-        if (!reach.some(r => r.intersectsBox(box))) continue;
-      }
-      for (const piece of run([tri.a.clone(), tri.b.clone(), tri.c.clone()], whole, t))
-        if (piece.own === 0) for (const v of piece.p) position.push(v.x - p.pivot.x, v.y - p.pivot.y, v.z - p.pivot.z);
-    }
-    if (!position.length) continue;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: 0xff1fd1, side: THREE.DoubleSide, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}));
-    mesh.raycast = () => {};
-    p.body.add(mesh);
-    region.meshes.push(mesh);
-  }
-}
-
-function drawTarget() {
-  let c = currentCustom();
-  if (!c) {
-    c = {id: Date.now().toString(36), nT: state.data.nT, name: drawUI.name.value.trim() || 'Custom', color: drawUI.color.value, material: drawUI.material.value, tris: [], ops: []};
-    state.tex.custom = [...(state.tex.custom || []), c];
-  }
-  if (c.nT !== state.data.nT) {
-    c.nT = state.data.nT;
-    c.tris = [];
-    c.ops = (c.ops || []).filter(o => o.kind !== 'tris');
-  }
-  return c;
-}
-
-function drawApply(tris) {
-  if (!tris.length) return;
-  let c = currentCustom();
-  if (!c && draw.mode === 'erase') return say('Pick a drawn part to erase from.', 'bad');
-  drawSnapshot();
-  c = drawTarget();
-  const erase = draw.mode === 'erase';
-  if (!erase) for (const other of customParts()) if (other !== c) other.tris = other.tris.filter(t => !tris.includes(t));
-  if (c.ops && c.ops.length) c.ops.push({kind: 'tris', add: !erase, tris: [...tris]});
-  else {
-    const set = new Set(c.tris);
-    for (const t of tris) if (erase) set.delete(t); else set.add(t);
-    c.tris = [...set];
-  }
-  draw.id = c.id;
-  drawCommit();
-  say((draw.mode === 'erase' ? 'Erased from ' : 'Added to ') + c.name + '.');
-}
-
-function drawUndoLast() {
-  const last = draw.undo.pop();
-  if (!last || last.data !== state.data) return;
-  state.tex.custom = last.custom;
-  drawCommit();
-}
-
-const drawTint = () => draw.mode === 'erase' ? 0x222222 : 0xff1fd1;
-
-function drawEnd() {
-  orbit.enabled = true;
-  if (draw.erasing) {
-    draw.erasing = null;
-    drawCommit();
-    return;
-  }
-  if (!draw.stroke) return;
-  const tris = [...draw.stroke];
-  draw.stroke = null;
-  drawShow(null);
-  drawApply(tris);
-}
-
-el.view.addEventListener('pointerdown', ev => {
-  if (state.tool !== 'draw' || ev.button !== 0 || ev.target !== renderer.domElement || !state.an || !state.an.wd) return;
-  if (shape.ghost || shape.armed) return;
-  const hit = paintHit(ev);
-  if (!hit) return;
-  if (draw.mode === 'erase' && !pick_.dropping) return eraseStart(hit);
-  orbit.enabled = false;
-  if (pick_.dropping) return pickSample(ev);
-  draw.stroke = new Set(drawFound(hit).tris);
-  drawShow([...draw.stroke], drawTint());
-}, true);
-
-renderer.domElement.addEventListener('pointermove', ev => {
-  if (state.tool !== 'draw' || !state.an || !state.an.wd || pick_.dropping) return;
-  if (shape.ghost) { cursor.visible = false; return; }
-  const hit = paintHit(ev), erase = draw.mode === 'erase', auto = drawUI.auto.checked && !erase;
-  cursor.visible = !!hit && !auto;
-  if (!hit) {
-    if (!draw.stroke) { drawShow(null); draw.hover = null; }
-    return;
-  }
-  cursor.position.copy(hit.world);
-  cursor.scale.setScalar(Number(drawUI.size.value));
-  if (erase) return eraseMove(hit);
-  if (!draw.stroke && !auto) return;
-  const found = drawFound(hit);
-  if (draw.stroke) {
-    const before = draw.stroke.size;
-    for (const t of found.tris) draw.stroke.add(t);
-    if (draw.stroke.size !== before) drawShow([...draw.stroke], drawTint());
-  } else if (found.seed !== draw.hover) {
-    draw.hover = found.seed;
-    drawShow(found.tris, drawTint());
-  }
-});
-renderer.domElement.addEventListener('pointerleave', () => { if (state.tool === 'draw' && !draw.stroke) { drawShow(null); draw.hover = null; } });
-window.addEventListener('pointerup', drawEnd);
-window.addEventListener('pointercancel', drawEnd);
-window.addEventListener('keydown', ev => {
-  if (state.tool === 'draw' && (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
-    ev.preventDefault();
-    drawUndoLast();
-  }
-});
-
-const pick_ = {data: null, colours: [], next: 0, parts: new Set(), cache: new Map(), found: [], dropping: false};
-const pickUI = {drop: $('#pickDrop'), a: $('#pickA'), b: $('#pickB'), sens: $('#pickSens'), speck: $('#pickSpeck'), list: $('#pickParts'), count: $('#pickCount'), apply: $('#pickApply')};
-
-function pickFill() {
-  if (pick_.data !== state.data) {
-    pick_.data = state.data;
-    pick_.parts.clear();
-    pick_.cache.clear();
-    pickClear();
-  }
-  for (const p of [...pick_.parts]) if (!state.parts.includes(p)) pick_.parts.delete(p);
-  pickUI.list.textContent = '';
-  for (const p of state.parts) {
-    const row = document.createElement('label'), box = Object.assign(document.createElement('input'), {type: 'checkbox', checked: pick_.parts.has(p)});
-    row.className = 'check';
-    box.addEventListener('change', () => {
-      if (box.checked) pick_.parts.add(p); else pick_.parts.delete(p);
-      pickRun();
-    });
-    row.append(box, ' ' + p.label);
-    pickUI.list.append(row);
-  }
-  pickUI.count.textContent = '(' + pick_.parts.size + ')';
-}
-
-function pickClear() {
-  pick_.colours = [];
-  pick_.next = 0;
-  pick_.found = [];
-  pick_.dropping = false;
-  pickUI.drop.classList.remove('on');
-  pickUI.apply.disabled = true;
-  pickUI.a.value = pickUI.b.value = '#000000';
-}
-
-function pickSample(ev) {
-  const r = renderer.domElement.getBoundingClientRect();
-  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects(state.parts.flatMap(p => p.meshes).filter(m => !m.userData.ball), false)[0];
-  if (!hit || !hit.face) return;
-  const m = hit.object, at = m.geometry.attributes.position, ids = [hit.face.a, hit.face.b, hit.face.c];
-  const tri = new THREE.Triangle(...ids.map(i => new THREE.Vector3().fromBufferAttribute(at, i)));
-  const w = tri.getBarycoord(m.worldToLocal(hit.point.clone()), new THREE.Vector3());
-  auto.images = auto.images || new Map();
-  const rgb = w && colorReader(m)(ids, w.toArray());
-  if (!rgb) return;
-  pick_.colours[pick_.next] = toLab(...rgb);
-  (pick_.next ? pickUI.b : pickUI.a).value = hexOf(rgb);
-  pick_.next = 1 - pick_.next;
-  if (!pick_.parts.has(m.userData.part)) {
-    pick_.parts.add(m.userData.part);
-    pickFill();
-  }
-  pickRun();
-}
-
-function pickColours(part) {
-  let out = pick_.cache.get(part);
-  if (out) return out;
-  pick_.cache.set(part, out = new Map());
-  const tri = new THREE.Triangle(), q = new THREE.Vector3(), p = new THREE.Vector3(), v = new THREE.Vector3(), box = new THREE.Box3();
-  const whole = new THREE.Box3();
-  for (const t of part.tris) {
-    triCorners(t, tri);
-    whole.expandByPoint(tri.a).expandByPoint(tri.b).expandByPoint(tri.c);
-  }
-  const extent = whole.getSize(v), size = Math.max(extent.x, extent.y, extent.z) / 24 || 1e-4;
-  const cells = new Map(), reach = size * 0.75;
-  const cell = x => Math.floor(x / size);
-  for (const t of part.tris) {
-    triCorners(t, tri);
-    box.makeEmpty().expandByPoint(tri.a).expandByPoint(tri.b).expandByPoint(tri.c).expandByScalar(reach);
-    for (let x = cell(box.min.x); x <= cell(box.max.x); x++)
-      for (let y = cell(box.min.y); y <= cell(box.max.y); y++)
-        for (let z = cell(box.min.z); z <= cell(box.max.z); z++) {
-          const key = x + ',' + y + ',' + z;
-          if (!cells.has(key)) cells.set(key, []);
-          cells.get(key).push(t);
-        }
-  }
-  auto.images = auto.images || new Map();
-  for (const m of part.meshes) {
-    if (m.userData.ball || m.userData.orig.userData.dorsal || m.userData.orig.userData.flat) continue;
-    const read = colorReader(m), ids = triangleIds(m.geometry), at = m.geometry.attributes.position;
-    for (let i = 0; i < ids.length; i += 3) {
-      const three = ids.subarray(i, i + 3);
-      p.set(0, 0, 0);
-      for (const id of three) p.add(v.fromBufferAttribute(at, id));
-      p.divideScalar(3).add(part.pivot);
-      let best = reach * reach, near = -1;
-      for (const t of cells.get(cell(p.x) + ',' + cell(p.y) + ',' + cell(p.z)) || []) {
-        const d = triCorners(t, tri).closestPointToPoint(p, q).distanceToSquared(p);
-        if (d < best) { best = d; near = t; }
-      }
-      if (near < 0) continue;
-      if (!out.has(near)) out.set(near, []);
-      for (const spot of SPOTS) {
-        const rgb = read(three, spot);
-        if (rgb) out.get(near).push(toLab(...rgb));
-      }
-    }
-  }
-  return out;
-}
-
-function pickRun() {
-  pickUI.count.textContent = '(' + pick_.parts.size + ')';
-  const colours = pick_.colours.filter(Boolean), limit = Number(pickUI.sens.value) ** 2;
-  let found = new Set();
-  if (colours.length) for (const part of pick_.parts) for (const [t, labs] of pickColours(part)) {
-    const close = labs.filter(lab => colours.some(c => gap2(c, lab) <= limit)).length;
-    if (labs.length && close * 2 > labs.length) found.add(t);
-  }
-  if (found.size) found = pickClean(found);
-  pick_.found = [...found];
-  pickUI.apply.disabled = !found.size;
-  drawShow(null);
-  if (colours.length) say(!pick_.parts.size ? 'Tick at least one body part.' : found.size + ' triangles match.');
-}
-
-function pickClean(found) {
-  const {near, area} = drawMesh();
-  const holes = [];
-  for (const part of pick_.parts) for (const t of part.tris) if (!found.has(t) && near[t].filter(e => found.has(e.to)).length > 1) holes.push(t);
-  for (const t of holes) found.add(t);
-  const seen = new Set(), islands = [];
-  for (const start of found) {
-    if (seen.has(start)) continue;
-    const island = [start];
-    let size = 0;
-    seen.add(start);
-    for (let i = 0; i < island.length; i++) {
-      size += area[island[i]];
-      for (const e of near[island[i]]) if (found.has(e.to) && !seen.has(e.to)) { seen.add(e.to); island.push(e.to); }
-    }
-    islands.push({island, size});
-  }
-  const least = Math.max(...islands.map(i => i.size)) * Number(pickUI.speck.value) / 100;
-  return new Set(islands.filter(i => i.size >= least).flatMap(i => i.island));
-}
-
-pickUI.drop.addEventListener('click', () => {
-  shape.armed = false;
-  shapeClose();
-  pick_.dropping = !pick_.dropping;
-  pickUI.drop.classList.toggle('on', pick_.dropping);
-  cursor.visible = false;
-  draw.hover = null;
-  drawShow(null);
-  if (pick_.dropping) say('Tap the model to take colour 1, then colour 2.');
-});
-$('#pickReset').addEventListener('click', () => { pickClear(); drawShow(null); });
-for (const input of [pickUI.sens, pickUI.speck]) input.addEventListener('input', () => {
-  $('#' + input.id + 'Out').textContent = input.value;
-  pickRun();
-});
-pickUI.apply.addEventListener('click', () => {
-  const found = pick_.found;
-  pick_.found = [];
-  pick_.dropping = false;
-  pickUI.drop.classList.remove('on');
-  pickUI.apply.disabled = true;
-  drawApply(found);
-});
-
-function eraseStart(hit) {
-  const c = currentCustom();
-  if (!c) return say('Pick a drawn part to erase from.', 'bad');
-  orbit.enabled = false;
-  drawSnapshot();
-  const op = {kind: 'balls', add: false, r: Number(drawUI.size.value), pts: [hit.local.toArray()]};
-  c.ops = [...(c.ops || []), op];
-  draw.erasing = {op, last: hit.local.clone()};
-  draw.rev = (draw.rev || 0) + 1;
-  drawShow(null);
-}
-
-function eraseMove(hit) {
-  const e = draw.erasing;
-  if (!e || e.last.distanceTo(hit.local) < e.op.r * 0.35) return;
-  e.op.pts.push(hit.local.toArray());
-  e.last.copy(hit.local);
-  draw.rev++;
-  drawShow(null);
-}
-
-const shape = {ghost: null, part: null, data: null, tap: null, dragged: false};
-const shapeUI = {box: $('#shapeBox'), move: $('#shapeMove'), turn: $('#shapeTurn'), l: $('#shapeL'), w: $('#shapeW'), d: $('#shapeD')};
-const shapeGizmo = new TransformControls(camera, renderer.domElement);
-shapeGizmo.size = 0.6;
-shapeGizmo.setSpace('local');
-scene.add(typeof shapeGizmo.getHelper === 'function' ? shapeGizmo.getHelper() : shapeGizmo);
-shapeGizmo.enabled = false;
-shapeGizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (e.value) shape.dragged = true; });
-
-function shapeSize() {
-  const {V} = state.data;
-  if (shape.data !== state.data) {
-    const box = new THREE.Box3(), v = new THREE.Vector3();
-    for (let i = 0; i < V.length; i += 3) box.expandByPoint(v.fromArray(V, i));
-    const size = box.getSize(v);
-    shape.data = state.data;
-    shape.extent = Math.max(size.x, size.y, size.z) || 1;
-  }
-  const of = input => Math.max(shape.extent * 0.002, shape.extent * 0.4 * (Number(input.value) / 100) ** 2);
-  const a = of(shapeUI.w), b = Math.max(a, of(shapeUI.l)), d = of(shapeUI.d);
-  return [a, b, d];
-}
-
-function shapeResize() {
-  if (!shape.ghost) return;
-  const [a, b, d] = shapeSize();
-  shape.ghost.geometry.dispose();
-  shape.ghost.geometry = new THREE.CapsuleGeometry(1, 2 * (b - a) / a, 6, 14);
-  shape.ghost.scale.set(a, a, d);
-}
-
-function shapePlace(ev) {
-  const r = renderer.domElement.getBoundingClientRect();
-  if (ev) ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-  else ndc.set(0, 0);
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects(state.parts.flatMap(p => p.meshes).filter(m => !m.userData.ball), false)[0];
-  if (!hit || !hit.face) return false;
-  const part = hit.object.userData.part, point = hit.object.worldToLocal(hit.point.clone());
-  const normal = hit.face.normal.clone().normalize();
-  const along = new THREE.Vector3(0, 1, 0);
-  if (shape.ghost) along.applyQuaternion(shape.ghost.quaternion);
-  along.addScaledVector(normal, -along.dot(normal));
-  if (along.lengthSq() < 1e-6) along.set(1, 0, 0).addScaledVector(normal, -normal.x);
-  along.normalize();
-  const side = new THREE.Vector3().crossVectors(along, normal);
-  if (!shape.ghost) {
-    shape.ghost = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({color: 0x22e6ff, transparent: true, opacity: 0.35, depthWrite: false}));
-    shape.ghost.raycast = () => {};
-    shapeResize();
-  }
-  shape.part = part;
-  part.body.add(shape.ghost);
-  shape.ghost.position.copy(point);
-  shape.ghost.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, along, normal));
-  shapeGizmo.enabled = true;
-  shapeGizmo.attach(shape.ghost);
-  shapeUI.box.hidden = false;
-  return true;
-}
-
-function shapeClose() {
-  shapeGizmo.detach();
-  shapeGizmo.enabled = false;
-  if (shape.ghost) {
-    shape.ghost.removeFromParent();
-    shape.ghost.geometry.dispose();
-    shape.ghost.material.dispose();
-  }
-  shape.ghost = shape.part = null;
-  shapeUI.box.hidden = true;
-}
-
-function shapeStamp(add) {
-  if (!shape.ghost) return;
-  if (!state.parts.includes(shape.part)) return shapeClose();
-  if (!add && !currentCustom()) return say('Apply a shape before cutting.', 'bad');
-  drawSnapshot();
-  const c = drawTarget();
-  c.ops = [...(c.ops || []), {kind: 'stick', add, p: shape.ghost.position.clone().add(shape.part.pivot).toArray(), q: shape.ghost.quaternion.toArray(), s: shapeSize()}];
-  draw.id = c.id;
-  drawCommit();
-  say((add ? 'Added to ' : 'Cut from ') + c.name + '.');
-}
-
-$('#shapeNew').addEventListener('click', () => {
-  if (!state.data || !state.parts.length) return;
-  pick_.dropping = false;
-  pickUI.drop.classList.remove('on');
-  drawShow(null);
-  if (!shapePlace()) say('Tap the model to place the shape.', 'bad');
-  else say('Tap to move it. Size it, then press Apply.');
-  shape.armed = true;
-});
-renderer.domElement.addEventListener('pointerdown', ev => {
-  shape.dragged = false;
-  shape.tap = {x: ev.clientX, y: ev.clientY, t: performance.now()};
-}, true);
-renderer.domElement.addEventListener('pointerup', ev => {
-  const tap = shape.tap;
-  shape.tap = null;
-  if (state.tool !== 'draw' || !tap || shape.dragged || pick_.dropping || !(shape.ghost || shape.armed)) return;
-  if (Math.hypot(ev.clientX - tap.x, ev.clientY - tap.y) <= 6 && performance.now() - tap.t < 500) shapePlace(ev);
-});
-for (const input of [shapeUI.l, shapeUI.w, shapeUI.d]) input.addEventListener('input', shapeResize);
-for (const [button, mode] of [[shapeUI.move, 'translate'], [shapeUI.turn, 'rotate']]) button.addEventListener('click', () => {
-  shapeGizmo.setMode(mode);
-  shapeUI.move.classList.toggle('on', mode === 'translate');
-  shapeUI.turn.classList.toggle('on', mode === 'rotate');
-});
-$('#shapeApply').addEventListener('click', () => shapeStamp(true));
-$('#shapeCut').addEventListener('click', () => shapeStamp(false));
-$('#shapeClose').addEventListener('click', () => { shape.armed = false; shapeClose(); });
-
-drawUI.material.append(...Object.keys(RBX).map(n => new Option(n, n)));
-drawUI.part.addEventListener('change', () => { draw.id = drawUI.part.value; drawFill(); });
-$('#drawReveal').addEventListener('change', () => applyColorMode());
-drawUI.auto.addEventListener('change', () => { drawUI.size.disabled = drawUI.auto.checked && draw.mode !== 'erase'; cursor.visible = false; drawShow(null); draw.hover = null; });
-for (const [input, key] of [[drawUI.name, 'name'], [drawUI.color, 'color'], [drawUI.material, 'material']]) input.addEventListener('change', () => {
-  const c = currentCustom();
-  if (!c) return;
-  drawSnapshot();
-  c[key] = input.value.trim() || c[key];
-  draw.id = c.id;
-  drawCommit();
-});
-for (const mode of ['add', 'erase']) drawUI[mode].addEventListener('click', () => {
-  draw.mode = mode;
-  shape.armed = false;
-  shapeClose();
-  drawUI.size.disabled = drawUI.auto.checked && mode !== 'erase';
-  drawUI.add.classList.toggle('on', mode === 'add');
-  drawUI.erase.classList.toggle('on', mode === 'erase');
-  draw.hover = null;
-});
-drawUI.undo.addEventListener('click', drawUndoLast);
-drawUI.del.addEventListener('click', () => {
-  const c = currentCustom();
-  if (!c) return;
-  drawSnapshot();
-  state.tex.custom = state.tex.custom.filter(x => x !== c);
-  draw.id = null;
-  drawCommit();
 });
 
 function report() {
@@ -10592,16 +9748,15 @@ async function buildKaiju() {
           index.push(id);
         }
         const bone = names.get(job.p);
-        const custom = job.mat.userData.custom;
-        const slot = custom ? custom + ' part' : job.dorsal ? 'Dorsals ' + String(job.dorsal).padStart(2, '0') : job.cut ? bone + ' ' + job.cut.toLowerCase() : bone;
+        const slot = job.dorsal ? 'Dorsals ' + String(job.dorsal).padStart(2, '0') : job.cut ? bone + ' ' + job.cut.toLowerCase() : bone;
         const number = (perBone.get(slot) || 0) + 1;
         perBone.set(slot, number);
         // A fin split across two parts (or a very big one) gets a letter: Dorsals 03, Dorsals 03b.
-        const meshName = custom ? slot + ' ' + number : job.dorsal ? slot + (number > 1 ? String.fromCharCode(96 + number) : '') : job.cut ? slot + ' ' + number : bone + ' mesh ' + number;
+        const meshName = job.dorsal ? slot + (number > 1 ? String.fromCharCode(96 + number) : '') : job.cut ? slot + ' ' + number : bone + ' mesh ' + number;
         const file = 'meshes/' + meshName.replace(/ /g, '_') + '.glb';
         files.set(file, glbBytes(meshName, new Float32Array(position), new Float32Array(normal), new Float32Array(coords), new Uint32Array(index)));
         meshes.push({
-          name: meshName, file, bone, ...(custom ? {folder: custom} : job.dorsal ? {dorsal: job.dorsal, folder: 'Dorsals'} : job.cut ? {folder: job.cut} : {}), center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
+          name: meshName, file, bone, ...(job.dorsal ? {dorsal: job.dorsal, folder: 'Dorsals'} : job.cut ? {folder: job.cut} : {}), center: center.toArray().map(round), size: size.toArray().map(x => round(Math.max(0.001, x))),
           textures: paths, color: paths.color ? [1, 1, 1] : tex.color, transparency: job.mat.userData.material ? 0 : tex.transparency, alpha: job.mat.userData.material ? false : tex.alpha, ...(job.mat.userData.material ? {material: job.mat.userData.material} : {})
         });
       }
