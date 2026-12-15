@@ -310,8 +310,11 @@ details[open]>summary{margin-bottom:8px}
             <option value="tones">Recolour (no textures)</option>
             <option value="off">Original texture</option>
           </select>
+          <select id="texPart" aria-label="Body part for sensitivity"></select>
           <div class="slider"><label for="texSens">Colour sensitivity</label><output id="texSensOut">50</output><input id="texSens" type="range" min="1" max="100" step="1" value="50"></div>
+          <button id="texPartReset" type="button" hidden>Use main sensitivity</button>
           <select id="texAll" aria-label="Set all materials" hidden></select>
+          <p id="texLinkHint" class="hint" hidden>Tap the colour to copy, on the model or in the list.</p>
           <div id="texTones" style="display:flex;flex-direction:column;gap:6px"></div>
           <p class="hint">Each colour tone becomes its own flat mesh with a Roblox material. Hover or tap a preview to find that tone on the model. The material previews are remakes, so Studio will look a little different.</p>
         </section>
@@ -6233,21 +6236,30 @@ function clearPieces() {
 function toneSettings(group) {
   const picks = state.tex.picks;
   let saved = picks[group.key];
-  if (!saved && group.lab) {
+  for (const prefix of group.scope ? [group.scope + '/', ''] : ['']) {
+    if (saved || !group.lab) break;
     let best = 120;
     for (const [key, value] of Object.entries(picks)) {
-      if (key[0] !== '#') continue;
-      const d = gap2(toLab(...rgbOf(key)), group.lab);
+      if (!key.startsWith(prefix + '#')) continue;
+      const d = gap2(toLab(...rgbOf(key.slice(prefix.length))), group.lab);
       if (d < best) { best = d; saved = value; }
     }
   }
   return {color: group.hex, material: 'SmoothPlastic', ...saved};
 }
 
+function toneLook(group, seen = new Set()) {
+  const link = (state.tex.links || {})[group.key];
+  if (!link || seen.has(group.key)) return toneSettings(group);
+  seen.add(group.key);
+  const target = auto.groups.find(g => g.key === link.to);
+  return target ? toneLook(target, seen) : {color: link.color, material: link.material};
+}
+
 function autoBuild() {
   const meshes = state.parts.flatMap(p => p.meshes);
   const studs = Math.max(1, Number($('#rbxHeight').value) || 50);
-  const sig = [state.id, studs, state.tex.sens ?? 50, ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
+  const sig = [state.id, studs, state.tex.sens ?? 50, JSON.stringify(state.tex.partSens || {}), ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
   if (sig === auto.sig) return;
   clearPieces();
   auto.images = new Map();
@@ -6272,29 +6284,49 @@ function autoBuild() {
 
   let total = 0, tris = 0;
   for (const j of jobs) if (!j.fixed && !j.m.userData.ball) for (const a of j.area) { total += a; tris++; }
-  const step = total / 24000 || 1;
-  const samples = [];
-  let carry = step / 2;
-  for (const j of jobs) {
-    if (j.fixed || j.m.userData.ball) continue;
-    j.area.forEach((a, t) => {
-      carry += a;
-      for (let n = 0; carry >= step; n++, carry -= step) {
-        const u = (n * 0.618034 + t * 0.754877) % 1, w = (n * 0.414214 + t * 0.56984) % 1, s = Math.sqrt(u);
-        const rgb = j.read(j.ids.subarray(t * 3, t * 3 + 3), [1 - s, s * (1 - w), s * w]);
-        if (rgb) samples.push(rgb);
-      }
-    });
-  }
-  const found = findTones(samples, state.tex.sens ?? 50);
-  const cache = new Map();
-  const toneAt = rgb => {
-    const k = (rgb[0] >> 2) << 12 | (rgb[1] >> 2) << 6 | (rgb[2] >> 2);
-    let i = cache.get(k);
-    if (i === undefined) cache.set(k, i = found.toneOfEntry[nearestColor(toLab(...rgb), found.centres)]);
-    return i;
+  const sample = (list, step) => {
+    const samples = [];
+    let carry = step / 2;
+    for (const j of list) {
+      j.area.forEach((a, t) => {
+        carry += a;
+        for (let n = 0; carry >= step; n++, carry -= step) {
+          const u = (n * 0.618034 + t * 0.754877) % 1, w = (n * 0.414214 + t * 0.56984) % 1, s = Math.sqrt(u);
+          const rgb = j.read(j.ids.subarray(t * 3, t * 3 + 3), [1 - s, s * (1 - w), s * w]);
+          if (rgb) samples.push(rgb);
+        }
+      });
+    }
+    return samples;
   };
-  const groups = found.tones.map(t => ({key: t.hex, hex: t.hex, lab: toLab(...rgbOf(t.hex)), name: toneName(t.hex), count: 0}));
+  const groups = [];
+  const scopeFor = (samples, sensitivity, part) => {
+    const found = findTones(samples, sensitivity), cache = new Map(), first = groups.length;
+    for (const t of found.tones) groups.push({
+      key: part ? part.key + '/' + t.hex : t.hex, scope: part ? part.key : '', hex: t.hex, lab: toLab(...rgbOf(t.hex)),
+      name: (part ? part.label + ': ' : '') + toneName(t.hex), count: 0
+    });
+    return rgb => {
+      const k = (rgb[0] >> 2) << 12 | (rgb[1] >> 2) << 6 | (rgb[2] >> 2);
+      let i = cache.get(k);
+      if (i === undefined) cache.set(k, i = first + found.toneOfEntry[nearestColor(toLab(...rgb), found.centres)]);
+      return i;
+    };
+  };
+  const open = jobs.filter(j => !j.fixed && !j.m.userData.ball);
+  const main = scopeFor(sample(open, total / 24000 || 1), state.tex.sens ?? 50);
+  const scopes = new Map();
+  for (const j of jobs) {
+    const part = j.m.userData.part, own = part && (state.tex.partSens || {})[part.key];
+    j.toneAt = main;
+    if (j.fixed || j.m.userData.ball || own === undefined) continue;
+    if (!scopes.has(part)) {
+      const mine = open.filter(o => o.m.userData.part === part);
+      const size = mine.reduce((sum, o) => sum + o.area.reduce((x, y) => x + y, 0), 0);
+      scopes.set(part, scopeFor(sample(mine, size / 8000 || 1), own, part));
+    }
+    j.toneAt = scopes.get(part);
+  }
   const fixedGroups = new Map();
   const groupFor = j => {
     let i = fixedGroups.get(j.fixed);
@@ -6315,7 +6347,7 @@ function autoBuild() {
       const w = [0, 1, 2].map(k => s[0] * corners[0][k] + s[1] * corners[1][k] + s[2] * corners[2][k]);
       const rgb = j.read(ids, w);
       if (!rgb) { clear++; continue; }
-      const tone = toneAt(rgb);
+      const tone = j.toneAt(rgb);
       count.set(tone, (count.get(tone) || 0) + 1);
     }
     let tone = -1, most = 0;
@@ -6530,7 +6562,7 @@ function robloxMaterial(color, material) {
 function toneMaterial(tone) {
   let mat = auto.made.get(tone);
   if (!mat) {
-    const group = auto.groups.find(g => g.id === tone), pick = toneSettings(group);
+    const group = auto.groups.find(g => g.id === tone), pick = toneLook(group);
     auto.made.set(tone, mat = robloxMaterial(new THREE.Color(pick.color), pick.material));
     mat.name = group.name;
   }
@@ -6570,17 +6602,52 @@ function autoSwatch(color, material, canvas) {
 }
 
 function autoPick(group, change) {
-  state.tex.picks[group.key] = {...toneSettings(group), ...change};
+  state.tex.picks[group.key] = {...toneLook(group), ...change};
+  if (state.tex.links) delete state.tex.links[group.key];
+}
+
+function toneLink(group) {
+  const from = auto.groups.find(g => g.key === auto.linking);
+  auto.linking = null;
+  if (!from || from === group) return autoPanel();
+  const links = state.tex.links || (state.tex.links = {});
+  for (let key = group.key; links[key]; key = links[key].to) if (links[key].to === from.key) { delete links[key]; break; }
+  state.tex.picks[from.key] = toneLook(group);
+  links[from.key] = {to: group.key, ...toneLook(group)};
+  autoRepaint();
+  autoPanel();
+  say(from.name + ' now follows ' + group.name + '.');
+}
+
+function sensitivitySync() {
+  const select = $('#texPart'), keep = select.value, own = state.tex.partSens || {};
+  select.textContent = '';
+  select.add(new Option('All body parts', ''));
+  for (const p of state.parts) select.add(new Option(p.label + (own[p.key] === undefined ? '' : ' (' + own[p.key] + ')'), p.key));
+  select.value = state.parts.some(p => p.key === keep) ? keep : '';
+  const value = own[select.value] ?? state.tex.sens ?? 50;
+  $('#texSens').value = $('#texSensOut').textContent = value;
+  $('#texPartReset').hidden = own[select.value] === undefined;
 }
 
 function autoPanel() {
   const box = $('#texTones');
   box.textContent = '';
   const on = state.tex.mode !== 'off' && state.parts.length > 0;
+  sensitivitySync();
   $('#texAll').hidden = !on;
+  if (!on || !auto.groups.some(g => g.key === auto.linking)) auto.linking = null;
+  $('#texLinkHint').hidden = !auto.linking;
   if (!on) return;
+  const used = new Map(), names = new Map();
   for (const group of auto.groups) {
-    const pick = toneSettings(group), row = document.createElement('div');
+    const n = (used.get(group.name) || 0) + 1;
+    used.set(group.name, n);
+    names.set(group.key, n > 1 ? group.name + ' ' + n : group.name);
+  }
+  for (const group of auto.groups) {
+    const link = (state.tex.links || {})[group.key];
+    const pick = toneLook(group), row = document.createElement('div');
     row.className = 'row';
     row.style.cssText = 'align-items:center;flex-wrap:wrap;gap:6px';
     const ball = document.createElement('canvas');
@@ -6596,7 +6663,7 @@ function autoPanel() {
     material.append(...Object.keys(RBX).map(n => new Option(n, n)));
     material.value = pick.material;
     material.addEventListener('change', () => { autoPick(group, {material: material.value}); autoRepaint(); });
-    const name = Object.assign(document.createElement('span'), {textContent: group.name});
+    const name = Object.assign(document.createElement('span'), {textContent: names.get(group.key) + (link && names.has(link.to) ? ' → ' + names.get(link.to) : '')});
     name.style.cssText = 'flex:1 0 100%;font-size:12px';
     const flash = lit => {
       const mat = toneMaterial(group.id), look = RBX[mat.userData.material];
@@ -6607,21 +6674,53 @@ function autoPanel() {
       el.addEventListener('pointerleave', () => flash(false));
     }
     material.style.cssText = 'flex:1;min-width:0';
-    row.append(name, ball, color, material);
+    const chain = Object.assign(document.createElement('button'), {type: 'button', textContent: link ? 'Unlink' : auto.linking === group.key ? 'Cancel' : 'Link'});
+    chain.addEventListener('click', () => {
+      if (link) {
+        autoPick(group, {});
+        autoRepaint();
+      } else auto.linking = auto.linking === group.key ? null : group.key;
+      autoPanel();
+    });
+    for (const el of [ball, name]) el.addEventListener('click', () => { if (auto.linking) toneLink(group); });
+    row.append(name, ball, color, material, chain);
     box.append(row);
   }
 }
 
 function autoSync() {
   $('#texMode').value = state.tex.mode;
-  $('#texSens').value = $('#texSensOut').textContent = state.tex.sens ?? 50;
+  sensitivitySync();
 }
 
 $('#texSens').addEventListener('input', () => { $('#texSensOut').textContent = $('#texSens').value; });
 $('#texSens').addEventListener('change', () => {
-  state.tex.sens = Number($('#texSens').value);
+  const part = $('#texPart').value, value = Number($('#texSens').value);
+  if (part) (state.tex.partSens || (state.tex.partSens = {}))[part] = value;
+  else state.tex.sens = value;
   applyColorMode();
   saveSoon();
+});
+$('#texPart').addEventListener('change', sensitivitySync);
+$('#texPartReset').addEventListener('click', () => {
+  delete (state.tex.partSens || {})[$('#texPart').value];
+  applyColorMode();
+  saveSoon();
+});
+let linkTap = null;
+renderer.domElement.addEventListener('pointerdown', ev => { linkTap = {x: ev.clientX, y: ev.clientY}; });
+renderer.domElement.addEventListener('pointerup', ev => {
+  const tap = linkTap;
+  linkTap = null;
+  if (!auto.linking || !tap || Math.hypot(ev.clientX - tap.x, ev.clientY - tap.y) > 6) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hits = [];
+  for (const piece of auto.pieces) if (piece.visible) THREE.Mesh.prototype.raycast.call(piece, raycaster, hits);
+  hits.sort((a, b) => a.distance - b.distance);
+  const group = hits[0] && auto.groups.find(g => g.id === hits[0].object.userData.tone);
+  if (group) toneLink(group);
 });
 $('#texMode').addEventListener('change', () => {
   state.tex.mode = $('#texMode').value;
