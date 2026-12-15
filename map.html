@@ -1565,6 +1565,8 @@ local function buildTrees(parent)
 			tree.Anchored = true
 			tree.CanCollide = false
 			tree.CanTouch = false
+			tree.CanQuery = false
+			tree.Massless = true
 			tree.Parent = islands[t[2]]
 		end
 		if count % 200 == 0 then task.wait() end
