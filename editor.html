@@ -310,6 +310,7 @@ details[open]>summary{margin-bottom:8px}
             <option value="tones">Recolour (no textures)</option>
             <option value="off">Original texture</option>
           </select>
+          <div class="slider"><label for="texSens">Colour sensitivity</label><output id="texSensOut">50</output><input id="texSens" type="range" min="1" max="100" step="1" value="50"></div>
           <select id="texAll" aria-label="Set all materials" hidden></select>
           <div id="texTones" style="display:flex;flex-direction:column;gap:6px"></div>
           <p class="hint">Each colour tone becomes its own flat mesh with a Roblox material. Hover or tap a preview to find that tone on the model. The material previews are remakes, so Studio will look a little different.</p>
@@ -6119,12 +6120,13 @@ function makePalette(samples, k) {
   return sums.map((s, c) => ({lab: centres[c], rgb: [3, 4, 5].map(a => Math.round(s[a] / (s[6] || 1))), n: s[6]})).filter(p => p.n).sort((a, b) => b.n - a.n);
 }
 
-function findTones(samples) {
-  const palette = makePalette(samples, 16);
+function findTones(samples, sensitivity = 50) {
+  const f = 2 ** ((50 - sensitivity) / 25), most = Math.min(24, Math.max(2, Math.round(MAX_TONES / f)));
+  const palette = makePalette(samples, Math.min(32, Math.max(16, most)));
   const tones = [];
   palette.forEach((p, i) => {
     const [L, a, b] = p.lab, grey = Math.hypot(a, b) < 10, hue = Math.atan2(b, a) * 180 / Math.PI;
-    let t = tones.find(t => t.grey === grey && Math.abs(t.L - L) < (grey ? 16 : 24) && (grey || Math.abs((hue - t.hue + 540) % 360 - 180) < 28));
+    let t = tones.find(t => t.grey === grey && Math.abs(t.L - L) < (grey ? 16 : 24) * f && (grey || Math.abs((hue - t.hue + 540) % 360 - 180) < 28 * f));
     if (!t) tones.push(t = {grey, L, hue, lab: p.lab, list: [], n: 0, sum: [0, 0, 0]});
     t.list.push(i);
     t.n += p.n;
@@ -6134,8 +6136,8 @@ function findTones(samples) {
   while (tones.length > 1) {
     tones.sort((a, b) => b.n - a.n);
     const near = t => tones.filter(o => o !== t).reduce((a, b) => gap2(b.lab, t.lab) < gap2(a.lab, t.lab) ? b : a);
-    let gone = tones.slice().reverse().find(t => t.n / total < 0.0008 || t.n / total < 0.006 && gap2(near(t).lab, t.lab) < 900);
-    if (!gone && tones.length > MAX_TONES) gone = tones[tones.length - 1];
+    let gone = tones.slice().reverse().find(t => t.n / total < 0.0008 * f || t.n / total < 0.006 * f && gap2(near(t).lab, t.lab) < 900 * f * f);
+    if (!gone && tones.length > most) gone = tones[tones.length - 1];
     if (!gone) break;
     const into = near(gone);
     into.list.push(...gone.list);
@@ -6245,7 +6247,7 @@ function toneSettings(group) {
 function autoBuild() {
   const meshes = state.parts.flatMap(p => p.meshes);
   const studs = Math.max(1, Number($('#rbxHeight').value) || 50);
-  const sig = [state.id, studs, ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
+  const sig = [state.id, studs, state.tex.sens ?? 50, ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
   if (sig === auto.sig) return;
   clearPieces();
   auto.images = new Map();
@@ -6284,7 +6286,7 @@ function autoBuild() {
       }
     });
   }
-  const found = findTones(samples);
+  const found = findTones(samples, state.tex.sens ?? 50);
   const cache = new Map();
   const toneAt = rgb => {
     const k = (rgb[0] >> 2) << 12 | (rgb[1] >> 2) << 6 | (rgb[2] >> 2);
@@ -6612,8 +6614,15 @@ function autoPanel() {
 
 function autoSync() {
   $('#texMode').value = state.tex.mode;
+  $('#texSens').value = $('#texSensOut').textContent = state.tex.sens ?? 50;
 }
 
+$('#texSens').addEventListener('input', () => { $('#texSensOut').textContent = $('#texSens').value; });
+$('#texSens').addEventListener('change', () => {
+  state.tex.sens = Number($('#texSens').value);
+  applyColorMode();
+  saveSoon();
+});
 $('#texMode').addEventListener('change', () => {
   state.tex.mode = $('#texMode').value;
   if (state.tex.mode !== 'off') el.colors.checked = false;
