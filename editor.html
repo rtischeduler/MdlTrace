@@ -314,7 +314,7 @@ details[open]>summary{margin-bottom:8px}
           <div class="slider"><label for="texSens">Colour sensitivity</label><output id="texSensOut">50</output><input id="texSens" type="range" min="1" max="100" step="1" value="50"></div>
           <button id="texPartReset" type="button" hidden>Use main sensitivity</button>
           <select id="texAll" aria-label="Set all materials" hidden></select>
-          <p id="texLinkHint" class="hint" hidden>Tap the colour to copy, on the model or in the list.</p>
+          <p id="texLinkHint" class="hint" hidden>Now tap Apply here on the colour that should get this one.</p>
           <div id="texTones" style="display:flex;flex-direction:column;gap:6px"></div>
           <p class="hint">Each colour tone becomes its own flat mesh with a Roblox material. Hover or tap a preview to find that tone on the model. The material previews are remakes, so Studio will look a little different.</p>
         </section>
@@ -6248,14 +6248,6 @@ function toneSettings(group) {
   return {color: group.hex, material: 'SmoothPlastic', ...saved};
 }
 
-function toneLook(group, seen = new Set()) {
-  const link = (state.tex.links || {})[group.key];
-  if (!link || seen.has(group.key)) return toneSettings(group);
-  seen.add(group.key);
-  const target = auto.groups.find(g => g.key === link.to);
-  return target ? toneLook(target, seen) : {color: link.color, material: link.material};
-}
-
 function autoBuild() {
   const meshes = state.parts.flatMap(p => p.meshes);
   const studs = Math.max(1, Number($('#rbxHeight').value) || 50);
@@ -6562,7 +6554,7 @@ function robloxMaterial(color, material) {
 function toneMaterial(tone) {
   let mat = auto.made.get(tone);
   if (!mat) {
-    const group = auto.groups.find(g => g.id === tone), pick = toneLook(group);
+    const group = auto.groups.find(g => g.id === tone), pick = toneSettings(group);
     auto.made.set(tone, mat = robloxMaterial(new THREE.Color(pick.color), pick.material));
     mat.name = group.name;
   }
@@ -6602,21 +6594,17 @@ function autoSwatch(color, material, canvas) {
 }
 
 function autoPick(group, change) {
-  state.tex.picks[group.key] = {...toneLook(group), ...change};
-  if (state.tex.links) delete state.tex.links[group.key];
+  state.tex.picks[group.key] = {...toneSettings(group), ...change};
 }
 
 function toneLink(group) {
   const from = auto.groups.find(g => g.key === auto.linking);
   auto.linking = null;
   if (!from || from === group) return autoPanel();
-  const links = state.tex.links || (state.tex.links = {});
-  for (let key = group.key; links[key]; key = links[key].to) if (links[key].to === from.key) { delete links[key]; break; }
-  state.tex.picks[from.key] = toneLook(group);
-  links[from.key] = {to: group.key, ...toneLook(group)};
+  const {color, material} = toneSettings(from);
+  autoPick(group, {color, material});
   autoRepaint();
-  autoPanel();
-  say(from.name + ' now follows ' + group.name + '.');
+  say('Colour copied.');
 }
 
 function sensitivitySync() {
@@ -6646,8 +6634,7 @@ function autoPanel() {
     names.set(group.key, n > 1 ? group.name + ' ' + n : group.name);
   }
   for (const group of auto.groups) {
-    const link = (state.tex.links || {})[group.key];
-    const pick = toneLook(group), row = document.createElement('div');
+    const pick = toneSettings(group), row = document.createElement('div');
     row.className = 'row';
     row.style.cssText = 'align-items:center;flex-wrap:wrap;gap:6px';
     const ball = document.createElement('canvas');
@@ -6663,7 +6650,7 @@ function autoPanel() {
     material.append(...Object.keys(RBX).map(n => new Option(n, n)));
     material.value = pick.material;
     material.addEventListener('change', () => { autoPick(group, {material: material.value}); autoRepaint(); });
-    const name = Object.assign(document.createElement('span'), {textContent: names.get(group.key) + (link && names.has(link.to) ? ' → ' + names.get(link.to) : '')});
+    const name = Object.assign(document.createElement('span'), {textContent: names.get(group.key)});
     name.style.cssText = 'flex:1 0 100%;font-size:12px';
     const flash = lit => {
       const mat = toneMaterial(group.id), look = RBX[mat.userData.material];
@@ -6674,15 +6661,14 @@ function autoPanel() {
       el.addEventListener('pointerleave', () => flash(false));
     }
     material.style.cssText = 'flex:1;min-width:0';
-    const chain = Object.assign(document.createElement('button'), {type: 'button', textContent: link ? 'Unlink' : auto.linking === group.key ? 'Cancel' : 'Link'});
+    const source = auto.linking === group.key;
+    const chain = Object.assign(document.createElement('button'), {type: 'button', textContent: source ? 'Cancel' : auto.linking ? 'Apply here' : 'Link'});
+    chain.classList.toggle('on', source);
     chain.addEventListener('click', () => {
-      if (link) {
-        autoPick(group, {});
-        autoRepaint();
-      } else auto.linking = auto.linking === group.key ? null : group.key;
+      if (auto.linking && !source) return toneLink(group);
+      auto.linking = source ? null : group.key;
       autoPanel();
     });
-    for (const el of [ball, name]) el.addEventListener('click', () => { if (auto.linking) toneLink(group); });
     row.append(name, ball, color, material, chain);
     box.append(row);
   }
@@ -6706,21 +6692,6 @@ $('#texPartReset').addEventListener('click', () => {
   delete (state.tex.partSens || {})[$('#texPart').value];
   applyColorMode();
   saveSoon();
-});
-let linkTap = null;
-renderer.domElement.addEventListener('pointerdown', ev => { linkTap = {x: ev.clientX, y: ev.clientY}; });
-renderer.domElement.addEventListener('pointerup', ev => {
-  const tap = linkTap;
-  linkTap = null;
-  if (!auto.linking || !tap || Math.hypot(ev.clientX - tap.x, ev.clientY - tap.y) > 6) return;
-  const r = renderer.domElement.getBoundingClientRect();
-  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  const hits = [];
-  for (const piece of auto.pieces) if (piece.visible) THREE.Mesh.prototype.raycast.call(piece, raycaster, hits);
-  hits.sort((a, b) => a.distance - b.distance);
-  const group = hits[0] && auto.groups.find(g => g.id === hits[0].object.userData.tone);
-  if (group) toneLink(group);
 });
 $('#texMode').addEventListener('change', () => {
   state.tex.mode = $('#texMode').value;
