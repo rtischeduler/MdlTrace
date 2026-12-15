@@ -431,6 +431,7 @@ details[open]>summary{margin-bottom:8px}
         <input id="drawName" type="text" aria-label="Part name" autocomplete="off">
         <div class="row"><input id="drawColor" type="color" value="#e8dcc0" aria-label="Part colour"><select id="drawMaterial" aria-label="Part material" style="flex:1;min-width:0"></select></div>
         <label class="check"><input id="drawAuto" type="checkbox" checked> auto-detect</label>
+        <label class="check"><input id="drawReveal" type="checkbox" checked> original texture</label>
         <div class="row"><button id="drawAdd" class="on" type="button">Draw</button><button id="drawErase" type="button">Erase</button></div>
         <label for="drawSize">Brush size</label>
         <input id="drawSize" type="range" min="0.02" max="1" step="0.02" value="0.16" disabled>
@@ -5479,25 +5480,31 @@ const CUT_SHOW = {
   Claws: new THREE.MeshStandardMaterial({color: 0xff8a14, emissive: 0x80420a, roughness: 0.6, metalness: 0, side: THREE.DoubleSide})
 };
 
+function drawRevealing() {
+  return state.tool === 'draw' && $('#drawReveal').checked;
+}
+
 function applyColorMode() {
   const on = el.colors.checked;
   const textured = state.tex.mode !== 'off' && state.parts.length > 0;
   if (textured) autoBuild();
   else { clearPieces(); auto.sig = ''; auto.groups = []; }
-  const show = $('#dorsalShow').checked, fins = new Set(), cuts = new Set();
+  const reveal = drawRevealing();
+  const show = !reveal && $('#dorsalShow').checked, fins = new Set(), cuts = new Set();
   for (const p of state.parts) for (const m of p.meshes) {
     if (m.userData.dorsal) fins.add(m.userData.dorsal);
     if (m.userData.cut) cuts.add(m.userData.cut.toLowerCase());
     const over = show && m.userData.dorsal ? DORSAL_SHOW : show && m.userData.cut ? CUT_SHOW[m.userData.cut] : on ? p.colorMat : null;
-    m.material = over || (textured ? HIDDEN : m.userData.orig);
+    m.material = reveal ? m.userData.orig : over || (textured ? HIDDEN : m.userData.orig);
   }
   for (const piece of auto.pieces) {
-    piece.visible = !on && !(show && (piece.userData.host.userData.dorsal || piece.userData.host.userData.cut));
+    piece.visible = !reveal && !on && !(show && (piece.userData.host.userData.dorsal || piece.userData.host.userData.cut));
     piece.material = toneMaterial(piece.userData.tone);
   }
   $('#dorsalCount').textContent = state.parts.length ? '(' + [fins.size + ' dorsals', ...cuts].join(', ') + ')' : '';
   autoPanel();
   clipOptions();
+  if (state.tool === 'draw') drawShow(null);
 }
 
 function applyJointVisibility() {
@@ -5861,7 +5868,7 @@ function setTool(tool) {
     el.colors.checked = false;
     applyColorMode();
     drawFill();
-  } else if (was === 'draw') { drawShow(null); draw.stroke = null; draw.hover = null; }
+  } else if (was === 'draw') { drawShow(null); draw.stroke = null; draw.hover = null; applyColorMode(); }
   document.querySelectorAll('#toolbar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
   if (tool === 'joint' && state.parts.length) say('Your pose is set aside while you move the pivot and comes back when you switch tools.');
   else if (!state.busy) say('');
@@ -7575,7 +7582,8 @@ function brushSurface(seed, point, radius) {
     seen.add(e.to);
     queue.push(e.to);
   }
-  return [...seen];
+  const {centre} = drawMesh(), mid = new THREE.Vector3();
+  return [...seen].filter(t => t === seed || mid.fromArray(centre, t * 3).distanceTo(point) <= radius);
 }
 
 function drawFound(hit) {
@@ -7592,6 +7600,12 @@ function drawFound(hit) {
 function drawShow(tris, color) {
   for (const m of draw.overlays) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); }
   draw.overlays.length = 0;
+  const reveal = drawRevealing(), c = reveal && currentCustom();
+  if (c) drawLayer(c.tris, 0xff1fd1, 0.3, -2);
+  drawLayer(tris, color, reveal ? 0.45 : 0.8, -3);
+}
+
+function drawLayer(tris, color, opacity, offset) {
   if (!tris || !tris.length) return;
   const {V, T} = state.data, want = new Set(tris);
   for (const p of state.parts) {
@@ -7603,7 +7617,7 @@ function drawShow(tris, color) {
     if (!pos.length) continue;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, transparent: true, opacity: 0.8, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3}));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset}));
     mesh.raycast = () => {};
     p.body.add(mesh);
     draw.overlays.push(mesh);
@@ -7622,6 +7636,7 @@ function drawFill() {
   drawUI.material.value = c ? c.material : 'SmoothPlastic';
   drawUI.del.disabled = !c;
   drawUI.size.disabled = drawUI.auto.checked;
+  if (state.tool === 'draw') drawShow(null);
 }
 
 function drawCommit() {
@@ -7716,6 +7731,7 @@ window.addEventListener('keydown', ev => {
 
 drawUI.material.append(...Object.keys(RBX).map(n => new Option(n, n)));
 drawUI.part.addEventListener('change', () => { draw.id = drawUI.part.value; drawFill(); });
+$('#drawReveal').addEventListener('change', () => applyColorMode());
 drawUI.auto.addEventListener('change', () => { drawUI.size.disabled = drawUI.auto.checked; cursor.visible = false; drawShow(null); draw.hover = null; });
 for (const [input, key] of [[drawUI.name, 'name'], [drawUI.color, 'color'], [drawUI.material, 'material']]) input.addEventListener('change', () => {
   const c = currentCustom();

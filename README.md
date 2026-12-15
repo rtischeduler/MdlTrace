@@ -76,6 +76,8 @@ On by default (Export tab). The model's texture is read once to find its colour 
 
 ## Draw tool
 
+While drawing, **original texture** (on by default) shows the model's own texture, with the current part tinted over it.
+
 Press D or click **Draw** to make your own part to recolour, such as a wing bone that blends in. With **auto-detect** on, point at a bump to preview it and click to add it; drag to add several. Turn it off to draw by hand with the brush. Each drawn part has a name, colour and Roblox material, and exports as its own meshes in a folder with that name. Drawn parts are saved with the model.
 
 ## Export to Roblox
