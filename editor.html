@@ -110,6 +110,8 @@ ul#parts .s{font:10px var(--mono);color:var(--muted);border:1px solid var(--line
 #walkFields[data-kind="whip"] .slider:not([data-kinds~="whip"]){display:none}
 #walkFields[data-kind="swim"] .slider:not([data-kinds~="swim"]){display:none}
 #walkFields[data-kind="missiles"] .slider:not([data-kinds~="missiles"]){display:none}
+#walkFields[data-kind="scratch"] .slider:not([data-kinds~="scratch"]){display:none}
+#walkFields[data-kind="roar"] .slider:not([data-kinds~="roar"]){display:none}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin:0}
 .kv dt{color:var(--muted)}.kv dd{margin:0;font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
@@ -269,7 +271,11 @@ details[open]>summary{margin-bottom:8px}
         <section class="card">
           <h2>Generators</h2>
           <div class="row"><button id="makeWalk" class="primary" type="button">Generate walk</button><button id="makeSprint" type="button">Sprint</button><button id="makeIdle" type="button">Generate idle</button><button id="makeSwim" type="button">Swim</button></div>
-          <div class="row" style="flex-wrap:wrap"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button><button id="makeBreath" type="button">Atomic Breath</button><button id="makeMissiles" type="button">Finger Missiles</button></div>
+          <div class="row" style="flex-wrap:wrap"><button id="makeBite" type="button">Bite</button><button id="makeStomp" type="button">Stomp</button><button id="makeWhip" type="button">Tail whip</button><button id="makeBreath" type="button">Atomic Breath</button><button id="makeMissiles" type="button">Finger Missiles</button><button id="makeScratch" type="button">Scratch</button><button id="makeRoar" type="button">Roar</button></div>
+          <div id="mouthBox" hidden>
+            <div class="row" style="flex-wrap:wrap"><button id="mouthOpen" type="button">Mouth opens here</button><button id="mouthClose" type="button">Mouth closes here</button><button id="mouthAuto" type="button">Automatic</button></div>
+            <p class="hint" id="mouthMarks"></p>
+          </div>
           <button id="presetShowa" type="button">Preset: Showa Mechagodzilla</button>
           <p class="hint">The Showa Mechagodzilla preset turns on Robot mode, tunes the Space Beam (Atomic Breath button) and the Finger Missiles, and bends the tail up.</p>
           <label class="check"><input type="checkbox" data-walk="jiggle"> Add jiggle physics</label>
@@ -7366,8 +7372,10 @@ logCopy.addEventListener('click', async () => {
 window.__mdltrace = {state, useSource, demoKaiju, detect, select, setTool, camera, scene};
 
 const FPS = 30;
-const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip', 'breath', 'missiles'];
-const LEGK = ALLK.filter(k => k !== 'bite' && k !== 'breath' && k !== 'missiles');
+const ALLK = ['walk', 'sprint', 'idle', 'bite', 'stomp', 'whip', 'breath', 'missiles', 'scratch', 'roar'];
+// Attacks that only move the upper body.
+const UPPER = ['bite', 'breath', 'missiles', 'scratch', 'roar'];
+const LEGK = ALLK.filter(k => !UPPER.includes(k));
 const TAILK = LEGK.filter(k => k !== 'stomp');
 const WALK_FIELDS = [
   ['cycle', 'Cycle seconds', 0.6, 3, 0.05, 1.2, 'walk'],
@@ -7440,7 +7448,32 @@ const WALK_FIELDS = [
   ['sForward', 'Stomp reach forward °', 0, 40, 1, 22, ['stomp']],
   ['sLean', 'Lean toward stomp °', 0, 25, 1, 12, ['stomp']],
   ['sSway', 'Weight shift off the lifted leg', 0, 0.05, 0.002, 0.015, ['stomp']],
-  ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip', 'breath']],
+  ['fist', 'Attack fist curl °', 0, 90, 1, 65, ['bite', 'stomp', 'whip', 'breath', 'roar']],
+  ['cSide', 'Scratch arm (-1 left, 0 both, 1 right)', -1, 1, 1, 1, ['scratch']],
+  ['cTime', 'Scratch seconds', 0.6, 3, 0.05, 1.2, ['scratch']],
+  ['cSnap', 'Swipe time (smaller = faster)', 0.08, 0.35, 0.01, 0.16, ['scratch']],
+  ['cRaise', 'Wind-up arm height °', 0, 150, 1, 95, ['scratch']],
+  ['cOut', 'Wind-up arm out to side °', 0, 90, 1, 50, ['scratch']],
+  ['cAcross', 'Swipe across body °', 0, 90, 1, 45, ['scratch']],
+  ['cDown', 'Arm height after swipe °', -20, 90, 1, 25, ['scratch']],
+  ['cBend', 'Elbow bend winding up °', 0, 120, 1, 70, ['scratch']],
+  ['cExtend', 'Elbow bend on the hit °', 0, 120, 1, 15, ['scratch']],
+  ['cClaw', 'Claw curl °', 0, 90, 1, 35, ['scratch']],
+  ['cTwist', 'Body turn °', 0, 45, 1, 18, ['scratch']],
+  ['cHead', 'Head and neck turn °', 0, 40, 1, 12, ['scratch']],
+  ['cLean', 'Lean into swipe °', 0, 30, 1, 10, ['scratch']],
+  ['oCharge', 'Seconds before mouth opens (automatic)', 0.2, 4, 0.1, 1, ['roar']],
+  ['oHold', 'Roar seconds (automatic)', 0.3, 6, 0.1, 1.8, ['roar']],
+  ['oSnap', 'Mouth open/close seconds', 0.08, 0.8, 0.01, 0.22, ['roar']],
+  ['oJaw', 'Mouth opening °', 0, 70, 1, 40, ['roar']],
+  ['oBack', 'Rear back °', 0, 40, 1, 14, ['roar']],
+  ['oFwd', 'Lean into roar °', 0, 40, 1, 14, ['roar']],
+  ['oHead', 'Head aim ° (+ = up)', -30, 60, 1, 15, ['roar']],
+  ['oArms', 'Arms up to chest °', 0, 90, 1, 50, ['roar']],
+  ['oElbow', 'Arm bend at chest °', 0, 120, 1, 70, ['roar']],
+  ['oSpread', 'Arms open out while roaring °', 0, 90, 1, 25, ['roar']],
+  ['oShake', 'Head shake °', 0, 15, 0.5, 4, ['roar']],
+  ['oSweep', 'Head sweep side to side °', 0, 45, 1, 10, ['roar']],
   ['mRaise', 'Arms lift seconds', 0.2, 3, 0.05, 0.8, ['missiles']],
   ['mHold', 'Missile firing seconds', 1, 8, 0.1, 3, ['missiles']],
   ['mShots', 'Volleys while firing', 1, 8, 1, 3, ['missiles']],
@@ -8239,7 +8272,7 @@ function tailBound(p) {
 function stillPart(kind, p) {
   if (kind === 'stomp') return tailBound(p);
   const low = q => !!q && (q.type === 'leg' || q.type === 'foot' || low(q.parent));
-  return (kind === 'bite' || kind === 'breath' || kind === 'missiles') && (tailBound(p) || low(p) || p.type === 'pelvis');
+  return UPPER.includes(kind) && (tailBound(p) || low(p) || p.type === 'pelvis');
 }
 
 function jiggleKeys(c, base, cfg) {
@@ -8295,6 +8328,31 @@ function jiggleKeys(c, base, cfg) {
   return result;
 }
 
+// ---- mouth helpers ----
+// marks: [{t, open}]. With none of a sort, that side of the roar is timed automatically.
+function roarTiming(marks, w) {
+  const list = [...(marks || [])].sort((a, b) => a.t - b.t);
+  const first = list.find(m => m.open);
+  const hit = first ? first.t : w.oCharge;
+  const shut = list.filter(m => !m.open && m.t > hit).pop();
+  const last = list.filter(m => m.open).pop();
+  const end = shut && (!last || shut.t > last.t) ? shut.t : Math.max(hit, last ? last.t : hit) + w.oHold;
+  if (!first) list.push({t: hit, open: true});
+  if (!list.some(m => !m.open && m.t >= (last ? last.t : hit))) list.push({t: end, open: false});
+  list.sort((a, b) => a.t - b.t);
+  return {hit, end, marks: list, length: end + 0.9};
+}
+// How far the mouth is open (0 to 1) at time at.
+function mouthAt(marks, at, ramp) {
+  let v = 0;
+  for (const m of marks) {
+    const x = Math.max(0, Math.min(1, (at - m.t) / ramp));
+    v += ((m.open ? 1 : 0) - v) * x * x * (3 - 2 * x);
+  }
+  return v;
+}
+// ---- end mouth helpers ----
+
 function buildAction(kind, w) {
   const f = motionFrame();
   const {up, ahead, right} = f;
@@ -8320,8 +8378,9 @@ function buildAction(kind, w) {
   const mainRoot = roots.reduce((a, b) => size(b) > size(a) ? b : a, roots[0]);
   const stomps = w.sSide === 0 ? 2 : 1;
   const recover = 0.9;
-  const length = kind === 'missiles' ? w.mRaise + w.mHold + recover : kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sTime * stomps : w.wCycle;
-  const count = kind === 'breath' || kind === 'missiles' ? Math.round(length * FPS) : kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
+  const roar = kind === 'roar' ? roarTiming(clip().mouth, w) : null;
+  const length = roar ? roar.length : kind === 'scratch' ? w.cTime : kind === 'missiles' ? w.mRaise + w.mHold + recover : kind === 'breath' ? w.aCharge + w.aStrike + w.aHold + recover : kind === 'bite' ? w.bCycle : kind === 'stomp' ? w.sTime * stomps : w.wCycle;
+  const count = kind === 'breath' || kind === 'missiles' || kind === 'roar' ? Math.round(length * FPS) : kind === 'bite' ? 48 : kind === 'stomp' ? 48 * stomps : 64;
   const T0 = 0.14, T1 = 0.84;
   const yawAt = u => u < T0 ? -w.wWind * sm(u / T0) : u < T1 ? -w.wWind + (360 + w.wWind) * sm5((u - T0) / (T1 - T0)) : 360;
   let vmax = 1e-6;
@@ -8335,8 +8394,43 @@ function buildAction(kind, w) {
     const legs = {L: {thigh: w.bend + w.legAngL, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}, R: {thigh: w.bend + w.legAngR, shin: w.kneeHold, out: w.spread, dang: 0, env: 0}};
     let torsoP = 0, neckP = 0, headP = 0, jaw = 0, yaw = 0, twist = 0, vn = 0, shiftX = 0, shiftZ = 0, dip = 0;
     let grip = 0, torsoR = 0, neckR = 0, headR = 0, armP = 0, armR = 0, stomp = null, land = 0, neckY = 0, headY = 0, chest = 0, open = 0;
-    let mLift = 0, mOpen = 0, mShot = 0;
-    if (kind === 'breath') {
+    let mLift = 0, mOpen = 0, mShot = 0, torsoY = 0, swipe = null;
+    if (kind === 'scratch') {
+      // Wind back, swipe across, recover. With both arms the left trails a little so the body still turns.
+      const t1 = 0.4, snap = w.cSnap, hold = t1 + snap + 0.07;
+      const windAt = x => sm5(x / t1) * (1 - sm5((x - t1) / snap));
+      const hitAt = x => sm5((x - t1) / snap) * (1 - sm5((x - hold) / (0.98 - hold)));
+      const sides = w.cSide < 0 ? ['L'] : w.cSide > 0 ? ['R'] : ['R', 'L'];
+      swipe = {L: {wind: 0, strike: 0}, R: {wind: 0, strike: 0}};
+      const turnAt = x => sides.reduce((sum, side, i) => sum + (side === 'R' ? 1 : -1) * (hitAt(x - 0.07 * i) - 0.7 * windAt(x - 0.07 * i)), 0);
+      sides.forEach((side, i) => { swipe[side] = {wind: windAt(u - 0.07 * i), strike: hitAt(u - 0.07 * i)}; });
+      torsoY = w.cTwist * turnAt(u) / nTorso;
+      neckY = 0.55 * w.cHead * turnAt(u - 0.03) / nNeck;
+      headY = 0.45 * w.cHead * turnAt(u - 0.05);
+      const lean = w.cLean * (hitAt(u) - 0.35 * windAt(u));
+      torsoP = -lean / nTorso;
+      neckP = -0.3 * lean / nNeck;
+      headP = 0.3 * lean;
+      jaw = 14 * Math.max(windAt(u), hitAt(u));
+    } else if (kind === 'roar') {
+      const at = u * length, {hit, end} = roar;
+      const rear = Math.max(0.15, hit), rest = 1 - sm5((at - end) / 0.85);
+      const thrown = sm5((at - hit + 0.1) / 0.35);
+      const lean = (-w.oBack * sm5(at / rear) * (1 - thrown) + w.oFwd * thrown) * rest;
+      const power = sm((at - hit) / 0.3) * (1 - sm((at - end + 0.15) / 0.4));
+      const buzz = (a, b) => power * (0.7 * Math.sin(2 * Math.PI * a * at) + 0.3 * Math.sin(2 * Math.PI * b * at + 1.7));
+      const sweep = w.oSweep * power * Math.sin(2 * Math.PI * (at - hit) / Math.max(1.2, end - hit));
+      torsoP = -lean / nTorso;
+      neckP = -0.6 * lean / nNeck;
+      headP = 0.6 * lean + w.oHead * thrown * rest;
+      neckY = (0.5 * sweep + 0.5 * w.oShake * buzz(7.1, 10.3)) / nNeck;
+      headY = 0.5 * sweep + 0.5 * w.oShake * buzz(8.3, 5.9);
+      headR = 0.3 * w.oShake * buzz(9.1, 12.7);
+      chest = sm5(at / rear) * rest;
+      open = thrown * rest;
+      grip = chest;
+      jaw = w.oJaw * mouthAt(roar.marks, at, w.oSnap) * (1 - sm((at - length + 0.3) / 0.3));
+    } else if (kind === 'breath') {
       const at = u * length, hit = w.aCharge + w.aStrike, end = hit + w.aHold;
       const lean = at < w.aCharge ? -w.aBack * sm(at / w.aCharge) : at < hit ? -w.aBack + (w.aBack + w.aFwd) * sm5((at - w.aCharge) / w.aStrike) : w.aFwd * (1 - sm5((at - end) / recover));
       const power = sm((at - w.aCharge - 0.6 * w.aStrike) / 0.25) * (1 - sm((at - end + 0.15) / 0.4));
@@ -8458,7 +8552,7 @@ function buildAction(kind, w) {
         ar = -lg.thigh + (knees ? lg.shin : 0) - lg.dang;
         roll = s * lg.out;
       } else if (p.type === 'torso') {
-        ar = torsoP; au = -twist / nTorso; roll = torsoR;
+        ar = torsoP; au = torsoY - twist / nTorso; roll = torsoR;
       } else if (p.type === 'neck') { ar = neckP; roll = neckR; au = neckY; }
       else if (p.type === 'head') { ar = headP; roll = headR; au = headY; }
       else if (p.type === 'jaw_lower') ar = -jaw;
@@ -8472,11 +8566,14 @@ function buildAction(kind, w) {
         if (first) {
           const axis = new THREE.Vector3().crossVectors(dir, up.clone().negate());
           const drop = axis.lengthSq() > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), dir.angleTo(up.clone().negate()) * w.armDrop) : new THREE.Quaternion();
-          r = about(ahead, armR - s * 0.6 * w.aOpen * open).multiply(about(up, s * (w.armIn - w.aOpen * open))).multiply(about(right, w.armRaise + armP + w.aArms * chest)).multiply(drop);
+          const spread = roar ? w.oSpread : w.aOpen, a = swipe && swipe[p.side === 'R' ? 'R' : 'L'];
+          r = a ? about(ahead, -s * 0.4 * w.cOut * a.wind).multiply(about(up, s * (w.armIn - w.cOut * a.wind + w.cAcross * a.strike))).multiply(about(right, w.armRaise + w.cRaise * a.wind + w.cDown * a.strike)).multiply(drop)
+            : about(ahead, armR - s * 0.6 * spread * open).multiply(about(up, s * (w.armIn - spread * open))).multiply(about(right, w.armRaise + armP + (roar ? w.oArms : w.aArms) * chest)).multiply(drop);
         } else if (p.parent.parent && p.parent.parent.type !== 'arm') {
           const axis = new THREE.Vector3().crossVectors(dir, ahead);
-          r = about(up, s * (w.foreIn + 30 * chest * (1 - open) - 0.5 * w.aOpen * open));
-          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow + (kind === 'missiles' ? (w.mElbow - w.elbow) * mLift : 0) + w.aElbow * chest * (1 - 0.4 * open)));
+          const a = swipe && swipe[p.side === 'R' ? 'R' : 'L'], extra = a ? w.cBend * a.wind + w.cExtend * a.strike : 0;
+          r = about(up, s * (w.foreIn + 30 * chest * (1 - open) - 0.5 * (roar ? w.oSpread : w.aOpen) * open));
+          if (axis.lengthSq() > 1e-6) r = r.multiply(about(axis.normalize(), w.elbow + (kind === 'missiles' ? (w.mElbow - w.elbow) * mLift : 0) + (roar ? w.oElbow : w.aElbow) * chest * (1 - 0.4 * open) + extra));
         }
         if (r) r = world.clone().invert().multiply(r).multiply(world);
       }
@@ -8485,7 +8582,8 @@ function buildAction(kind, w) {
         if (!w.robot) {
           const relaxed = Math.abs(w.fingers) * 0.55;
           // The beam closes the hands on the forward lean; other attacks use their own grip timing.
-          const held = relaxed + (Math.max(relaxed, w.fist) - relaxed) * (kind === 'breath' ? open : grip);
+          const claw = swipe && swipe[p.side === 'R' ? 'R' : 'L'];
+          const held = relaxed + (Math.max(relaxed, claw ? w.cClaw : w.fist) - relaxed) * (claw ? Math.max(claw.wind, claw.strike) : kind === 'breath' ? open : grip);
           r = curl(p, (w.fingers < 0 ? -1 : 1) * held);
         }
         if (kind === 'missiles' && mOpen > 0.001) {
@@ -8522,7 +8620,7 @@ function buildAction(kind, w) {
     if ((w.tailFloor || drag) && tailAng.length && tailS.length) {
       liftTail(parts, y, f, tailAng, tailS, up, right, tails, drag, 0);
     }
-    for (const p of kind === 'bite' || kind === 'breath' || kind === 'missiles' ? [] : roots) {
+    for (const p of UPPER.includes(kind) ? [] : roots) {
       const o = parts[p.key] || (parts[p.key] = {q: [0, 0, 0, 1]});
       o.p = [right.x * shiftX + ahead.x * shiftZ, y, right.z * shiftX + ahead.z * shiftZ];
     }
@@ -8584,7 +8682,7 @@ function generate(kind, live) {
   fixSettings(state.anim.walk);
   let made;
   try {
-    made = kind === 'swim' ? buildSwim(state.anim.walk) : ['bite', 'stomp', 'whip', 'breath', 'missiles'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
+    made = kind === 'swim' ? buildSwim(state.anim.walk) : ['bite', 'stomp', 'whip', 'breath', 'missiles', 'scratch', 'roar'].includes(kind) ? buildAction(kind, state.anim.walk) : buildCycle(kind, state.anim.walk);
   } catch (e) {
     console.error(e);
     say('Could not generate: ' + e.message + '. Try “Reset generator settings”.', 'bad');
@@ -8669,6 +8767,9 @@ function refreshAnim() {
   if ($('#walkFields')) $('#walkFields').dataset.kind = clip().gen || clip().was || 'walk';
   if (!state.anim) return;
   const c = clip(), pick = $('#clipPick');
+  $('#mouthBox').hidden = c.gen !== 'roar';
+  const marks = [...(c.mouth || [])].sort((a, b) => a.t - b.t);
+  $('#mouthMarks').textContent = marks.length ? marks.map(m => (m.open ? 'Opens ' : 'Closes ') + m.t.toFixed(2) + 's').join(' · ') : 'Mouth timing is automatic. Move the playhead and press a button to set it yourself.';
   pick.textContent = '';
   state.anim.clips.forEach((x, i) => pick.add(new Option(x.name, i)));
   pick.value = state.anim.cur;
@@ -8817,6 +8918,22 @@ function placeKey(k, t) {
   $('#makeWhip').addEventListener('click', () => generate('whip'));
   $('#makeBreath').addEventListener('click', () => generate('breath'));
   $('#makeMissiles').addEventListener('click', () => generate('missiles'));
+  $('#makeScratch').addEventListener('click', () => generate('scratch'));
+  $('#makeRoar').addEventListener('click', () => generate('roar'));
+  const setMouth = marks => {
+    if (clip().gen !== 'roar') return say('Press Roar first.', 'bad');
+    const at = state.time;
+    clip().mouth = marks(clip().mouth || [], at);
+    generate('roar', true);
+    state.playing = false;
+    state.time = Math.min(at, clip().length);
+    showFrame();
+    refreshAnim();
+  };
+  const mark = open => () => setMouth((list, at) => [...list.filter(m => Math.abs(m.t - at) > 0.05), {t: Math.round(at * 100) / 100, open}]);
+  $('#mouthOpen').addEventListener('click', mark(true));
+  $('#mouthClose').addEventListener('click', mark(false));
+  $('#mouthAuto').addEventListener('click', () => setMouth(() => []));
   $('#presetShowa').addEventListener('click', () => {
     if (!state.anim) return;
     Object.assign(state.anim.walk, SHOWA_MECHAGODZILLA.walk);
@@ -9606,7 +9723,7 @@ async function buildKaiju() {
       const times = [], poses = Object.fromEntries(parts.map(p => [names.get(p), []]));
       const kind = c.gen || c.was || '';
       // Bite and Breath leave the tail and lower body unkeyed, so in Roblox they keep their idle pose.
-      if (kind === 'bite' || kind === 'breath' || kind === 'missiles') for (const p of parts) if (stillPart(kind, p) && !(state.anim.walk.tailLock && tailBound(p) && c.tail && c.tail.length)) delete poses[names.get(p)];
+      if (UPPER.includes(kind)) for (const p of parts) if (stillPart(kind, p) && !(state.anim.walk.tailLock && tailBound(p) && c.tail && c.tail.length)) delete poses[names.get(p)];
       for (let f = 0; f <= frames; f++) {
         const t = f / FPS;
         times.push(round(t));
@@ -9630,7 +9747,9 @@ async function buildKaiju() {
       }
       const label = clipName + ' ' + kind;
       const priority = /walk|sprint|swim|fly|run/i.test(label) ? 'Movement' : /idle/i.test(label) ? 'Idle' : 'Action';
-      const clip = {name: clipName, kind, loop: !!c.loop, priority, times, poses};
+      const biting = state.anim.clips.some(x => x.keys.length && ['bite', 'attack1'].includes(x.gen || x.was));
+      const slot = kind === 'scratch' ? (biting ? 'attack4' : 'attack1') : kind;
+      const clip = {name: clipName, kind: slot, loop: !!c.loop, priority, times, poses};
       clip.hash = await hashText(JSON.stringify(clip));
       animations.push(clip);
     }
