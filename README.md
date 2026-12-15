@@ -76,6 +76,8 @@ On by default (Export tab). The model's texture is read once to find its colour 
 
 ## Draw tool
 
+**+ Shape part** places a capsule you can **Move**, **Turn** and size; tap the model to reposition it. **Apply** colours exactly the surface inside it and **Cut** removes that surface. In **Erase** mode, drag to rub out smoothly. Shapes ignore the triangle layout, so they survive a change to **Triangles kept**.
+
 **Select by colour:** turn on **Dropper**, tap up to two colours, tick the body parts to search, tune **Colour sensitivity** and **Remove specks**, then press **Apply colour matches** (matches preview in cyan; **Erase** mode removes them instead).
 
 While drawing, **original texture** (on by default) shows the model's own texture, with the current part tinted over it.
