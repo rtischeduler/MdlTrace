@@ -350,6 +350,7 @@ details[open]>summary{margin-bottom:8px}
           <label class="check"><input id="ghRemember" type="checkbox"> Remember on this device</label>
           <button id="rbxSend" class="primary" type="button">Export to KO-Rescript</button>
           <button id="rbxAnims" type="button">Export animations only</button>
+          <button id="rbxTex" type="button">Export texture</button>
           <button id="rbxZip" type="button">Download as zip</button>
           <div id="rbxState" class="pill" aria-live="polite"></div>
           <p class="hint">Meshes, textures and every animation with keyframes are sent to Kaijus. "Convert Kaiju" then runs on its own to make the .rbxm and asset IDs. Animations only keeps the meshes and textures already there, and replaces clips with the same names.</p>
@@ -9795,7 +9796,7 @@ async function authorize() {
   return repo.default_branch;
 }
 
-async function pushKaiju(branch, {name, files}, animationsOnly) {
+async function pushKaiju(branch, {name, files}, animationsOnly, folders) {
   const repo = '/repos/' + RBX_REPO;
   const prefix = 'Kaijus/' + name + '/';
   const tree = [];
@@ -9809,12 +9810,12 @@ async function pushKaiju(branch, {name, files}, animationsOnly) {
     const head = (await github(repo + '/git/ref/heads/' + branch)).object.sha;
     const commit = await github(repo + '/git/commits/' + head);
     const stale = [];
-    for (const folder of animationsOnly ? [] : ['meshes', 'textures']) {
+    for (const folder of animationsOnly ? [] : folders || ['meshes', 'textures']) {
       const listed = await github(repo + '/contents/' + encodeURI(prefix + folder) + '?ref=' + head, 'GET', null, true);
       for (const item of listed || []) if (!files.has(folder + '/' + item.name)) stale.push({path: item.path, mode: '100644', type: 'blob', sha: null});
     }
     const made = await github(repo + '/git/trees', 'POST', {base_tree: commit.tree.sha, tree: [...tree, ...stale]});
-    const next = await github(repo + '/git/commits', 'POST', {message: 'Export ' + name + (animationsOnly ? ' animations' : '') + ' from MdlTrace', tree: made.sha, parents: [head]});
+    const next = await github(repo + '/git/commits', 'POST', {message: 'Export ' + name + (animationsOnly ? ' animations' : folders ? ' textures' : '') + ' from MdlTrace', tree: made.sha, parents: [head]});
     try {
       await github(repo + '/git/refs/heads/' + branch, 'PATCH', {sha: next.sha});
       return;
@@ -9895,6 +9896,17 @@ ex.anims.addEventListener('click', () => runExport(async () => {
   const branch = await authorize();
   await pushKaiju(branch, await mergeAnimations(branch, await buildKaiju()), true);
   exportState('Animations sent. Convert Kaiju is now uploading them to Roblox.', 'good');
+}));
+
+ex.tex.addEventListener('click', () => runExport(async () => {
+  exportState('Checking token…');
+  const branch = await authorize();
+  const kaiju = await buildKaiju();
+  for (const file of [...kaiju.files.keys()]) if (!file.startsWith('textures/') && file !== 'kaiju.json') kaiju.files.delete(file);
+  await keepAnimations(branch, kaiju);
+  await pushKaiju(branch, kaiju, false, ['textures']);
+  await github('/repos/' + RBX_REPO + '/actions/workflows/convert-kaiju.yml/dispatches', 'POST', {ref: branch, inputs: {kaiju: kaiju.name}});
+  exportState('Textures sent to Kaijus/' + kaiju.name + '. Convert Kaiju is running.', 'good');
 }));
 
 ex.zip.addEventListener('click', () => runExport(async () => {
