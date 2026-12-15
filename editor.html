@@ -7375,6 +7375,7 @@ const WALK_FIELDS = [
   ['rCycle', 'Sprint cycle seconds', 0.4, 2, 0.05, 0.85, 'sprint'],
   ['rStride', 'Sprint stride (hip swing °)', 0, 70, 1, 40, 'sprint'],
   ['rLean', 'Sprint dash lean °', 0, 45, 1, 20, 'sprint'],
+  ['leanLegs', 'Legs back per ° of lean', 0, 2, 0.05, 0.8, ['walk', 'sprint']],
   ['thigh', 'Thigh lift °', 0, 60, 1, 18, true],
   ['knee', 'Knee bend °', 0, 90, 1, 45, true],
   ['dangle', 'Foot dangle when lifted °', 0, 70, 1, 25, ['walk', 'sprint', 'stomp', 'whip']],
@@ -7987,6 +7988,8 @@ function buildCycle(kind, w) {
   const dash = sprinting ? w.rLean : 0;
   const nTorso = state.parts.filter(p => p.type === 'torso').length || 1;
   const nNeck = state.parts.filter(p => p.type === 'neck').length || 1;
+  // A tipped body needs its stride behind it: swing both thighs back with the Lean slider (and half the sprint dash).
+  const legsBack = walking ? (w.leanLegs ?? 0.8) * Math.max(-45, Math.min(60, Number($('#lean').value) + 0.5 * dash)) : 0;
   const length = walking ? w.cycle : 3.2;
   const count = walking ? Math.round(w.keys) : 12 * Math.max(1, Math.round(w.idleTailSpeed));
   const tails = state.parts.filter(p => p.type === 'tail').length || 1;
@@ -8034,7 +8037,7 @@ function buildCycle(kind, w) {
       let axisUp = 0, axisRight = 0, axisRoll = 0;
       const wk = walking ? 1 : 0;
       const sag = walking ? 0 : w.idleLeg * (0.5 + 0.5 * Math.sin(2 * Math.PI * u));
-      const thighA = wk * hip + w.bend + (p.side === 'R' ? w.legAngR : p.side === 'L' ? w.legAngL : 0) + sag;
+      const thighA = wk * hip - legsBack + w.bend + (p.side === 'R' ? w.legAngR : p.side === 'L' ? w.legAngL : 0) + sag;
       const shinA = wk * flex + w.kneeHold + sag * (1 + (legRatio.get(p.side) || 1.1));
       if (p.type === 'leg') {
         axisRight = legOrder(p) === 0 ? thighA : legOrder(p) === 1 ? -shinA : 0;
