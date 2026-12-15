@@ -9359,7 +9359,7 @@ const GH_STORE = 'mdltrace.github';
 const MESH_TRIS = 18000;
 const MAP_SIZE = 1024;
 const ex = {
-  token: $('#ghToken'), anims: $('#rbxAnims'), show: $('#ghShow'), remember: $('#ghRemember'), name: $('#rbxName'), height: $('#rbxHeight'),
+  token: $('#ghToken'), anims: $('#rbxAnims'), tex: $('#rbxTex'), show: $('#ghShow'), remember: $('#ghRemember'), name: $('#rbxName'), height: $('#rbxHeight'),
   send: $('#rbxSend'), zip: $('#rbxZip'), state: $('#rbxState')
 };
 
@@ -9783,7 +9783,7 @@ async function github(path, method = 'GET', body, allow404) {
     error.status = res.status;
     throw error;
   }
-  return res.json();
+  return res.status === 204 ? null : res.json();
 }
 
 async function authorize() {
@@ -9827,14 +9827,14 @@ async function pushKaiju(branch, {name, files}, animationsOnly, folders) {
 
 async function runExport(action) {
   if (ex.send.disabled) return;
-  ex.send.disabled = ex.zip.disabled = ex.anims.disabled = true;
+  ex.send.disabled = ex.zip.disabled = ex.anims.disabled = ex.tex.disabled = true;
   try {
     await action();
   } catch (e) {
     console.error(e);
     exportState(e.message || String(e), 'bad');
   } finally {
-    ex.send.disabled = ex.zip.disabled = ex.anims.disabled = false;
+    ex.send.disabled = ex.zip.disabled = ex.anims.disabled = ex.tex.disabled = false;
     ex.anims.disabled = !$('#rbxWithAnims').checked;
   }
 }
