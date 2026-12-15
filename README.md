@@ -74,6 +74,10 @@ Options -> **Highlight cuts** shows dorsals in magenta, teeth in cyan, tongues i
 
 On by default (Export tab). The model's texture is read once to find its colour tones, and every mesh is split into one flat, untextured mesh per tone; triangles that straddle two tones are subdivided so the border follows the paint. Dorsals, teeth, tongue, claws and black areas get their own entries. Each entry has only a colour and a Roblox material, with a preview ball, and the viewer draws remade versions of those materials scaled to the export height. Choose **Original texture** to see the source model.
 
+## Draw tool
+
+Press D or click **Draw** to make your own part to recolour, such as a wing bone that blends in. With **auto-detect** on, point at a bump to preview it and click to add it; drag to add several. Turn it off to draw by hand with the brush. Each drawn part has a name, colour and Roblox material, and exports as its own meshes in a folder with that name. Drawn parts are saved with the model.
+
 ## Export to Roblox
 
 The Export tab sends the open model to `rtischeduler/KO-Rescript` under `Kaijus/<Name>/`: one `.glb` per mesh, the textures as shown in the viewer, and every animation baked at 30 fps. It needs a GitHub token belonging to the repository owner with contents write access to KO-Rescript. The token is never part of the code; it is only kept in this browser if you tick "Remember on this device". Then run the "Convert Kaiju" workflow in KO-Rescript.
