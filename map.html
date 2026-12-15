@@ -375,8 +375,8 @@ const MapCore = (() => {
     }
   };
   // Mesh asset ids, in the order trees refer to them.
-  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130]];
-  const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3 };
+  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130], ["Dead Tree", 9481603790, 96, 84, 70, 9481603862]];
+  const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3, volcanic: 4, snowy: 4 };
   const addTrees = (world, cfg) => {
     const { column } = sampler(world), ra = rng(world.seed * 17 + 3), rb = rng(world.seed * 29 + 11), rc = rng(world.seed * 43 + 5);
     world.treeHeight = cfg.treeHeight;
@@ -384,7 +384,7 @@ const MapCore = (() => {
     world.islands.forEach((isl, i) => {
       const base = BIOME_TREE[isl.type];
       if (!base) return;
-      const want = Math.round(Math.min(450, Math.max(6, isl.r * isl.r / 2200)) * cfg.treeDensity), picked = [];
+      const want = Math.round(Math.min(450, Math.max(6, isl.r * isl.r / 2200)) * cfg.treeDensity * (base === 4 ? 0.4 : 1)), picked = [];
       const spot = () => { const a = ra() * Math.PI * 2, d = Math.sqrt(rb()) * isl.r * 1.05; return [isl.x + Math.cos(a) * d, isl.z + Math.sin(a) * d]; };
       const groves = [];
       for (let k = 0; k < Math.max(1, Math.round(want / 25)); k++) groves.push([...spot(), 40 + rc() * 90]);
@@ -394,7 +394,8 @@ const MapCore = (() => {
           const g = groves[Math.floor(rc() * groves.length)], a = ra() * Math.PI * 2, d = Math.sqrt(rb()) * g[2];
           x = g[0] + Math.cos(a) * d; z = g[1] + Math.sin(a) * d;
         } else [x, z] = spot();
-        const kind = base === 2 && rc() < 0.2 ? 3 : base === 3 && rc() < 0.08 ? 2 : base;
+        const dead = base !== 4 && rc() < (isl.type === "rocky" ? 0.15 : 0.04);
+        const kind = dead ? 4 : base === 2 && rc() < 0.2 ? 3 : base === 3 && rc() < 0.08 ? 2 : base;
         const [h, island, paved, brush] = column(x, z);
         if (island !== i || paved || brush || h < (kind === 2 ? 3 : 8)) continue;
         const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
