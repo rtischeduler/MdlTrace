@@ -312,7 +312,8 @@ details[open]>summary{margin-bottom:8px}
           </select>
           <select id="texPart" aria-label="Body part for sensitivity"></select>
           <div class="slider"><label for="texSens">Colour sensitivity</label><output id="texSensOut">50</output><input id="texSens" type="range" min="1" max="100" step="1" value="50"></div>
-          <button id="texPartReset" type="button" hidden>Use main sensitivity</button>
+          <div class="slider"><label for="texMerge">Merge close colours</label><output id="texMergeOut">20</output><input id="texMerge" type="range" min="0" max="100" step="5" value="20"></div>
+          <button id="texPartReset" type="button" hidden>Use main settings</button>
           <select id="texAll" aria-label="Set all materials" hidden></select>
           <p id="texLinkHint" class="hint" hidden>Now tap Apply here on the colour that should get this one.</p>
           <div id="texTones" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -6251,7 +6252,7 @@ function toneSettings(group) {
 function autoBuild() {
   const meshes = state.parts.flatMap(p => p.meshes);
   const studs = Math.max(1, Number($('#rbxHeight').value) || 50);
-  const sig = [state.id, studs, state.tex.sens ?? 50, JSON.stringify(state.tex.partSens || {}), ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
+  const sig = [state.id, studs, state.tex.sens ?? 50, JSON.stringify(state.tex.partSens || {}), state.tex.merge ?? 20, JSON.stringify(state.tex.partMerge || {}), ...meshes.map(m => m.uuid + m.geometry.uuid + m.userData.orig.uuid)].join();
   if (sig === auto.sig) return;
   clearPieces();
   auto.images = new Map();
@@ -6352,7 +6353,7 @@ function autoBuild() {
     const leaves = [];
     if (j.fixed) {
       const g = groupFor(j);
-      for (let t = 0; t < j.area.length; t++) leaves.push({t, tone: g, w: null});
+      for (let t = 0; t < j.area.length; t++) leaves.push({t, tone: g, w: null, area: j.area[t]});
     } else {
       const split = (t, ids, corners, area, level) => {
         const {tone, mixed} = vote(j, ids, corners);
@@ -6360,14 +6361,46 @@ function autoBuild() {
           const [a, b, c] = corners, mid = (p, q) => p.map((x, k) => (x + q[k]) / 2);
           const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
           for (const next of [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]) split(t, ids, next, area / 4, level + 1);
-        } else if (tone >= 0) leaves.push({t, tone, w: level ? corners : null});
+        } else if (tone >= 0) leaves.push({t, tone, w: level ? corners : null, area});
       };
       for (let t = 0; t < j.area.length; t++) split(t, j.ids.subarray(t * 3, t * 3 + 3), [[1, 0, 0], [0, 1, 0], [0, 0, 1]], j.area[t], 0);
       smoothTones(j, leaves);
     }
-    buildPieces(j, leaves, groups, scale);
+    j.leaves = leaves;
   }
+  mergeClose(jobs.filter(j => !j.fixed), groups);
+  for (const j of jobs) buildPieces(j, j.leaves, groups, scale);
   auto.groups = groups.map((g, i) => ({...g, id: i})).filter(g => g.count);
+}
+
+function mergeClose(jobs, groups) {
+  const parts = new Map();
+  for (const j of jobs) {
+    const part = j.m.userData.part;
+    if (!parts.has(part)) parts.set(part, []);
+    parts.get(part).push(j);
+  }
+  for (const [part, list] of parts) {
+    const value = (part && (state.tex.partMerge || {})[part.key]) ?? state.tex.merge ?? 20;
+    if (!value) continue;
+    const areas = new Map();
+    let total = 0;
+    for (const j of list) for (const leaf of j.leaves) {
+      areas.set(leaf.tone, (areas.get(leaf.tone) || 0) + leaf.area);
+      total += leaf.area;
+    }
+    const limit = (value * 0.5) ** 2, kept = [], to = new Map();
+    for (const [tone, area] of [...areas].sort((a, b) => b[1] - a[1])) {
+      let best = -1, gap = Infinity;
+      for (const other of kept) {
+        const d = gap2(groups[tone].lab, groups[other].lab);
+        if (d < gap) { gap = d; best = other; }
+      }
+      if (gap < limit || area / total < value / 2000 && gap < limit * 9) to.set(tone, best);
+      else kept.push(tone);
+    }
+    for (const j of list) for (const leaf of j.leaves) if (to.has(leaf.tone)) leaf.tone = to.get(leaf.tone);
+  }
 }
 
 function smoothTones(j, leaves) {
@@ -6613,9 +6646,11 @@ function sensitivitySync() {
   select.add(new Option('All body parts', ''));
   for (const p of state.parts) select.add(new Option(p.label + (own[p.key] === undefined ? '' : ' (' + own[p.key] + ')'), p.key));
   select.value = state.parts.some(p => p.key === keep) ? keep : '';
+  const merge = state.tex.partMerge || {};
+  $('#texMerge').value = $('#texMergeOut').textContent = merge[select.value] ?? state.tex.merge ?? 20;
   const value = own[select.value] ?? state.tex.sens ?? 50;
   $('#texSens').value = $('#texSensOut').textContent = value;
-  $('#texPartReset').hidden = own[select.value] === undefined;
+  $('#texPartReset').hidden = own[select.value] === undefined && merge[select.value] === undefined;
 }
 
 function autoPanel() {
@@ -6688,8 +6723,17 @@ $('#texSens').addEventListener('change', () => {
   saveSoon();
 });
 $('#texPart').addEventListener('change', sensitivitySync);
+$('#texMerge').addEventListener('input', () => { $('#texMergeOut').textContent = $('#texMerge').value; });
+$('#texMerge').addEventListener('change', () => {
+  const part = $('#texPart').value, value = Number($('#texMerge').value);
+  if (part) (state.tex.partMerge || (state.tex.partMerge = {}))[part] = value;
+  else state.tex.merge = value;
+  applyColorMode();
+  saveSoon();
+});
 $('#texPartReset').addEventListener('click', () => {
   delete (state.tex.partSens || {})[$('#texPart').value];
+  delete (state.tex.partMerge || {})[$('#texPart').value];
   applyColorMode();
   saveSoon();
 });
@@ -9726,7 +9770,7 @@ async function buildKaiju() {
     const jobs = new Map();
     const boneBox = new Map(parts.map(p => [p, new THREE.Box3()]));
     for (const r of raw) {
-      const key = names.get(r.p) + '|' + r.mat.uuid + '|' + (r.geo.attributes.color && r.mat.vertexColors ? 'v' : '') + (r.m.userData.dorsal ? '|dorsal' + r.m.userData.dorsal : '') + '|' + (r.m.userData.cut || '');
+      const key = names.get(r.p) + '|' + (r.mat.userData.material ? r.mat.userData.material + r.mat.color.getHexString() : r.mat.uuid) + '|' + (r.geo.attributes.color && r.mat.vertexColors ? 'v' : '') + (r.m.userData.dorsal ? '|dorsal' + r.m.userData.dorsal : '') + '|' + (r.m.userData.cut || '');
       if (!jobs.has(key)) jobs.set(key, {p: r.p, mat: r.mat, dorsal: r.m.userData.dorsal || 0, cut: r.m.userData.cut || '', items: []});
       jobs.get(key).items.push(r);
     }
