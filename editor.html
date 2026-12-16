@@ -3117,6 +3117,31 @@ function materialColor(mat) {
   return c;
 }
 
+// Bone-less models: pieces bolted onto a part (chest panels, shoulder cannons, thruster pods, knee guards) get cut
+// together with the body part they sit on, which makes a kaiju look like it has odd arms, legs and necks. A separate
+// connected piece that is small next to the biggest piece of its part becomes a prop of its own instead.
+function findPropIslands(byKey, comp, ext, M, H, maxProps) {
+  const minIsland = Math.max(6, Math.round(0.0003 * M));
+  const found = [];
+  for (const list of byKey.values()) {
+    const cm = new Map();
+    for (const t of list) cm.set(comp[t], (cm.get(comp[t]) || 0) + 1);
+    if (cm.size < 2) continue;
+    let main = -1, mb = -1;
+    for (const [c, n] of cm) if (n > mb) { mb = n; main = c; }
+    if (mb < 100) continue;
+    const isl = new Map();
+    for (const t of list) if (comp[t] !== main) { if (!isl.has(comp[t])) isl.set(comp[t], []); isl.get(comp[t]).push(t); }
+    for (const ts of isl.values()) {
+      if (ts.length < minIsland || ts.length > 0.35 * mb || ts.length > 0.08 * M) continue;
+      if (ext(ts) > 0.25 * H) continue;
+      if (found.length >= maxProps) return found;
+      found.push(ts);
+    }
+  }
+  return found;
+}
+
 function analyze(D, P, fwdOpt) {
   const {V, T, vLabel, meshLabel, tMesh, nT: M, nV} = D;
   let H = 0;
@@ -3734,6 +3759,28 @@ function analyze(D, P, fwdOpt) {
       });
       limbs[k] = r.axis;
     }
+  }
+
+  if (!rigRes) {
+    const byKey = new Map();
+    for (let t = 0; t < M; t++) {
+      if (fixed[t] || !['torso', 'pelvis', 'neck', 'arm', 'leg', 'foot'].includes(tType[t])) continue;
+      const k = tType[t] + '|' + (tSide[t] || '');
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(t);
+    }
+    const ext = ts => {
+      const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (const t of ts) for (let k = 0; k < 3; k++) for (let a = 0; a < 3; a++) {
+        const v = V[T[t * 3 + k] * 3 + a];
+        if (v < lo[a]) lo[a] = v;
+        if (v > hi[a]) hi[a] = v;
+      }
+      return Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    };
+    findPropIslands(byKey, comp, ext, M, H, 24).forEach((ts, i) => {
+      for (const t of ts) { tType[t] = 'prop'; tSide[t] = null; tIdx[t] = i + 1; }
+    });
   }
 
   const groups = new Map();
