@@ -952,6 +952,14 @@ function fingerNumber(name) {
   return at < 0 ? 0 : at + 1;
 }
 
+// Some rigs name their dorsal fins "spine_4_L" next to a real "bip_spine" chain. A real rig has only a few bones whose
+// name starts with "spine"; a crowd of them means fins, not a backbone.
+function finBoneSet(bones) {
+  const hits = [];
+  bones.forEach((b, i) => { if (tokens(b.name)[0] === 'spine') hits.push(i); });
+  return new Set(hits.length >= 8 ? hits : []);
+}
+
 function rigClassify(R) {
   const {bones, tBone, tC, tS, M, H} = R;
   const nb = bones.length;
@@ -969,10 +977,11 @@ function rigClassify(R) {
   const order = Array.from({length: nb}, (_, i) => i).sort((a, b) => depth[b] - depth[a]);
   const thr = Math.max(6, Math.round((R.minFrac || 0.004) * M));
   const acc = Float64Array.from(cnt);
+  const fins = finBoneSet(bones);
   const keep = new Uint8Array(nb);
   const into = new Int32Array(nb).fill(-1);
   for (const b of order) {
-    if (acc[b] >= thr || (acc[b] >= 6 && (fingerNumber(bones[b].name) || tokens(bones[b].name).some(t => ['eye', 'eyeball', 'toe', 'tongue'].includes(t))))) keep[b] = 1;
+    if (acc[b] >= thr || (acc[b] >= 6 && (fingerNumber(bones[b].name) || tokens(bones[b].name).some(t => ['eye', 'eyeball', 'toe', 'tongue'].includes(t)) || fins.has(b)))) keep[b] = 1;
     else if (bones[b].parent >= 0) { acc[bones[b].parent] += acc[b]; into[b] = bones[b].parent; }
     else if (acc[b] > 0) keep[b] = 1;
   }
@@ -1016,7 +1025,7 @@ function rigClassify(R) {
   }
   const lat = b => sn[b] ? ss[b] / sn[b] : 0;
   const cy = b => sn[b] ? sy[b] / sn[b] : 0;
-  const lab = b => { const l = nameLabel(bones[b].name); return l ? l.type : null; };
+  const lab = b => { if (fins.has(b)) return 'dorsal'; const l = nameLabel(bones[b].name); return l ? l.type : null; };
   const sideOf = path => {
     for (const n of path) { const l = nameLabel(bones[n].name); if (l && l.side) return l.side; }
     return lat(path[0]) >= 0 ? 'R' : 'L';
@@ -1057,6 +1066,7 @@ function rigClassify(R) {
   let cands = [];
   for (const c of kids[pel]) {
     if (c === spine) continue;
+    if (lab(c) === 'dorsal') { setSub(c, {type: 'dorsal', side: null, idx: -1}); continue; }
     const down = ylo[c] < py - 0.12 * H || cy(c) < py - 0.05 * H;
     // A centre-line bone that carries on down the centre is a tail root, even if a leg hangs off it too.
     const tailRoot = Math.abs(ownLat[c]) < 0.015 && kids[c].length >= 2 && kids[c].some(k => Math.abs(lat(k)) < 0.015);
@@ -1089,6 +1099,7 @@ function rigClassify(R) {
     if (chain.length >= 2 && ks.every(c => !kids[c].length) && (ks.length >= 2 || sn[ks[0]] < 0.9 * acc[node])) { branches.push(ks); break; }
     let top = -1, bs = Infinity;
     for (const c of ks) {
+      if (lab(c) === 'dorsal' && ks.some(o => lab(o) !== 'dorsal')) continue;
       const sc = Math.abs(lat(c)) - 0.0001 * yhi[c];
       if (sc < bs) { bs = sc; top = c; }
     }
@@ -1165,7 +1176,7 @@ function rigClassify(R) {
     const tp = [tail];
     const tailLegs = [];
     for (let cur = tail; ;) {
-      const ks = kids[cur];
+      const ks = kids[cur].filter(k => lab(k) !== 'dorsal');
       const rest = ks.filter(k => {
         // Compared with the thighs already found and with its siblings: a side branch that mirrors a thigh is a thigh,
         // so the tail never follows it down.
@@ -1189,7 +1200,7 @@ function rigClassify(R) {
     }
     const infos = tp.map((p, pi) => ({type: 'tail', side: null, idx: Math.min(pi + 1, 40)}));
     tp.forEach((p, pi) => { asg[p] = infos[pi]; });
-    tp.forEach((p, pi) => { for (const k of kids[p]) if (k !== tp[pi + 1]) setSub(k, infos[pi]); });
+    tp.forEach((p, pi) => { for (const k of kids[p]) if (k !== tp[pi + 1]) setSub(k, lab(k) === 'dorsal' ? {type: 'dorsal', side: null, idx: -1} : infos[pi]); });
     const a = bones[tp[0]].pos, z = bones[tp[tp.length - 1]].pos;
     const len = Math.hypot(z[0] - a[0], z[1] - a[1], z[2] - a[2]);
     tailInfo = {segs: Math.min(tp.length, 40), base: a, dir: len > 1e-6 ? [(z[0] - a[0]) / len, (z[1] - a[1]) / len, (z[2] - a[2]) / len] : [0, 0, -1], len};
