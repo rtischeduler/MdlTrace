@@ -88,6 +88,12 @@ canvas{display:block}
       <div id="mats" style="display:flex;flex-direction:column;gap:6px"></div>
     </section>
     <section>
+      <h2>Minimap</h2>
+      <canvas id="miniView" width="256" height="256" style="width:100%;max-width:256px;aspect-ratio:1;border-radius:8px;background:#0b2a3d"></canvas>
+      <div class="row"><button id="miniMake" type="button">Make minimap</button><button id="miniSend" class="primary" type="button">Export minimap to KO-Rescript</button></div>
+      <div class="note">Smooth 1024 px PNG of the current map, uploaded to <code>Map/minimap.png</code> with the GitHub token below.</div>
+    </section>
+    <section>
       <h2>Export to KO-Rescript</h2>
       <label>Clear terrain first<input id="clear" type="checkbox" checked></label>
       <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
@@ -2448,6 +2454,82 @@ $('curBtn').onclick = () => { if (currentGroup) currentGroup.visible = !currentG
 $('bldBtn').onclick = () => { if (buildingGroup) buildingGroup.visible = !buildingGroup.visible; };
 addEventListener('storage', e => { if (e.key && e.key.startsWith('mdltrace.buildings')) draw(); });
 $('spawnBtn').onclick = () => { if (spawnGroup) spawnGroup.visible = !spawnGroup.visible; };
+
+// Minimap: heights and colours are sampled on a grid, blurred a little and blended with smooth ramps, so coasts, hills and cities fade softly.
+const miniCanvas = (size = 1024) => {
+  const S = world.size, {column} = MapCore.sampler(world), n = Math.min(size,512), step = S/n, W = n+2;
+  const H = new Float32Array(W*W), P = new Float32Array(W*W), I = new Float32Array(W*W);
+  for (let k = -1; k <= n; k++) for (let i = -1; i <= n; i++) {
+    const [h,isl,paved] = column(-S/2+(i+0.5)*step,-S/2+(k+0.5)*step), at = (k+1)*W+i+1;
+    H[at] = h; P[at] = paved ? 1 : 0; I[at] = isl === -2 ? 1 : 0;
+  }
+  const blur = a => {
+    const b = new Float32Array(a.length);
+    for (let k = 1; k <= n; k++) for (let i = 1; i <= n; i++) {
+      let t = 0;
+      for (let dk = -1; dk <= 1; dk++) for (let di = -1; di <= 1; di++) t += a[(k+dk)*W+i+di]*(di||dk ? 1 : 2);
+      b[k*W+i] = t/10;
+    }
+    return b;
+  };
+  const h = blur(H), paved = blur(blur(P)), ice = blur(blur(I));
+  const ramp = [[-240,[8,24,52]],[-90,[14,60,102]],[-25,[26,104,150]],[-4,[66,160,190]],[0,[200,196,150]],[4,[218,206,150]],[10,[124,164,86]],[50,[86,140,64]],[130,[120,128,78]],[230,[132,122,104]],[340,[196,194,190]],[480,[246,248,250]]];
+  const lerp = (a,b,t) => a+(b-a)*t, mix = (a,b,t) => [lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
+  const colour = y => {
+    if (y <= ramp[0][0]) return ramp[0][1];
+    for (let j = 1; j < ramp.length; j++) if (y <= ramp[j][0]) { const [y0,c0] = ramp[j-1], [y1,c1] = ramp[j], t = (y-y0)/(y1-y0); return mix(c0,c1,t*t*(3-2*t)); }
+    return ramp[ramp.length-1][1];
+  };
+  const small = document.createElement('canvas');
+  small.width = small.height = n;
+  const sc = small.getContext('2d'), image = sc.createImageData(n,n);
+  for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) {
+    const at = (k+1)*W+i+1, y = h[at];
+    let c = colour(y);
+    c = mix(c,[168,170,172],Math.min(1,paved[at]*0.85)*(y > 0 ? 1 : 0));
+    c = mix(c,[226,240,246],Math.min(1,ice[at]*1.1));
+    const light = y > 0 ? Math.max(0.82,Math.min(1.18,1-((h[at+1]-h[at-1])+(h[at+W]-h[at-W]))/(step*14))) : 1;
+    const o = (k*n+i)*4;
+    for (let j = 0; j < 3; j++) image.data[o+j] = Math.max(0,Math.min(255,c[j]*light));
+    image.data[o+3] = 255;
+  }
+  sc.putImageData(image,0,0);
+  const out = document.createElement('canvas');
+  out.width = out.height = size;
+  const oc = out.getContext('2d');
+  oc.imageSmoothingEnabled = true; oc.imageSmoothingQuality = 'high';
+  oc.drawImage(small,0,0,size,size);
+  return out;
+};
+const miniMake = () => {
+  const full = miniCanvas(1024), view = $('miniView');
+  view.getContext('2d').drawImage(full,0,0,view.width,view.height);
+  return full;
+};
+$('miniMake').onclick = () => { try { miniMake(); } catch (e) { console.error(e); tell(e.message || String(e)); } };
+$('miniSend').onclick = async () => {
+  $('miniSend').disabled = true;
+  try {
+    if (!$('ghToken').value.trim()) throw new Error('Enter your GitHub token first.');
+    tell('Making minimap…');
+    const png = miniMake().toDataURL('image/png').split(',')[1];
+    tell('Checking token…');
+    const user = await github('/user');
+    if (user.login.toLowerCase() !== REPO.split('/')[0].toLowerCase()) throw new Error('Only '+REPO.split('/')[0]+' can export.');
+    const path = '/repos/'+REPO+'/contents/Map/minimap.png';
+    const info = await github('/repos/'+REPO);
+    if (!info.permissions?.push) throw new Error('This token cannot write to '+REPO+'.');
+    const old = await github(path+'?ref='+info.default_branch).catch(e => { if (e.status === 404) return null; throw e; });
+    tell('Uploading minimap…');
+    await github(path,'PUT',{message:'Export minimap from MdlTrace',content:png,branch:info.default_branch,...(old?.sha?{sha:old.sha}:{})});
+    tell('Sent Map/minimap.png.');
+  } catch (e) {
+    console.error(e);
+    tell(e.message || String(e));
+  } finally {
+    $('miniSend').disabled = false;
+  }
+};
 
 build(true);
 if (location.hash === '#edit') openEditor();
