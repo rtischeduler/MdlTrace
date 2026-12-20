@@ -405,5 +405,9 @@ const BuildGen = (() => {
     return {version: 1, id: id.toString(16), materials: MATS, fields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window'], damagedFields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window','pitch','roll'], states: DAMAGE_NAMES, buildings};
   };
   const library = () => { try { const l = JSON.parse(localStorage.getItem('mdltrace.buildings')); return Array.isArray(l) ? l.map(clean) : []; } catch { return []; } };
-  return {generate, place, catOf, lowDetail, pack, library, isWindow, damage, DAMAGE_NAMES, DEFAULTS, MATS};
+  // Whatever the building generator last showed is the active set the map generator uses, so nothing has to be saved or exported twice.
+  const ACTIVE = 'mdltrace.buildings.active';
+  const active = () => { try { const l = JSON.parse(localStorage.getItem(ACTIVE)); return Array.isArray(l) ? l.map(clean) : []; } catch { return []; } };
+  const setActive = l => { try { localStorage.setItem(ACTIVE, JSON.stringify(l)); } catch {} };
+  return {generate, place, catOf, lowDetail, pack, library, active, setActive, isWindow, damage, DAMAGE_NAMES, DEFAULTS, MATS};
 })();

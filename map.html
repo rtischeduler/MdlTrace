@@ -95,7 +95,7 @@ canvas{display:block}
       <label>Show token<input id="ghShow" type="checkbox"></label>
       <label>Remember on this device<input id="ghRemember" type="checkbox"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
-      <div class="note">Uploads <code>Map/</code> and <code>Buildings/buildings.json</code> (your saved library, or an automatic set) to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
+      <div class="note">Uploads <code>Map/</code> and <code>Buildings/buildings.json</code> (the set last shown in the Building Generator, else your saved library, else an automatic set) to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
       <div class="note" id="ghState" aria-live="polite"></div>
     </section>
     <section>
@@ -1745,9 +1745,9 @@ const look = (x,z,dist,top) => {
 
 const disposeTree = obj => obj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
 
-// Saved library if there is one, otherwise an automatic set. Preview and export use the same plan.
+// The Building Generator's current set, else the saved library, otherwise an automatic set. Preview and export use the same plan.
 const buildingPlan = () => {
-  const lib = BuildGen.library();
+  const act = BuildGen.active(), lib = act.length ? act : BuildGen.library();
   const set = BuildGen.pack(lib.length ? lib : BuildGen.generate({...BuildGen.DEFAULTS, seed: world.seed}));
   return {set, placements: BuildGen.place(world.islands.flatMap(i => i.buildings), set.buildings, world.seed), saved: lib.length};
 };
@@ -2424,7 +2424,7 @@ $('send').onclick = async () => {
 };
 $('curBtn').onclick = () => { if (currentGroup) currentGroup.visible = !currentGroup.visible; };
 $('bldBtn').onclick = () => { if (buildingGroup) buildingGroup.visible = !buildingGroup.visible; };
-addEventListener('storage', e => { if (e.key === 'mdltrace.buildings') draw(); });
+addEventListener('storage', e => { if (e.key && e.key.startsWith('mdltrace.buildings')) draw(); });
 $('spawnBtn').onclick = () => { if (spawnGroup) spawnGroup.visible = !spawnGroup.visible; };
 
 build(true);

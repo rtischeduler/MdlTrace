@@ -285,6 +285,7 @@ renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, came
 
 let shown = [], selected = new Set(), groups = [], marks = [], lvl = 0;
 const draw = (list, frame = true) => {
+  BuildGen.setActive(list);
   shown = list; selected = new Set();
   root.clear(); groups = []; marks = [];
   const cols = Math.ceil(Math.sqrt(list.length)), step = Math.max(40, ...list.map(b => Math.max(b.w, b.d))) + 36;
