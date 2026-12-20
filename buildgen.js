@@ -266,7 +266,7 @@ const BuildGen = (() => {
       const rng = mulberry(o.seed * 1009 + i * 7919 + 13);
       // An automatic set always carries a power plant and a cooling tower for the map generator to place.
       const shape = o.shape !== 'auto' ? o.shape : o.count >= 6 && i < 2 ? ['powerplant', 'coolingTower'][i] : SHAPES[Math.floor(rng() * SHAPES.length)];
-      list.push(make(shape, o, rng));
+      list.push(normal(make(shape, o, rng)));
     }
     return list;
   };
@@ -338,8 +338,12 @@ const BuildGen = (() => {
   };
 
 
+  // Glass and base are always separate: anything glass is a window (its own mesh, so lights can drive it) and every other piece is concrete,
+  // because the other materials come out smooth in game. Colours are kept.
+  const split = p => { const win = isWindow(p) || p[8] === 1; const q = [...p.slice(0, 10)]; q[8] = win ? 1 : 0; q[10] = win ? 1 : 0; return q; };
+  const normal = b => b && Array.isArray(b.p) ? {...b, p: b.p.map(split)} : b;
   // Neon (material 5) is never used on buildings; strip it from designs saved before it was removed.
-  const clean = b => b && Array.isArray(b.p) ? {...b, p: b.p.filter(p => p[8] !== 5)} : b;
+  const clean = b => b && Array.isArray(b.p) ? normal({...b, p: b.p.filter(p => p[8] !== 5)}) : b;
   const pack = list => {
     const buildings = list.map(clean).map((b, i) => ({name: b.name + '_' + (i + 1), shape: shapeOf(b), cat: catOf(b), w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), isWindow(p) ? 1 : 0])}));
     let id = 2166136261;
