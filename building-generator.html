@@ -71,13 +71,12 @@ canvas{display:block}
     <section>
       <h2>Export to Roblox</h2>
       <label>Export<select id="what"><option value="shown">Buildings shown</option><option value="lib">Library</option></select></label>
-      <label>Make meshes (not unions)<input id="mesh" type="checkbox" checked></label>
-      <label>Include damage states<input id="dmg" type="checkbox" checked></label>
+      <label>Make meshes (not unions)<input id="mesh" type="checkbox"></label>
       <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
-      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from a few meshes per building (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>), far lighter than unions. The seven damage states go in <code>Buildings.Damaged1</code> to <code>Damaged7</code>. Meshes need Studio's EditableMesh enabled; without it plain parts are used.</div>
+      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from unions that keep the colors generated here (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>). There are no damage states. Tick the box above for meshes instead; those need Studio's EditableMesh enabled.</div>
       <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
-      <div class="note">Uploads <code>Buildings/buildings.json</code> with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
+      <div class="note">Uploads <code>Buildings/buildings.json</code> (original colors, unions, no damage states) with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
       <div class="note" id="state" aria-live="polite"></div>
     </section>
   </aside>
@@ -87,6 +86,7 @@ canvas{display:block}
 <script id="runtime" type="text/plain">
 local W = __DATA__
 local AssetService = game:GetService("AssetService")
+local GeometryService = game:GetService("GeometryService")
 local MATS = {Enum.Material.Concrete, Enum.Material.Glass, Enum.Material.Metal, Enum.Material.Brick, Enum.Material.SmoothPlastic, Enum.Material.Neon, Enum.Material.Slate, Enum.Material.Granite, Enum.Material.Marble, Enum.Material.DiamondPlate, Enum.Material.Limestone, Enum.Material.Pavement, Enum.Material.Sandstone}
 local band, rshift = bit32.band, bit32.rshift
 local SEG = 14
@@ -192,6 +192,7 @@ local function build(list, name, cf, parent)
 			end
 		end
 		if not made then
+			local list = {}
 			for _, p in g.prims do
 				local part = Instance.new("Part")
 				style(part, p)
@@ -208,8 +209,26 @@ local function build(list, name, cf, parent)
 				end
 				part.CFrame = cf * rel
 				part.Parent = model
-				if g == main and not model.PrimaryPart then model.PrimaryPart = part end
+				list[#list + 1] = part
 			end
+			local result = list
+			if W.union and #list > 1 then
+				local ok, res = pcall(function()
+					return GeometryService:UnionAsync(list[1], {table.unpack(list, 2)}, {CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Automatic, SmoothingAngle = 0})
+				end)
+				if ok and res and res[1] then
+					local u = res[1]
+					style(u, g.p)
+					u.UsePartColor = true
+					u.Name = partName
+					u.Parent = model
+					for _, part in list do part:Destroy() end
+					result = {u}
+				else
+					warn("Union failed for " .. name .. " " .. partName .. ": " .. tostring(res))
+				end
+			end
+			if g == main and not model.PrimaryPart and result[1] then model.PrimaryPart = result[1] end
 		end
 	end
 	model.Parent = parent
@@ -241,14 +260,14 @@ print("Buildings finished")
 return true
 </script>
 
-<script src="buildgen.js?v=6"></script>
+<script src="buildgen.js?v=7"></script>
 
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
 const $ = id => document.getElementById(id);
-const IDS = ['shape','count','seed','style','crown','win','minH','maxH','minW','maxW','what','mesh','dmg'];
+const IDS = ['shape','count','seed','style','crown','win','minH','maxH','minW','maxW','what','mesh'];
 const SAVE = 'mdltrace.bgen', LIB = 'mdltrace.buildings', MAX_LIB = 60;
 try { const s = JSON.parse(localStorage.getItem(SAVE)) || {}; for (const id of IDS) if (id in s) { if ($(id).type === 'checkbox') $(id).checked = s[id]; else $(id).value = s[id]; } } catch {}
 const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(Object.fromEntries(IDS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value])))); } catch {} };
@@ -373,8 +392,8 @@ const source = () => {
   const list = $('what').value === 'lib' ? loadLib() : (selected.size ? [...selected].map(i => shown[i]) : shown);
   if (!list.length) throw new Error('Nothing to export.');
   const row = p => { const r = [...p.slice(0, 10), BuildGen.isWindow(p) ? 1 : 0]; if (p.length > 11) r.push(p[11] || 0, p[12] || 0); return r; };
-  const dm = $('dmg').checked;
-  const data = {mesh: $('mesh').checked, states: dm ? BuildGen.DAMAGE_NAMES.length : 0, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row), s: dm ? BuildGen.DAMAGE_NAMES.map((_, i) => BuildGen.damage(b, i + 1).map(row)) : []}))};
+  const dm = false;
+  const data = {mesh: $('mesh').checked, union: !$('mesh').checked, states: dm ? BuildGen.DAMAGE_NAMES.length : 0, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row), s: dm ? BuildGen.DAMAGE_NAMES.map((_, i) => BuildGen.damage(b, i + 1).map(row)) : []}))};
   return $('runtime').textContent.trim().replace('__DATA__', () => lua(data)) + '\n';
 };
 const save = (name, text) => {
