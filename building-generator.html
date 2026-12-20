@@ -58,11 +58,6 @@ canvas{display:block}
     </section>
     <div class="row"><button id="gen" class="primary" type="button">Generate</button><button id="rand" type="button">New random</button></div>
     <section>
-      <h2>Preview damage state</h2>
-      <div class="row" id="states" style="flex-wrap:wrap"><button type="button" data-s="1">1 Light</button><button type="button" data-s="2">2 Moderate</button><button type="button" data-s="3">3 Heavy</button><button type="button" data-s="4">4 Ruined</button><button type="button" data-s="5">5 Wrecked</button><button type="button" data-s="6">6 Gutted</button><button type="button" data-s="7">7 Collapsed</button></div>
-      <div class="note">Click a state to preview it; click it again to see the intact building.</div>
-    </section>
-    <section>
       <h2>Library (used by the Map Generator)</h2>
       <div class="row"><button id="addAll" type="button">Add all shown</button><button id="addSel" type="button">Add selected</button><button id="showLib" type="button">Show library</button><button id="clearLib" type="button">Clear</button></div>
       <div id="lib"></div>
@@ -73,10 +68,10 @@ canvas{display:block}
       <label>Export<select id="what"><option value="shown">Buildings shown</option><option value="lib">Library</option></select></label>
       <label>Make meshes (not unions)<input id="mesh" type="checkbox"></label>
       <div class="row"><button id="copy" type="button">Copy script</button><button id="dlLua" type="button">Download .lua</button><button id="dlModel" type="button">Download .rbxmx</button></div>
-      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from unions that keep the colors generated here (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>). There are no damage states. Tick the box above for meshes instead; those need Studio's EditableMesh enabled.</div>
+      <div class="note">Paste the script into the Studio Command Bar (or insert the .rbxmx into ServerStorage and run <code>require(game.ServerStorage.BuildingBuilder)</code>). Each building becomes a Model in <code>Workspace.Buildings</code> built from unions that keep the colors generated here (<code>BuildingBase</code>, <code>Detail</code>, <code>Windows</code>). Tick the box above for meshes instead; those need Studio's EditableMesh enabled.</div>
       <label>GitHub token<input id="ghToken" type="password" autocomplete="off" spellcheck="false"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
-      <div class="note">Uploads <code>Buildings/buildings.json</code> (original colors, unions, no damage states) with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
+      <div class="note">Uploads <code>Buildings/buildings.json</code> (original colors, unions) with walls and windows marked separately. Exporting from the Map Generator also sends where each one goes.</div>
       <div class="note" id="state" aria-live="polite"></div>
     </section>
   </aside>
@@ -242,25 +237,15 @@ folder.Name = "Buildings"
 folder.Parent = workspace
 local count = #W.list
 local cols = math.ceil(math.sqrt(count))
-local rows = math.ceil(count / cols)
-for si = 0, W.states do
-	local sub = folder
-	if si > 0 then
-		sub = Instance.new("Folder")
-		sub.Name = "Damaged" .. si
-		sub.Parent = folder
-	end
-	for i, def in W.list do
-		local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-		build(si == 0 and def.p or def.s[si], def.n .. "_" .. i, CFrame.new(col * W.step, 0, (row + si * (rows + 1)) * W.step), sub)
-	end
-	print(string.format("State %d/%d done", si, W.states))
+for i, def in W.list do
+	local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
+	build(def.p, def.n .. "_" .. i, CFrame.new(col * W.step, 0, row * W.step), folder)
 end
 print("Buildings finished")
 return true
 </script>
 
-<script src="buildgen.js?v=7"></script>
+<script src="buildgen.js?v=8"></script>
 
 <script type="module">
 import * as THREE from 'three';
@@ -302,7 +287,7 @@ const resize = () => { const w = view.clientWidth, h = view.clientHeight; render
 new ResizeObserver(resize).observe(view);
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
-let shown = [], selected = new Set(), groups = [], marks = [], lvl = 0;
+let shown = [], selected = new Set(), groups = [], marks = [];
 const draw = (list, frame = true) => {
   BuildGen.setActive(list);
   shown = list; selected = new Set();
@@ -314,7 +299,7 @@ const draw = (list, frame = true) => {
     const g = new THREE.Group();
     g.position.set((i % cols - (cols - 1) / 2) * step, 0, (Math.floor(i / cols) - (rows - 1) / 2) * step);
     g.userData.i = i;
-    const ps = lvl ? BuildGen.damage(b, lvl) : b.p;
+    const ps = b.p;
     total += ps.length;
     for (const [k, x, y, z, sx, sy, sz, ry, m, c, , pt, rl] of ps) {
       const mesh = new THREE.Mesh(k ? cylGeo : boxGeo, material(m, c));
@@ -332,7 +317,7 @@ const draw = (list, frame = true) => {
     camera.position.set(span * 0.55 + 80, tall * 0.8 + span * 0.25, span * 0.85 + 120);
     controls.target.set(0, tall * 0.3, 0); controls.update();
   }
-  say(`${list.length} building${list.length === 1 ? '' : 's'}, ${total} parts${lvl ? ', ' + BuildGen.DAMAGE_NAMES[lvl - 1].toLowerCase() + ' damage' : ''}.`);
+  say(`${list.length} building${list.length === 1 ? '' : 's'}, ${total} parts.`);
 };
 
 const generate = () => {
@@ -392,8 +377,7 @@ const source = () => {
   const list = $('what').value === 'lib' ? loadLib() : (selected.size ? [...selected].map(i => shown[i]) : shown);
   if (!list.length) throw new Error('Nothing to export.');
   const row = p => { const r = [...p.slice(0, 10), BuildGen.isWindow(p) ? 1 : 0]; if (p.length > 11) r.push(p[11] || 0, p[12] || 0); return r; };
-  const dm = false;
-  const data = {mesh: $('mesh').checked, union: !$('mesh').checked, states: dm ? BuildGen.DAMAGE_NAMES.length : 0, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row), s: dm ? BuildGen.DAMAGE_NAMES.map((_, i) => BuildGen.damage(b, i + 1).map(row)) : []}))};
+  const data = {mesh: $('mesh').checked, union: !$('mesh').checked, step: Math.round(Math.max(...list.map(b => Math.max(b.w, b.d))) + 60), list: list.map(b => ({n: b.name, w: b.w, d: b.d, h: b.h, p: b.p.map(row)}))};
   return $('runtime').textContent.trim().replace('__DATA__', () => lua(data)) + '\n';
 };
 const save = (name, text) => {
@@ -439,11 +423,6 @@ $('send').onclick = async () => {
     say(`Sent ${list.length} designs to Buildings/buildings.json.`);
   } catch (e) { say(e.message || String(e)); }
   finally { $('send').disabled = false; }
-};
-for (const btn of document.querySelectorAll('#states button')) btn.onclick = () => {
-  const s = Number(btn.dataset.s); lvl = lvl === s ? 0 : s;
-  for (const o of document.querySelectorAll('#states button')) o.classList.toggle('on', Number(o.dataset.s) === lvl);
-  draw(shown, false);
 };
 $('gen').onclick = generate;
 $('rand').onclick = () => { $('seed').value = Math.floor(Math.random() * 1000000); generate(); };
