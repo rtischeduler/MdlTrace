@@ -91,7 +91,7 @@ canvas{display:block}
       <h2>Minimap</h2>
       <canvas id="miniView" width="256" height="256" style="width:100%;max-width:256px;aspect-ratio:1;border-radius:8px;background:#0b2a3d"></canvas>
       <div class="row"><button id="miniMake" type="button">Make minimap</button><button id="miniSend" class="primary" type="button">Export minimap to KO-Rescript</button></div>
-      <div class="note">Smooth 1024 px PNG of the current map, uploaded to <code>Map/minimap.png</code> with the GitHub token below.</div>
+      <div class="note">Smooth 1536 px PNG with streets, lots and buildings of the current map, uploaded to <code>Map/minimap.png</code> with the GitHub token below.</div>
     </section>
     <section>
       <h2>Export to KO-Rescript</h2>
@@ -2499,10 +2499,37 @@ const miniCanvas = (size = 1024) => {
   const oc = out.getContext('2d');
   oc.imageSmoothingEnabled = true; oc.imageSmoothingQuality = 'high';
   oc.drawImage(small,0,0,size,size);
+  // Cities: base slab, paving, sidewalks, roads, lane lines, parks and lots, then a darker block for each building.
+  const k = size/S, px = v => (v/S+0.5)*size, hex = n => '#'+n.toString(16).padStart(6,'0');
+  oc.imageSmoothingEnabled = true;
+  for (const kind of [9,4,3,1,2,5,6,7,8]) for (const c of world.cities) {
+    oc.save();
+    oc.translate(px(c.x),px(c.z));
+    oc.rotate(-c.angle);
+    oc.fillStyle = hex(PART_COLORS[kind-1]);
+    for (const [pk,u,v,w,d,,,rot = 0,wedge] of c.parts) {
+      if (pk !== kind) continue;
+      oc.save();
+      oc.translate(u*k,v*k);
+      oc.rotate(-rot);
+      if (wedge) { oc.beginPath(); oc.moveTo(-w*k/2,d*k/2); oc.lineTo(w*k/2,d*k/2); oc.lineTo(-w*k/2,-d*k/2); oc.fill(); }
+      else oc.fillRect(-w*k/2,-d*k/2,Math.max(0.8,w*k),Math.max(0.8,d*k));
+      oc.restore();
+    }
+    oc.restore();
+  }
+  oc.fillStyle = 'rgba(58,62,72,0.92)';
+  for (const isl of world.islands) for (const [x,,z,w,d,angle] of isl.buildings) {
+    oc.save();
+    oc.translate(px(x),px(z));
+    oc.rotate(-angle);
+    oc.fillRect(-w*k*0.36,-d*k*0.36,Math.max(1,w*k*0.72),Math.max(1,d*k*0.72));
+    oc.restore();
+  }
   return out;
 };
 const miniMake = () => {
-  const full = miniCanvas(1024), view = $('miniView');
+  const full = miniCanvas(1536), view = $('miniView');
   view.getContext('2d').drawImage(full,0,0,view.width,view.height);
   return full;
 };
