@@ -52,7 +52,6 @@ canvas{display:block}
       <label>Seed<input id="seed" type="number" value="1337"></label>
       <label>Map width (studs)<select id="size"><option>4096</option><option>5120</option><option>6144</option><option>7168</option><option selected>8192</option><option>12288</option><option>16384</option></select></label>
       <label>Ocean depth<input id="depth" type="number" value="96" min="64" max="240" step="4"></label>
-      <label>Antarctica edge width (0 = none)<input id="iceWidth" type="number" value="400" min="0" max="1500" step="50"></label>
       <label>Islands<input id="islands" type="number" value="14" min="1" max="60"></label>
       <label>Smallest radius<input id="minR" type="number" value="160" min="80" max="2000" step="20"></label>
       <label>Largest radius<input id="maxR" type="number" value="1100" min="100" max="3000" step="50"></label>
@@ -367,7 +366,7 @@ const MapCore = (() => {
   const generate = cfg => {
     const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
     const S = cfg.size, half = S / 2, D = cfg.depth;
-    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), volcanoes: [], lava: [], trenches: [], reefs: [], caves: [], ice: cfg.layout === "kaiju" ? 0 : Math.min(cfg.iceWidth, S * 0.12), currents: [], trees: [], cities: [], mats: cfg.mats };
+    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), volcanoes: [], lava: [], trenches: [], reefs: [], caves: [], ice: 0, currents: [], trees: [], cities: [], mats: cfg.mats };
     const kaiju = cfg.layout === "kaiju";
     const radii = [];
     for (let i = 0; i < (kaiju ? 0 : cfg.islands); i++) radii.push(r() < 0.22 ? 90 + r() * 80 : cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
@@ -407,6 +406,7 @@ const MapCore = (() => {
       const range = { tropical: [30, 90], forest: [50, 120], rocky: [90, 200], volcanic: [170, 300], snowy: [130, 260], desert: [30, 100] }[isl.type];
       isl.peak = between(range[0], range[1]) * Math.min(1, 0.35 + isl.r / 900);
       isl.city = city ? 1 : 0;
+      isl.cover = city ? 0.45 + r() * 0.55 : 0;
     });
     if (kaiju) addKaiju(world, r, cfg.edits || {}); else addShapes(world);
     addVolcanoes(world, cfg.volcanoes || []);
@@ -422,6 +422,10 @@ const MapCore = (() => {
         plans.push([i, r, planCity(world, r, i, peaks, want), want]);
       });
       addVolcanoes(world, peaks);
+      world.islands.forEach((isl, i) => {
+        const plan = plans.find(p => p[0] === i);
+        addWilds(world, own(i + 500), i, plan ? plan[2] : []);
+      });
       for (const [i, r, zones, want] of plans) fillCities(world, r, i, zones, want);
     } else {
       KAIJU.forEach((k, i) => {
@@ -595,6 +599,22 @@ const MapCore = (() => {
       }
     }
   };
+  // Free land: ridges of mountains and rolling hills away from the cities, so islands are not all city.
+  const addWilds = (world, r, index, zones) => {
+    const isl = world.islands[index], R = isl.r, scale = Math.min(1, 0.45 + R / 1800);
+    if (isl.type === "volcanic") return;
+    const free = isl.city ? 1.2 - (isl.cover || 1) : 1;
+    const count = Math.max(isl.city ? 0 : 1, Math.min(7, Math.round(R / 230 * free)));
+    for (let k = 0, tries = 0; k < count && tries < 60; tries++) {
+      const a = r() * Math.PI * 2, d = (0.12 + r() * 0.55) * R, cx = isl.x + Math.cos(a) * d, cz = isl.z + Math.sin(a) * d;
+      const dir = r() * Math.PI, len = R * (0.14 + r() * 0.26), w = R * (0.08 + r() * 0.12);
+      if (zones.some(zone => Math.hypot(cx - zone.x, cz - zone.z) < zone.r * 1.3 + w + len * 0.5)) continue;
+      const mountain = isl.type !== "desert" && r() < 0.4;
+      const top = mountain ? (150 + r() * 230) * scale : (40 + r() * 70) * (0.6 + 0.4 * scale);
+      world.ridges.push([index + 1, round(cx - Math.cos(dir) * len), round(cz - Math.sin(dir) * len), round(cx + Math.cos(dir) * len), round(cz + Math.sin(dir) * len), round(w), round(top)]);
+      k++;
+    }
+  };
   const planCity = (world, r, index, peaks, count) => {
     const isl = world.islands[index], R = isl.r, S = world.size, roll = r() * Math.PI * 2, turn = isl.axis !== undefined ? isl.axis : roll;
     const at = (a, d) => [round(isl.x + Math.cos(a) * d * R), round(isl.z + Math.sin(a) * d * R)];
@@ -610,7 +630,7 @@ const MapCore = (() => {
       mountain(mx, mz, 0.24);
       for (const side of [-1, 1]) ridge(at(turn + Math.PI + side * 0.8, 0.5), at(turn + Math.PI + side * 1.5, 0.55), 0.17, (60 + r() * 70) * scale);
       const [x, z] = at(turn, 0.18);
-      return [{ x, z, r: 0.55 * R }];
+      return [{ x, z, r: 0.55 * R * (isl.cover || 1) }];
     }
     mountain(isl.x, isl.z, 0.21);
     const dist = count === 2 ? 0.48 : 0.52, rad = count === 2 ? 0.38 : count === 3 ? 0.33 : 0.29;
@@ -618,7 +638,7 @@ const MapCore = (() => {
     for (let k = 0; k < count; k++) {
       const a = turn + k * Math.PI * 2 / count, gap = a + Math.PI / count;
       const [x, z] = at(a, dist + (r() - 0.5) * 0.06);
-      zones.push({ x, z, r: rad * R * (0.88 + r() * 0.12) });
+      zones.push({ x, z, r: rad * R * (0.88 + r() * 0.12) * (isl.cover || 1) });
       ridge(at(gap, 0.24), at(gap, 0.66), 0.13, (65 + r() * 85) * scale);
     }
     return zones;
@@ -1039,8 +1059,9 @@ const MapCore = (() => {
       if (slope > 1.15) return M.cliff;
       if (s.type === "desert") return n > 0.08 ? M.desert : M.beach;
       if (s.type === "rocky") return h > s.peak * 0.6 || n > 0.12 ? M.cliff : n < -0.12 ? M.dirt : M.grass;
+      if (h > 14 && N.fbm(x / 55 + 19, z / 55 + 7) > 0.17) return M.cliff;
       if (s.type === "forest") return n > -0.06 ? M.forest : M.dirt;
-      return n > 0.07 ? M.forest : M.grass;
+      return n > 0.0 ? M.forest : M.grass;
     };
     return { column, material, noise: N };
   };
@@ -1388,11 +1409,12 @@ local function material(x, z, h, slope, island, paved, brush)
 		if n < -0.12 then return Mat.dirt end
 		return Mat.grass
 	end
+	if h > 14 and fbm(x / 55 + 19, z / 55 + 7) > 0.17 then return Mat.cliff end
 	if s.type == "forest" then
 		if n > -0.06 then return Mat.forest end
 		return Mat.dirt
 	end
-	if n > 0.07 then return Mat.forest end
+	if n > 0.0 then return Mat.forest end
 	return Mat.grass
 end
 
@@ -1680,7 +1702,7 @@ const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Brick:'#b0605a',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
-const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','maxCities','biome','trenches','trenchDepth','caves','reefs','tunnels','iceWidth','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
+const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','maxCities','biome','trenches','trenchDepth','caves','reefs','tunnels','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 if (saved.treeHeight === '16') delete saved.treeHeight;
@@ -1703,7 +1725,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),maxCities:Math.floor(num('maxCities',1,4)),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,iceWidth:num('iceWidth',0,1500),currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),maxCities:Math.floor(num('maxCities',1,4)),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
