@@ -396,12 +396,14 @@ const BuildGen = (() => {
     return out;
   };
 
+  // Neon (material 5) is never used on buildings; strip it from designs saved before it was removed.
+  const clean = b => b && Array.isArray(b.p) ? {...b, p: b.p.filter(p => p[8] !== 5)} : b;
   const pack = list => {
-    const buildings = list.map((b, i) => ({name: b.name + '_' + (i + 1), shape: shapeOf(b), cat: catOf(b), w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), isWindow(p) ? 1 : 0]), damaged: DAMAGE_NAMES.map((_, i) => damage(b, i + 1))}));
+    const buildings = list.map(clean).map((b, i) => ({name: b.name + '_' + (i + 1), shape: shapeOf(b), cat: catOf(b), w: b.w, d: b.d, h: b.h, p: b.p.map(p => [...p.slice(0, 10), isWindow(p) ? 1 : 0]), damaged: DAMAGE_NAMES.map((_, i) => damage(b, i + 1))}));
     let id = 2166136261;
     for (const c of JSON.stringify(buildings)) id = Math.imul(id ^ c.charCodeAt(0), 16777619) >>> 0;
     return {version: 1, id: id.toString(16), materials: MATS, fields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window'], damagedFields: ['cylinder','x','y','z','sx','sy','sz','yaw','material','rgb','window','pitch','roll'], states: DAMAGE_NAMES, buildings};
   };
-  const library = () => { try { const l = JSON.parse(localStorage.getItem('mdltrace.buildings')); return Array.isArray(l) ? l : []; } catch { return []; } };
+  const library = () => { try { const l = JSON.parse(localStorage.getItem('mdltrace.buildings')); return Array.isArray(l) ? l.map(clean) : []; } catch { return []; } };
   return {generate, place, catOf, lowDetail, pack, library, isWindow, damage, DAMAGE_NAMES, DEFAULTS, MATS};
 })();
