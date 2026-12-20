@@ -102,11 +102,8 @@ const BuildGen = (() => {
       [[0.92, 2.2], [0.72, 2.4], [0.48, 2.6], [0.2, 3]].forEach(([f, h], i) => { out.push(cyl(x, cy + h / 2, z, w * f, h, i < 3 ? [1, pal.glass, 1] : pal.trim)); cy += h; });
       out.push(cyl(x, cy + 5, z, 1, 10, anten));
     } else {
-      if (round) out.push(cyl(x, y + 0.5, z, w + 1.4, 1, [5, pal.accent]), cyl(x, y + 6, z, w * 0.5, 10, [1, pal.glass, 1]));
-      else {
-        for (const [sx, sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]) out.push(box(x + sx * w / 2, y + 5, z + sz * d / 2, 1.2, 10, 1.2, [5, pal.accent]));
-        out.push(box(x, y + 10.4, z, w + 1.4, 0.8, d + 1.4, [5, pal.accent]));
-      }
+      out.push(solid(round, x, y + 0.6, z, w + 1, d + 1, 1.2, pal.trim));
+      out.push(solid(round, x, y + 3.2, z, w * 0.5, d * 0.5, 4, pal.base));
     }
   };
 
