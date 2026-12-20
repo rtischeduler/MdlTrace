@@ -901,13 +901,16 @@ const MapCore = (() => {
     const N = noise(world.seed), D = world.depth;
     const coral = (x, z) => sm((N.fbm(x / 520 + 91, z / 520 + 37) - 0.04) / 0.12);
     const seabed = (x, z, base) => {
-      const dunes = N.fbm(x / 260 + 3, z / 260 + 9) * 22;
-      const ridge = Math.pow(1 - Math.abs(N.vn(x / 420 + 5, z / 420 + 1) * 2 - 1), 3) * 24;
-      const mound = Math.max(0, N.vn(x / 130 + 40, z / 130 + 12) - 0.66) / 0.34 * 34;
-      let y = base + dunes + ridge + mound + N.fbm(x / 28, z / 28) * 8;
+      const dunes = N.fbm(x / 300 + 3, z / 300 + 9) * 24;
+      const ridge = Math.pow(1 - Math.abs(N.vn(x / 460 + 5, z / 460 + 1) * 2 - 1), 3) * 16;
+      // Broad rounded underwater hills, never narrow spikes.
+      const hill = sm(Math.max(0, N.vn(x / 210 + 40, z / 210 + 12) - 0.48) / 0.52) * 32;
+      const roll = N.fbm(x / 75 + 7, z / 75 + 2) * 8;
+      let y = base + dunes + ridge + hill + roll + N.fbm(x / 26, z / 26) * 2.5;
       const patch = coral(x, z);
-      if (patch > 0) y += patch * (4 + Math.max(0, N.vn(x / 18 + 3, z / 18 + 8) - 0.45) / 0.55 * 22);
-      return Math.min(y, Math.max(-34, -D * 0.35));
+      if (patch > 0) y += patch * (3 + (N.fbm(x / 48 + 3, z / 48 + 8) + 0.5) * 8);
+      const cap = Math.max(-34, -D * 0.35) - 12;
+      return y > cap ? cap + 12 * Math.tanh((y - cap) / 12) : y;
     };
     const column = (x, z) => {
       const flat = -D + N.fbm(x / 700, z / 700) * 30, base = seabed(x, z, flat);
@@ -930,8 +933,12 @@ const MapCore = (() => {
         const scale = s.r * 0.45;
         const q = reach(s, dx, dz) / (1 + N.fbm(x / scale + i * 17.3, z / scale) * 0.5 + N.fbm(x / (scale * 0.22) + 5.5, z / (scale * 0.22) + i * 3.1) * 0.24);
         let y;
-        if (q >= 1.5) continue;
-        if (q >= 1) y = base * sm((q - 1) / 0.5);
+        if (q >= 1.75) continue;
+        if (q >= 1) {
+          // Long underwater slope: a gentle shelf off the beach that deepens gradually into the seabed.
+          const t = (q - 1) / 0.75;
+          y = base * sm(Math.pow(t, 0.8)) + N.fbm(x / 70 + i * 5.1, z / 70) * 7 * Math.sin(Math.PI * Math.min(1, t));
+        }
         else if (s.type === "snowy") {
           const m = Math.max(0, (0.93 - q) / 0.93);
           y = 22 * sm((1 - q) / 0.04) + s.peak * sm(m * 1.6) * (0.5 + (N.fbm(x / 200, z / 200) + 0.5)) + N.fbm(x / 45, z / 45) * 9 * Math.min(1, m * 8);
@@ -944,7 +951,7 @@ const MapCore = (() => {
           y = 6 + s.peak * shape * (0.55 + (N.fbm(x / 240, z / 240) + 0.5) * 0.9) + N.fbm(x / 60, z / 60) * 10 * Math.min(1, m * 4);
           if (s.type === "volcanic" && q < 0.14) y -= s.peak * 0.35 * sm(1 - q / 0.14);
         }
-        if (q < 1.5 && y > h) { h = y; island = i; }
+        if (q < 1.75 && y > h) { h = y; island = i; }
       }
       for (const [owner, ax, az, bx, bz, w, top] of world.ridges) {
         if (island !== owner - 1 || h < 2) continue;
@@ -1186,13 +1193,16 @@ local function coral(x, z)
 end
 
 local function seabed(x, z, base)
-	local dunes = fbm(x / 260 + 3, z / 260 + 9) * 22
-	local ridge = (1 - abs(vn(x / 420 + 5, z / 420 + 1) * 2 - 1)) ^ 3 * 24
-	local mound = max(0, vn(x / 130 + 40, z / 130 + 12) - 0.66) / 0.34 * 34
-	local y = base + dunes + ridge + mound + fbm(x / 28, z / 28) * 8
+	local dunes = fbm(x / 300 + 3, z / 300 + 9) * 24
+	local ridge = (1 - abs(vn(x / 460 + 5, z / 460 + 1) * 2 - 1)) ^ 3 * 16
+	local hill = sm(max(0, vn(x / 210 + 40, z / 210 + 12) - 0.48) / 0.52) * 32
+	local roll = fbm(x / 75 + 7, z / 75 + 2) * 8
+	local y = base + dunes + ridge + hill + roll + fbm(x / 26, z / 26) * 2.5
 	local patch = coral(x, z)
-	if patch > 0 then y += patch * (4 + max(0, vn(x / 18 + 3, z / 18 + 8) - 0.45) / 0.55 * 22) end
-	return min(y, max(-34, -D * 0.35))
+	if patch > 0 then y += patch * (3 + (fbm(x / 48 + 3, z / 48 + 8) + 0.5) * 8) end
+	local cap = max(-34, -D * 0.35) - 12
+	if y > cap then y = cap + 12 * math.tanh((y - cap) / 12) end
+	return y
 end
 
 local function column(x, z)
@@ -1218,10 +1228,11 @@ local function column(x, z)
 		if dx > lim or dx < -lim or dz > lim or dz < -lim then continue end
 		local scale = s.r * 0.45
 		local q = reach(s, dx, dz) / (1 + fbm(x / scale + (i - 1) * 17.3, z / scale) * 0.5 + fbm(x / (scale * 0.22) + 5.5, z / (scale * 0.22) + (i - 1) * 3.1) * 0.24)
-		if q >= 1.5 then continue end
+		if q >= 1.75 then continue end
 		local y
 		if q >= 1 then
-			y = base * sm((q - 1) / 0.5)
+			local t = (q - 1) / 0.75
+			y = base * sm(t ^ 0.8) + fbm(x / 70 + (i - 1) * 5.1, z / 70) * 7 * math.sin(math.pi * min(1, t))
 		elseif s.type == "snowy" then
 			local m = max(0, (0.93 - q) / 0.93)
 			y = 22 * sm((1 - q) / 0.04) + s.peak * sm(m * 1.6) * (0.5 + (fbm(x / 200, z / 200) + 0.5)) + fbm(x / 45, z / 45) * 9 * min(1, m * 8)
