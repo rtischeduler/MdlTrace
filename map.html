@@ -1058,7 +1058,7 @@ const MapCore = (() => {
     for (const c of world.cities) {
       const isl = world.islands[c.island - 1];
       const put = (u, v, top) => [round(c.x + u * c.cos + v * c.sin), round(CITY_Y + top), round(c.z - u * c.sin + v * c.cos)];
-      for (const [k, u, v, w, d, , hi, rot = 0] of c.parts) if (k >= 6 && k <= 8) isl.buildings.push([...put(u, v, hi + 0.5), round(w), round(d), c.angle + rot]);
+      for (const [k, u, v, w, d, , hi, rot = 0] of c.parts) if (k >= 6 && k <= 8) { const at = put(u, v, hi + 0.5); isl.buildings.push([...at, round(w), round(d), c.angle + rot, Math.round(Math.min(1.5, Math.hypot(at[0] - isl.x, at[2] - isl.z) / isl.r) * 100) / 100, c.island]); } // [x, y, z, w, d, angle, distance from the island centre as a share of its radius, island]
       for (let i = 0; c.spots && i < c.spots.length && isl.spawns.length < Math.max(2, Math.min(limit, 4)); i += Math.max(1, Math.floor(c.spots.length / 4))) isl.spawns.push(put(...c.spots[i], 2.5));
       for (let i = 0; i < c.roadU.length && !isl.noSpawn && isl.spawns.length < Math.max(2, Math.min(limit, 4)); i++) isl.spawns.push(put(c.roadU[i], c.hz - ROAD / 2, 2.5));
     }
@@ -1624,6 +1624,7 @@ local function buildObjects()
 				local part = marker(lots, "Building" .. n, CFrame.new(p[1], p[2], p[3]) * CFrame.Angles(0, p[6], 0), Vector3.new(p[4], 1, p[5]))
 				part:SetAttribute("Width", p[4])
 				part:SetAttribute("Depth", p[5])
+				if p[7] then part:SetAttribute("Edge", p[7]) end
 			end
 		end
 	end
@@ -1659,7 +1660,7 @@ end
 print("Map finished")
 return true
 </script>
-<script src="buildgen.js?v=5"></script>
+<script src="buildgen.js?v=6"></script>
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
