@@ -27,11 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install search library
+        run: pip install --quiet ddgs==9.16.1
+
       - name: Find images
         env:
           QUERY: ${{ inputs.query }}
           LIMIT: ${{ inputs.limit }}
-          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
         run: python3 .github/scripts/image_search.py
 
       - name: Save to repository

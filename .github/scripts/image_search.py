@@ -62,20 +62,23 @@ def openverse(query):
         }
 
 
-def google(query):
-    """Google Images results through serper.dev (needs SERPER_API_KEY)."""
-    req = urllib.request.Request(
-        "https://google.serper.dev/images",
-        data=json.dumps({"q": query, "num": 40}).encode(),
-        headers={"X-API-KEY": os.environ["SERPER_API_KEY"],
-                 "Content-Type": "application/json", "User-Agent": AGENT})
-    with urllib.request.urlopen(req, timeout=30) as res:
-        data = json.load(res)
-    for item in data.get("images", []):
+def duckduckgo(query):
+    """Web-wide image search, no key needed (unofficial, via the ddgs library)."""
+    from ddgs import DDGS
+
+    for attempt in range(3):
+        try:
+            results = DDGS().images(query, max_results=100)
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(10 * (attempt + 1))
+    for item in results:
         yield {
-            "url": item["imageUrl"],
-            "key": item["imageUrl"],
-            "page": item.get("link") or item["imageUrl"],
+            "url": item["image"],
+            "key": item["image"],
+            "page": item.get("url") or item["image"],
             "author": item.get("source") or "",
             "license": "license unknown",
         }
@@ -92,18 +95,15 @@ def extension(data):
 
 
 def candidates(query):
-    """Google first; otherwise alternate between the two free sources."""
-    if os.environ.get("SERPER_API_KEY"):
-        try:
-            results = list(google(query))
-            if results:
-                yield from results
-                return
-            print("::warning::Google search returned nothing, using free sources.")
-        except Exception as err:
-            print(f"::warning::Google search failed, using free sources: {err}")
-    else:
-        print("::warning::No SERPER_API_KEY secret, so only free sources are searched.")
+    """Web search first; if it fails, alternate between Openverse and Commons."""
+    try:
+        results = list(duckduckgo(query))
+        if results:
+            yield from results
+            return
+        print("::warning::Web search returned nothing, using backup sources.")
+    except Exception as err:
+        print(f"::warning::Web search failed, using backup sources: {err}")
     lists = []
     for source in (openverse, commons):
         try:
