@@ -106,7 +106,11 @@ def duckduckgo(query):
         raise errors[-1]
     matches = relevant(query, found.values())
     print(f"::notice::{len(matches)} of {len(found)} web results matched your words")
+    if errors:
+        print(f"::warning::{len(errors)} search requests failed, last: {errors[-1]}")
     if found and not matches:
+        titles = " | ".join(i.get("title", "")[:40] for i in list(found.values())[:10])
+        print(f"::warning::The search engine returned: {titles}")
         sys.exit("::error::No result matched your words. Try different wording.")
     for item in matches:
         yield {
