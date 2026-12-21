@@ -107,18 +107,69 @@ const BuildGen = (() => {
     }
   };
 
-  const NAMES = {block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin', warehouse:'Warehouse', mall:'Mall', lowrise:'Lowrise', slab:'Slab', factory:'Factory', courtyard:'Courtyard', campus:'Campus', depot:'Depot', terraced:'Terraced', coolingTower:'CoolingTower', powerplant:'PowerPlant', tanks:'TankFarm', parking:'Parking', hospital:'Hospital'};
+  // Kaiju Universe style: plain light blocks, window bands or grids, round tower clusters, flat roofs.
+  const KU = {gridTower:'tall', bandTower:'tall', roundCluster:'tall', gridSlab:'tall', stepTower:'tall', midRise:'mid'};
+  const KU_WALLS = [[232,234,236], [232,234,236], [205,208,212], [168,170,174], [92,96,104], [204,184,150], [150,104,82]];
+  const KU_GLASS = [rgb(52,68,86), rgb(70,104,124), rgb(92,150,160), rgb(140,190,180)];
+  const kuPal = r => { const w = rgb(...choose(r, KU_WALLS)); return {wall:[0, w], trim:[0, shade(w, 0.86)], base:[0, shade(w, 0.68)], glass:choose(r, KU_GLASS)}; };
+
+  const roof = (x, y, z, w, d, pal, rng, out) => {
+    for (const s of [-1, 1]) out.push(box(x, y + 1, z + s * (d / 2 - 0.5), w, 2, 1, pal.trim), box(x + s * (w / 2 - 0.5), y + 1, z, 1, 2, d - 2, pal.trim));
+    const n = 1 + Math.floor(rng() * 3);
+    for (let i = 0; i < n; i++) { const h = 3 + rng() * 4; out.push(box(x + (i - (n - 1) / 2) * w * 0.26, y + h / 2, z + (rng() - 0.5) * d * 0.3, w * 0.18, h, d * 0.25, pal.base)); }
+  };
+  // A rectangular section with one glass band per floor; piers on top turn the bands into a window grid.
+  const slabBlock = (x, y0, z, w, d, h, grid, pal, out) => {
+    const floors = Math.max(2, Math.min(18, Math.round(h / 8))), fh = h / floors;
+    out.push(box(x, y0 + h / 2, z, w, h, d, pal.wall));
+    for (let i = 0; i < floors; i++) out.push(box(x, y0 + fh * (i + 0.55), z, w + 0.4, fh * 0.5, d + 0.4, [1, pal.glass, 1]));
+    const piers = (len, put) => { const n = grid ? Math.max(2, Math.min(9, Math.round(len / 8))) : 1; for (let i = 0; i <= n; i++) put(-len / 2 + len * i / n); };
+    piers(w, u => { for (const s of [-1, 1]) out.push(box(x + u, y0 + h / 2, z + s * d / 2, 1.8, h, 0.9, pal.wall)); });
+    piers(d, v => { for (const s of [-1, 1]) out.push(box(x + s * w / 2, y0 + h / 2, z + v, 0.9, h, 1.8, pal.wall)); });
+    out.push(box(x, y0 + h + 0.6, z, w + 1, 1.2, d + 1, pal.trim));
+    return y0 + h + 1.2;
+  };
+  const roundTower = (x, z, dia, h, pal, out) => {
+    const floors = Math.max(3, Math.min(20, Math.round(h / 8))), fh = h / floors;
+    out.push(cyl(x, h / 2, z, dia, h, pal.wall));
+    for (let i = 0; i < floors; i++) out.push(cyl(x, fh * (i + 0.55), z, dia + 0.5, fh * 0.5, [1, pal.glass, 1]));
+    out.push(cyl(x, h + 1, z, dia + 1.4, 2, pal.trim), cyl(x, h + 4, z, dia * 0.6, 4, pal.wall));
+  };
+  const kuBuild = (shape, H, W, D, pal, rng, out) => {
+    const top = (y, w, d, x = 0) => roof(x, y, 0, w, d, pal, rng, out);
+    if (shape === 'roundCluster') {
+      const dia = W * 0.55;
+      [[0, 0, 1], [-1, 0.25, 0.72], [1, 0.15, 0.84], [0.1, 1, 0.55]].slice(0, 3 + Math.floor(rng() * 2))
+        .forEach(([x, z, f]) => roundTower(x * dia * 1.15, z * dia * 1.15, dia * (0.8 + f * 0.2), H * f, pal, out));
+      out.push(box(0, 4, dia * 0.45, dia * 3.2, 8, dia * 2.4, pal.base));
+    } else if (shape === 'gridSlab') {
+      const w = W * 2, d = W * 0.6;
+      top(slabBlock(0, 0, 0, w, d, H * 0.6, true, pal, out), w, d);
+    } else if (shape === 'stepTower') {
+      let y = 0, w = W, d = D;
+      for (const f of [0.5, 0.3, 0.2]) { y = slabBlock(0, y, 0, w, d, H * f, false, pal, out); if (f === 0.2) top(y, w, d); w *= 0.76; d *= 0.76; }
+    } else if (shape === 'midRise') {
+      const h = Math.max(28, H * 0.3), w = W * 1.2;
+      top(slabBlock(0, 0, 0, w, D, h, true, pal, out), w, D);
+      top(slabBlock(w * 0.8, 0, 0, w * 0.4, D * 0.8, h * 0.6, false, pal, out), w * 0.4, D * 0.8, w * 0.8);
+    } else {
+      out.push(box(0, 5, 0, W * 1.35, 10, D * 1.35, pal.base));
+      top(slabBlock(0, 10, 0, W, D, H - 10, shape === 'gridTower', pal, out), W, D);
+    }
+  };
+
+  const NAMES = {gridTower:'GridTower', bandTower:'BandTower', roundCluster:'RoundCluster', gridSlab:'GridSlab', stepTower:'StepTower', midRise:'MidRise', block:'Block', cylinder:'Cylinder', stepped:'Stepped', roundStepped:'RoundStepped', podium:'Podium', twin:'Twin', warehouse:'Warehouse', mall:'Mall', lowrise:'Lowrise', slab:'Slab', factory:'Factory', courtyard:'Courtyard', campus:'Campus', depot:'Depot', terraced:'Terraced', coolingTower:'CoolingTower', powerplant:'PowerPlant', tanks:'TankFarm', parking:'Parking', hospital:'Hospital'};
   // Zoning class: tall towers favour the centre, industry the coast, plants are placed by hand on the shore.
-  const CATS = {block:'tall', cylinder:'tall', stepped:'tall', roundStepped:'tall', podium:'tall', twin:'tall', slab:'tall', warehouse:'ind', factory:'ind', depot:'ind', tanks:'ind', mall:'mid', lowrise:'mid', courtyard:'mid', campus:'mid', terraced:'mid', hospital:'mid', parking:'mid', coolingTower:'plant', powerplant:'plant'};
+  const CATS = {...KU, block:'tall', cylinder:'tall', stepped:'tall', roundStepped:'tall', podium:'tall', twin:'tall', slab:'tall', warehouse:'ind', factory:'ind', depot:'ind', tanks:'ind', mall:'mid', lowrise:'mid', courtyard:'mid', campus:'mid', terraced:'mid', hospital:'mid', parking:'mid', coolingTower:'plant', powerplant:'plant'};
   const shapeOf = b => b.shape || Object.keys(NAMES).find(k => (b.name || '').startsWith(NAMES[k]));
   const catOf = b => b.cat || CATS[shapeOf(b)] || 'mid';
-  const SHAPES = ['block','block','cylinder','cylinder','stepped','roundStepped','podium','twin','warehouse','mall','lowrise','lowrise','slab','slab','factory','courtyard','campus','depot','terraced','hospital','parking','tanks','coolingTower','powerplant'];
+  const SHAPES = ['gridTower','gridTower','gridTower','bandTower','bandTower','roundCluster','roundCluster','gridSlab','gridSlab','stepTower','midRise','midRise','midRise','warehouse','tanks'];
 
   const make = (shape, o, rng) => {
     const pick = a => a[Math.floor(rng() * a.length)];
     const heavy = shape === 'warehouse' || shape === 'factory' || shape === 'depot' || shape === 'tanks' || shape === 'powerplant';
     const styleKey = shape === 'coolingTower' ? pick(['concrete', 'white', 'white', 'limestone']) : o.style === 'mixed' ? pick(heavy ? HEAVY : MIXED) : o.style;
-    const pal = PALS[styleKey](rng);
+    const pal = KU[shape] && o.style === 'mixed' ? kuPal(rng) : PALS[styleKey](rng);
     const win = o.win === 'auto' ? pal.win : o.win;
     const H = o.minH + rng() * (o.maxH - o.minH), W = o.minW + rng() * (o.maxW - o.minW);
     const kind = o.crown === 'auto' ? pick(['flat', 'spire', 'crown', 'dome']) : o.crown;
@@ -126,7 +177,9 @@ const BuildGen = (() => {
     const D = W * (0.75 + rng() * 0.5);
     const lowest = Math.max(60, H);
     const flat = (a, b) => a + rng() * (b - a);
-    if (shape === 'coolingTower') {
+    if (KU[shape]) {
+      kuBuild(shape, H, W, D, pal, rng, out);
+    } else if (shape === 'coolingTower') {
       const D = W * 0.85, n = 1 + Math.floor(rng() * 3), gap = D * 1.1;
       for (let i = 0; i < n; i++) coolingTower((i - (n - 1) / 2) * gap, 0, D, pal, out);
       out.push(box(0, 3, D * 0.52 + 4.5, gap * n * 0.6, 6, 7, pal.base), box(0, 6.5, D * 0.52 + 4.5, gap * n * 0.6 + 1, 1, 8, pal.trim));
