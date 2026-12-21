@@ -3,6 +3,8 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -13,8 +15,15 @@ AGENT = "MdlTrace-ImageSearch/1.0 (https://github.com/rtischeduler/MdlTrace)"
 
 def fetch(url, cap=MAX_BYTES):
     req = urllib.request.Request(url, headers={"User-Agent": AGENT})
-    with urllib.request.urlopen(req, timeout=30) as res:
-        data = res.read(cap + 1)
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                data = res.read(cap + 1)
+            break
+        except urllib.error.HTTPError as err:
+            if err.code != 429 or attempt == 2:
+                raise
+            time.sleep(10 * (attempt + 1))
     if len(data) > cap:
         raise ValueError("file too large")
     return data
@@ -105,12 +114,13 @@ def main():
         if f"<{item['page']}>" in old or any(f"<{item['page']}>" in l for l in lines):
             continue
         try:
+            time.sleep(1)  # stay within the image hosts' rate limits
             data = fetch(item["url"])
             ext = extension(data)
             if not ext:
                 continue
         except Exception as err:
-            print(f"Skipped {item['url']}: {err}")
+            print(f"::warning::Skipped {item['url']}: {err}")
             continue
         number += 1
         name = f"{number:03d}.{ext}"
@@ -122,6 +132,7 @@ def main():
     if not lines:
         if not os.listdir(folder):
             os.rmdir(folder)
+        print("::error::No new images saved. See the warnings on this run.")
         sys.exit("No new images found. Try simpler or different words.")
 
     with open(credits, "a", encoding="utf-8") as f:
@@ -130,7 +141,7 @@ def main():
         f.writelines(lines)
 
     message = f"Saved {len(lines)} of {limit} requested images to {folder}"
-    print(message)
+    print(f"::notice::{message}")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as f:
             f.write(message + "\n")
