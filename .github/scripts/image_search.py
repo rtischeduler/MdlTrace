@@ -63,7 +63,10 @@ def openverse(query):
 
 
 # Platform names match logos and unrelated pages, so they never count on their own.
-GENERIC = {"roblox", "minecraft", "fortnite", "game", "the", "of", "a", "in", "and"}
+PLATFORMS = {"roblox", "minecraft", "fortnite"}
+# Filler words are searched for, but a result does not have to mention them.
+GENERIC = PLATFORMS | {"game", "the", "of", "a", "in", "and", "new", "update", "trying",
+                       "picture", "pictures", "image", "images"}
 
 
 def relevant(query, results):
@@ -92,7 +95,9 @@ def duckduckgo(query):
 
     # One wording can come back full of logos, so pool a few variations.
     found, errors = {}, []
-    for wording in (query, f"{query} gameplay", f"{query} screenshot", f"{query} wiki"):
+    # Also search without the platform name, which tends to swamp the results.
+    plain = " ".join(w for w in query.split() if w.lower() not in PLATFORMS) or query
+    for wording in (query, plain, f"{query} gameplay", f"{plain} screenshot", f"{plain} wiki"):
         for attempt in range(2):
             try:
                 for item in DDGS().images(wording, max_results=100):
@@ -111,13 +116,32 @@ def duckduckgo(query):
     if found and not matches:
         titles = " | ".join(i.get("title", "")[:40] for i in list(found.values())[:10])
         print(f"::warning::The search engine returned: {titles}")
-        sys.exit("::error::No result matched your words. Try different wording.")
+        print("::warning::No web result matched your words.")
+        return
     for item in matches:
         yield {
             "url": item["image"],
             "key": item["image"],
             "page": item.get("url") or item["image"],
             "author": item.get("source") or "",
+            "license": "license unknown",
+        }
+
+
+def youtube(query):
+    """Video thumbnails from YouTube's own search, no key needed (via yt-dlp)."""
+    import yt_dlp
+
+    with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
+        videos = ydl.extract_info(f"ytsearch{MAX_LIMIT}:{query}", download=False)["entries"]
+    for video in videos:
+        page = f"https://www.youtube.com/watch?v={video['id']}"
+        base = f"https://i.ytimg.com/vi/{video['id']}/"
+        yield {
+            "url": base + "maxresdefault.jpg",
+            "fallback": base + "hqdefault.jpg",  # not every video has the large one
+            "page": page,
+            "author": video.get("channel") or "YouTube",
             "license": "license unknown",
         }
 
@@ -132,7 +156,7 @@ def extension(data):
     return None
 
 
-def candidates(query):
+def web(query):
     """Web search first; if it fails, alternate between Openverse and Commons."""
     try:
         results = list(duckduckgo(query))
@@ -152,6 +176,26 @@ def candidates(query):
         for results in lists:
             if i < len(results):
                 yield results[i]
+
+
+def candidates(query):
+    """Web results, plus YouTube thumbnails (every other pick) when ticked."""
+    include = os.environ.get("YOUTUBE", "true") == "true"
+    videos = []
+    if include:
+        try:
+            videos = list(youtube(query))
+        except Exception as err:
+            print(f"::warning::YouTube search failed: {err}")
+    others = web(query)
+    if not include:
+        others = (i for i in others
+                  if not re.search(r"ytimg\.com|youtube\.com|youtu\.be", i["url"] + i["page"]))
+    for video in videos:
+        yield video
+        if (item := next(others, None)) is not None:
+            yield item
+    yield from others
 
 
 def main():
@@ -184,7 +228,12 @@ def main():
             continue
         try:
             time.sleep(1)  # stay within the image hosts' rate limits
-            data = fetch(item["url"])
+            try:
+                data = fetch(item["url"])
+            except urllib.error.HTTPError:
+                if "fallback" not in item:
+                    raise
+                data = fetch(item["fallback"])
             ext = extension(data)
             if not ext:
                 continue

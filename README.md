@@ -128,3 +128,5 @@ The Lean slider in the Tune tab tips the body forward or back at the hips to bal
 ## Image Search (reference images)
 
 Actions tab -> **Image Search** -> **Run workflow**. Type what you want and how many images (default 10, max 30). Images are saved to `RefImages/<your search>/`, with authors and licenses in `SOURCES.md`. Running the same search again adds new images to that folder. It searches the web through DuckDuckGo with no API key, falling back to Openverse and Wikimedia Commons if that fails. Web results usually belong to their creators, so use them as reference only.
+
+Tick **Include YouTube thumbnails** (on by default) to also search YouTube, which is often the best source for game scenery. Untick it to leave thumbnails out.
