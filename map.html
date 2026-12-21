@@ -67,6 +67,8 @@ canvas{display:block}
       <label>Cave systems<input id="caves" type="number" value="10" min="0" max="60"></label>
       <label>Swim-through reefs<input id="reefs" type="number" value="8" min="0" max="40"></label>
       <label>Island tunnels<input id="tunnels" type="checkbox" checked></label>
+      <label>Lakes<input id="lakes" type="number" value="14" min="0" max="60"></label>
+      <label>Terrain variety (0 = flat)<input id="relief" type="number" value="1" min="0" max="2" step="0.25"></label>
     </section>
     <section>
       <h2>Currents</h2>
@@ -360,8 +362,8 @@ const MapCore = (() => {
         } else [x, z] = spot();
         const dead = base !== 4 && rc() < (isl.type === "rocky" ? 0.15 : 0.04);
         const kind = dead ? 4 : base === 2 && rc() < 0.2 ? 3 : base === 3 && rc() < 0.08 ? 2 : base;
-        const [h, island, paved, brush] = column(x, z);
-        if (island !== i || paved || brush || h < (kind === 2 ? 3 : 8)) continue;
+        const [h, island, paved, brush, wet] = column(x, z);
+        if (island !== i || paved || brush || h < wet + 1.5 || h < (kind === 2 ? 3 : 8)) continue;
         const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
         if (slope > 0.8 || picked.some(p => Math.hypot(p[2] - x, p[4] - z) < 11) || isl.spawns.some(p => Math.hypot(p[0] - x, p[2] - z) < 16)) continue;
         picked.push([kind, i + 1, round(x), round(h), round(z), round(rc() * Math.PI * 2), round(0.7 + rc() * 0.6)]);
@@ -372,7 +374,7 @@ const MapCore = (() => {
   const generate = cfg => {
     const r = rng(cfg.seed), between = (a, b) => a + r() * (b - a);
     const S = cfg.size, half = S / 2, D = cfg.depth;
-    const world = { seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), volcanoes: [], lava: [], trenches: [], reefs: [], caves: [], ice: 0, currents: [], trees: [], cities: [], mats: cfg.mats };
+    const world = { lakes: [], relief: cfg.relief ?? 1, seed: cfg.seed, size: S, depth: D, floor: -Math.ceil((D + cfg.trenchDepth + 64) / 4) * 4, islands: [], ridges: [], arches: [], paintMap: cfg.paint || new Map(), volcanoes: [], lava: [], trenches: [], reefs: [], caves: [], ice: 0, currents: [], trees: [], cities: [], mats: cfg.mats };
     const kaiju = cfg.layout === "kaiju";
     const radii = [];
     for (let i = 0; i < (kaiju ? 0 : cfg.islands); i++) radii.push(r() < 0.22 ? 90 + r() * 80 : cfg.minR + Math.pow(r(), 1.8) * Math.max(0, cfg.maxR - cfg.minR));
@@ -502,7 +504,44 @@ const MapCore = (() => {
     for (const a of world.arches) a[1] = round(Math.max(0, ground(a[0], a[2])[0] - 6));
     addCurrents(world, cfg);
     addTrees(world, cfg);
+    addLakes(world, cfg.lakes ?? 14);
     return world;
+  };
+  // Lakes sit in their own basin: the water level is taken from the ground around them and the rim is kept above it.
+  // A lake is kept only if every wet cell is walled in by ground or more of the same water.
+  const spills = (column, [x, z, r, level]) => {
+    const step = 4, n = Math.ceil(r * 2.6 / step), W = n * 2 + 1, cells = [];
+    for (let k = 0; k < W; k++) for (let i = 0; i < W; i++) {
+      const c = column(x + (i - n) * step, z + (k - n) * step);
+      cells.push(c[0] >= level ? 0 : c[4] === level ? 1 : 2);
+    }
+    return cells.some((v, i) => v === 1 && (cells[i - 1] === 2 || cells[i + 1] === 2 || cells[i - W] === 2 || cells[i + W] === 2));
+  };
+  const addLakes = (world, want) => {
+    const { column } = sampler(world), r = rng(world.seed * 59 + 9);
+    const hosts = world.islands.map((isl, i) => [isl, i]).filter(([isl]) => isl.r >= 150 && isl.type !== "volcanic").sort((a, b) => b[0].r - a[0].r);
+    for (let n = 0; hosts.length && world.lakes.length < want && n < want * 250; n++) {
+      const [isl, i] = hosts[n % hosts.length];
+      if (isl.type === "desert" && r() < 0.7) continue;
+      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r * 0.65, x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
+      const size = Math.min(isl.r * 0.22, 55 + Math.pow(r(), 1.5) * 190) * (n > want * 40 ? 0.65 : 1);
+      if (size < 40) continue;
+      if (world.cities.some(c => !c.bridge && Math.abs((x - c.x) * c.cos - (z - c.z) * c.sin) < (c.cu || c.hx) + size * 2.3 && Math.abs((x - c.x) * c.sin + (z - c.z) * c.cos) < (c.cv || c.hz) + size * 2.3)) continue;
+      if (world.volcanoes.some(v => Math.hypot(v[0] - x, v[1] - z) < v[2] + size * 2)) continue;
+      if (world.lakes.some(l => Math.hypot(l[0] - x, l[1] - z) < (l[2] + size) * 1.7)) continue;
+      const rim = [];
+      for (let k = 0; k < 16; k++) {
+        const c = column(x + Math.cos(k / 8 * Math.PI) * size * 1.5, z + Math.sin(k / 8 * Math.PI) * size * 1.5);
+        if (c[1] !== i || c[0] < 5) break;
+        rim.push(c[0]);
+      }
+      if (rim.length < 16) continue;
+      rim.sort((p, q) => p - q);
+      const level = Math.floor(rim[4] / 4) * 4;
+      if (level < 8 || rim[15] - rim[0] > 110) continue;
+      world.lakes.push([round(x), round(z), round(size), level, round(12 + r() * 30)]);
+      if (spills(column, world.lakes[world.lakes.length - 1])) world.lakes.pop();
+    }
   };
   // Shaped islands follow a spine of [x, z, half width] points, kept inside the island's radius:
   // ovals, crescents, gentle arcs and two-lobed islands. Big city islands stay round, as do a few others.
@@ -1026,6 +1065,37 @@ const MapCore = (() => {
         const y = base + (top - base) * t;
         if (t > 0 && y > h) { h = y; island = -2; }
       }
+      let wet = -1e9;
+      const V = world.relief;
+      if (V > 0 && island >= 0 && h > 6) {
+        const kind = world.islands[island].type, fade = sm((h - 6) / 22) * V;
+        let y = h + N.fbm(x / 170 + 13, z / 170 + 4) * 34 + N.fbm(x / 30 + 2, z / 30) * 6;
+        const rough = sm((N.vn(x / 430 + 3, z / 430 + 8) - 0.45) / 0.25);
+        const crag = 1 - Math.abs(N.vn(x / 105 + 21, z / 105) * 2 - 1);
+        y += rough * crag * crag * (kind === "rocky" || kind === "snowy" ? 85 : 55);
+        if (kind === "desert") y += Math.pow(1 - Math.abs(N.vn((x + z * 0.4) / 60, z / 190) * 2 - 1), 2) * 16;
+        const mesa = sm((N.vn(x / 330 + 31, z / 330 + 57) - 0.6) / 0.1);
+        if (mesa > 0 && kind !== "volcanic") {
+          const step = Math.floor(y / 24);
+          y += (step * 24 + sm(((y / 24 - step) - 0.35) / 0.3) * 24 - y) * mesa;
+        }
+        const gully = sm(1 - Math.abs(N.fbm(x / 260 + 11, z / 260 + 5)) * 11);
+        y -= gully * Math.min(34, y * 0.45);
+        h = Math.max(4, h + (y - h) * fade);
+      }
+      if (island >= 0) for (const [lx, lz, lr, level, deep] of world.lakes) {
+        const dx = x - lx, dz = z - lz;
+        if (Math.abs(dx) > lr * 3 || Math.abs(dz) > lr * 3) continue;
+        const t = Math.sqrt(dx * dx + dz * dz) / (lr * (1 + N.fbm(x / (lr * 0.7) + 3, z / (lr * 0.7)) * 1.1 + N.fbm(x / (lr * 0.25) + 9, z / (lr * 0.25)) * 0.35));
+        if (t >= 2) continue;
+        if (t < 1.3) {
+          h = t < 1 ? level - 1.5 - deep * sm((1 - t) * 1.4) : level - 1.5 + (t - 1) / 0.3 * 4.5;
+          wet = level;
+        } else {
+          const w = sm((t - 1.3) / 0.7);
+          h = (level + 3) * (1 - w) + h * w;
+        }
+      }
       let brush = 0;
       if (world.paintMap.size) {
         const cell = world.size / GRID, u = (x + world.size / 2) / cell - 0.5, v = (z + world.size / 2) / cell - 0.5;
@@ -1071,9 +1141,9 @@ const MapCore = (() => {
           if (out <= 6) paved = true;
         }
       }
-      return [h, island, paved, brush];
+      return [h, island, paved, brush, paved ? -1e9 : wet];
     };
-    const material = (x, z, h, slope, island, paved, brush) => {
+    const material = (x, z, h, slope, island, paved, brush, wet = -1e9) => {
       const M = world.mats;
       if (paved) return M.city;
       if (island === -2) return h < 4 ? 'Glacier' : 'Snow';
@@ -1091,9 +1161,17 @@ const MapCore = (() => {
         if (slope > 1.3 && h > 45) return M.cliff;
         return h < 17 || slope > 0.85 ? 'Glacier' : M.snow;
       }
+      if (h < wet + 4) return h < wet - 8 ? 'Mud' : N.vn(x / 34, z / 34) > 0.55 ? 'Ground' : M.beach;
       if (h < 7) return s.type === "volcanic" ? M.volcanic : M.beach;
       if (s.type === "volcanic") return h > s.peak * 0.7 && n > 0.1 ? M.lava : M.volcanic;
-      if (slope > 1.15) return M.cliff;
+      if (slope > 1.15) return Math.floor((h + n * 30) / 14) % 3 === 0 ? 'Slate' : M.cliff;
+      if (world.relief > 0 && s.type !== "desert") {
+        const patch = N.fbm(x / 42 + 87, z / 42 + 33);
+        if (slope > 0.75) return patch > 0 ? M.cliff : M.dirt;
+        if (patch > 0.2) return 'Mud';
+        if (patch < -0.22) return M.forest;
+        if (N.fbm(x / 120 + 5, z / 120 + 61) > 0.22) return M.dirt;
+      }
       if (s.type === "desert") return n > 0.08 ? M.desert : M.beach;
       if (s.type === "rocky") return h > s.peak * 0.6 || n > 0.12 ? M.cliff : n < -0.12 ? M.dirt : M.grass;
       if (h > 14 && N.fbm(x / 55 + 19, z / 55 + 7) > 0.17) return M.cliff;
@@ -1110,8 +1188,8 @@ const MapCore = (() => {
       for (let attempt = 0; attempt < 1500 && picked.length < want; attempt++) {
         const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r * 0.85;
         const x = isl.x + Math.cos(a) * d, z = isl.z + Math.sin(a) * d;
-        const [h, island, paved] = column(x, z);
-        if (island !== index || paved || h < 8 || world.volcanoes.some(v => Math.hypot(v[0] - x, v[1] - z) < v[2] * 0.5)) continue;
+        const [h, island, paved, , wet] = column(x, z);
+        if (island !== index || paved || h < wet + 2 || h < 8 || world.volcanoes.some(v => Math.hypot(v[0] - x, v[1] - z) < v[2] * 0.5)) continue;
         const slope = Math.max(Math.abs(column(x + 8, z)[0] - column(x - 8, z)[0]), Math.abs(column(x, z + 8)[0] - column(x, z - 8)[0])) / 16;
         const spread = isl.r * (attempt < 900 ? 0.3 : 0.1);
         if (slope > 0.7 || picked.some(p => Math.hypot(p[0] - x, p[2] - z) < spread)) continue;
@@ -1328,6 +1406,40 @@ local function column(x, z)
 			island = -2
 		end
 	end
+	local wet = -1e9
+	local V = W.relief
+	if V > 0 and island > 0 and h > 6 then
+		local kind, fade = W.islands[island].type, sm((h - 6) / 22) * V
+		local y = h + fbm(x / 170 + 13, z / 170 + 4) * 34 + fbm(x / 30 + 2, z / 30) * 6
+		local rough = sm((vn(x / 430 + 3, z / 430 + 8) - 0.45) / 0.25)
+		local crag = 1 - abs(vn(x / 105 + 21, z / 105) * 2 - 1)
+		y += rough * crag * crag * (if kind == "rocky" or kind == "snowy" then 85 else 55)
+		if kind == "desert" then y += (1 - abs(vn((x + z * 0.4) / 60, z / 190) * 2 - 1)) ^ 2 * 16 end
+		local mesa = sm((vn(x / 330 + 31, z / 330 + 57) - 0.6) / 0.1)
+		if mesa > 0 and kind ~= "volcanic" then
+			local step = floor(y / 24)
+			y += (step * 24 + sm(((y / 24 - step) - 0.35) / 0.3) * 24 - y) * mesa
+		end
+		local gully = sm(1 - abs(fbm(x / 260 + 11, z / 260 + 5)) * 11)
+		y -= gully * min(34, y * 0.45)
+		h = max(4, h + (y - h) * fade)
+	end
+	if island > 0 then
+		for _, l in W.lakes do
+			local lr, level, deep = l[3], l[4], l[5]
+			local dx, dz = x - l[1], z - l[2]
+			if abs(dx) > lr * 3 or abs(dz) > lr * 3 then continue end
+			local t = sqrt(dx * dx + dz * dz) / (lr * (1 + fbm(x / (lr * 0.7) + 3, z / (lr * 0.7)) * 1.1 + fbm(x / (lr * 0.25) + 9, z / (lr * 0.25)) * 0.35))
+			if t >= 2 then continue end
+			if t < 1.3 then
+				h = if t < 1 then level - 1.5 - deep * sm((1 - t) * 1.4) else level - 1.5 + (t - 1) / 0.3 * 4.5
+				wet = level
+			else
+				local w = sm((t - 1.3) / 0.7)
+				h = (level + 3) * (1 - w) + h * w
+			end
+		end
+	end
 	local brush = 0
 	if hasPaint then
 		local cell = W.size / GRID
@@ -1392,7 +1504,7 @@ local function column(x, z)
 			if out <= 6 then paved = true end
 		end
 	end
-	return h, island, paved, brush
+	return h, island, paved, brush, if paved then -1e9 else wet
 end
 
 local Mat = {}
@@ -1400,7 +1512,7 @@ for key, name in W.mats do
 	Mat[key] = Enum.Material[name]
 end
 
-local function material(x, z, h, slope, island, paved, brush)
+local function material(x, z, h, slope, island, paved, brush, wet)
 	if paved then return Mat.city end
 	if island == -2 then
 		if h < 4 then return Enum.Material.Glacier end
@@ -1428,6 +1540,11 @@ local function material(x, z, h, slope, island, paved, brush)
 		if h < 17 or slope > 0.85 then return Enum.Material.Glacier end
 		return Mat.snow
 	end
+	if h < wet + 4 then
+		if h < wet - 8 then return Enum.Material.Mud end
+		if vn(x / 34, z / 34) > 0.55 then return Enum.Material.Ground end
+		return Mat.beach
+	end
 	if h < 7 then
 		if s.type == "volcanic" then return Mat.volcanic end
 		return Mat.beach
@@ -1436,7 +1553,17 @@ local function material(x, z, h, slope, island, paved, brush)
 		if h > s.peak * 0.7 and n > 0.1 then return Mat.lava end
 		return Mat.volcanic
 	end
-	if slope > 1.15 then return Mat.cliff end
+	if slope > 1.15 then
+		if floor((h + n * 30) / 14) % 3 == 0 then return Enum.Material.Slate end
+		return Mat.cliff
+	end
+	if W.relief > 0 and s.type ~= "desert" then
+		local patch = fbm(x / 42 + 87, z / 42 + 33)
+		if slope > 0.75 then return if patch > 0 then Mat.cliff else Mat.dirt end
+		if patch > 0.2 then return Enum.Material.Mud end
+		if patch < -0.22 then return Mat.forest end
+		if fbm(x / 120 + 5, z / 120 + 61) > 0.22 then return Mat.dirt end
+	end
 	if s.type == "desert" then
 		if n > 0.08 then return Mat.desert end
 		return Mat.beach
@@ -1466,16 +1593,17 @@ end
 
 local function chunk(x0, z0, size)
 	local n = size / 4
-	local heights, islands, paveds, brushes = {}, {}, {}, {}
+	local heights, islands, paveds, brushes, wets = {}, {}, {}, {}, {}
 	local low, high = math.huge, -math.huge
 	for i = 0, n + 1 do
-		heights[i], islands[i], paveds[i], brushes[i] = {}, {}, {}, {}
+		heights[i], islands[i], paveds[i], brushes[i], wets[i] = {}, {}, {}, {}, {}
 		for k = 0, n + 1 do
-			local h, island, paved, brush = column(x0 + i * 4 - 2, z0 + k * 4 - 2)
+			local h, island, paved, brush, wet = column(x0 + i * 4 - 2, z0 + k * 4 - 2)
+			wets[i][k] = wet
 			brushes[i][k] = brush
 			heights[i][k], islands[i][k], paveds[i][k] = h, island, paved
 			if i >= 1 and i <= n and k >= 1 and k <= n then
-				low, high = min(low, h), max(high, h)
+				low, high = min(low, h), max(high, h, wet)
 			end
 		end
 	end
@@ -1514,7 +1642,7 @@ local function chunk(x0, z0, size)
 			local z = z0 + k * 4 - 2
 			local h = heights[i][k]
 			local slope = max(abs(heights[i + 1][k] - heights[i - 1][k]), abs(heights[i][k + 1] - heights[i][k - 1])) / 8
-			local top = material(x, z, h, slope, islands[i][k], paveds[i][k], brushes[i][k])
+			local top = material(x, z, h, slope, islands[i][k], paveds[i][k], brushes[i][k], wets[i][k])
 			for j = 1, ny do
 				local y = y0 + j * 4 - 2
 				local occ = (h - (y - 2)) / 4
@@ -1558,6 +1686,7 @@ local function chunk(x0, z0, size)
 				mats[i][j][k] = mat
 				solid[i][j][k] = occ
 				liquid[i][j][k] = (y < 0 and occ < 1) and 1 or 0
+				if y < wets[i][k] and occ < 1 then liquid[i][j][k] = 1 end
 			end
 		end
 	end
@@ -1745,7 +1874,7 @@ const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Brick:'#b0605a',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
-const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','maxCities','biome','trenches','trenchDepth','caves','reefs','tunnels','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
+const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','maxCities','biome','trenches','trenchDepth','caves','reefs','tunnels','lakes','relief','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 if (saved.treeHeight === '16') delete saved.treeHeight;
@@ -1768,7 +1897,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),maxCities:Math.floor(num('maxCities',1,4)),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),maxCities:Math.floor(num('maxCities',1,4)),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),lakes:Math.floor(num('lakes',0,60)),relief:num('relief',0,2),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
@@ -1881,7 +2010,7 @@ const draw = () => {
   for (let i = 0; i < pos.count; i++) {
     const [h,isl,paved,brush] = data[i], ix = i%row, iz = Math.floor(i/row);
     const slope = Math.max(Math.abs(pos.getY(iz*row+Math.min(N,ix+1))-pos.getY(iz*row+Math.max(0,ix-1))),Math.abs(pos.getY(Math.min(N,iz+1)*row+ix)-pos.getY(Math.max(0,iz-1)*row+ix)))/(2*step);
-    color.set(MATERIALS[material(pos.getX(i),pos.getZ(i),h,slope,isl,paved,brush)]);
+    color.set(MATERIALS[material(pos.getX(i),pos.getZ(i),h,slope,isl,paved,brush,data[i][4])]);
     color.toArray(cols,i*3);
   }
   geo.setAttribute('color',new THREE.BufferAttribute(cols,3));
@@ -1902,6 +2031,21 @@ const draw = () => {
   }
   geo.computeVertexNormals();
   group.add(new THREE.Mesh(geo,ground));
+  const sheet = [];
+  for (const [lx,lz,lr,level] of world.lakes) {
+    const cell = lr/20;
+    for (let x = lx-lr*2; x < lx+lr*2; x += cell) for (let z = lz-lr*2; z < lz+lr*2; z += cell) {
+      const c = column(x+cell/2,z+cell/2);
+      if (c[4] !== level || c[0] > level) continue;
+      sheet.push(x,level,z, x,level,z+cell, x+cell,level,z, x+cell,level,z, x,level,z+cell, x+cell,level,z+cell);
+    }
+  }
+  if (sheet.length) {
+    const pond = new THREE.BufferGeometry();
+    pond.setAttribute('position',new THREE.Float32BufferAttribute(sheet,3));
+    pond.computeVertexNormals();
+    group.add(new THREE.Mesh(pond,new THREE.MeshLambertMaterial({color:0x2a86a8,transparent:true,opacity:0.8,side:THREE.DoubleSide})));
+  }
   for (const [x,y,z,width,thick] of world.lava) {
     const pool = new THREE.Mesh(new THREE.CylinderGeometry(width/2,width/2,thick,28),new THREE.MeshBasicMaterial({color:0xff7814}));
     pool.position.set(x,y,z);
@@ -2005,7 +2149,7 @@ const build = (frame) => {
   const cfg = read();
   world = MapCore.generate(cfg);
   const parts = world.cities.reduce((a,c) => a+c.parts.length,0);
-  $('state').textContent = `${world.islands.length} islands, ${world.cities.filter(c => !c.bridge).length} cities, ${world.cities.filter(c => c.bridge).length} bridges, ${parts} city parts, ${world.islands.reduce((a,i) => a+i.spawns.length,0)} spawns, ${world.islands.reduce((a,i) => a+i.buildings.length,0)} building spawns, ${world.caves.length} cave segments, ${world.currents.length} current lanes, ${world.trees.length} trees.`;
+  $('state').textContent = `${world.islands.length} islands, ${world.cities.filter(c => !c.bridge).length} cities, ${world.cities.filter(c => c.bridge).length} bridges, ${parts} city parts, ${world.islands.reduce((a,i) => a+i.spawns.length,0)} spawns, ${world.islands.reduce((a,i) => a+i.buildings.length,0)} building spawns, ${world.lakes.length} lakes, ${world.caves.length} cave segments, ${world.currents.length} current lanes, ${world.trees.length} trees.`;
   draw();
   if (frame) look(0,0,world.size*0.75,false);
 };
@@ -2515,9 +2659,10 @@ $('spawnBtn').onclick = () => { if (spawnGroup) spawnGroup.visible = !spawnGroup
 // Minimap: heights and colours are sampled on a grid, blurred a little and blended with smooth ramps, so coasts, hills and cities fade softly.
 const miniCanvas = (size = 1024) => {
   const S = world.size, {column} = MapCore.sampler(world), n = Math.min(size,512), step = S/n, W = n+2;
-  const H = new Float32Array(W*W), P = new Float32Array(W*W), I = new Float32Array(W*W);
+  const H = new Float32Array(W*W), P = new Float32Array(W*W), I = new Float32Array(W*W), L = new Float32Array(W*W);
   for (let k = -1; k <= n; k++) for (let i = -1; i <= n; i++) {
-    const [h,isl,paved] = column(-S/2+(i+0.5)*step,-S/2+(k+0.5)*step), at = (k+1)*W+i+1;
+    const [h,isl,paved,,wet] = column(-S/2+(i+0.5)*step,-S/2+(k+0.5)*step), at = (k+1)*W+i+1;
+    L[at] = h < wet ? 1 : 0;
     H[at] = h; P[at] = paved ? 1 : 0; I[at] = isl === -2 ? 1 : 0;
   }
   const blur = a => {
@@ -2529,7 +2674,7 @@ const miniCanvas = (size = 1024) => {
     }
     return b;
   };
-  const h = blur(H), paved = blur(blur(P)), ice = blur(blur(I));
+  const h = blur(H), paved = blur(blur(P)), ice = blur(blur(I)), lake = blur(L);
   const ramp = [[-240,[8,24,52]],[-90,[14,60,102]],[-25,[26,104,150]],[-4,[66,160,190]],[0,[200,196,150]],[4,[218,206,150]],[10,[124,164,86]],[50,[86,140,64]],[130,[120,128,78]],[230,[132,122,104]],[340,[196,194,190]],[480,[246,248,250]]];
   const lerp = (a,b,t) => a+(b-a)*t, mix = (a,b,t) => [lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
   const colour = y => {
@@ -2545,6 +2690,7 @@ const miniCanvas = (size = 1024) => {
     let c = colour(y);
     c = mix(c,[168,170,172],Math.min(1,paved[at]*0.85)*(y > 0 ? 1 : 0));
     c = mix(c,[226,240,246],Math.min(1,ice[at]*1.1));
+    c = mix(c,[50,134,172],Math.min(1,lake[at]*1.2));
     const light = y > 0 ? Math.max(0.82,Math.min(1.18,1-((h[at+1]-h[at-1])+(h[at+W]-h[at-W]))/(step*14))) : 1;
     const o = (k*n+i)*4;
     for (let j = 0; j < 3; j++) image.data[o+j] = Math.max(0,Math.min(255,c[j]*light));
