@@ -78,7 +78,7 @@ def relevant(query, results):
         text = f"{title} {item.get('url', '')} {item.get('image', '')}".lower()
         if any(re.search(rf"\b{w}s?\b", title) for w in unwanted):
             continue
-        if min(item.get("width") or 999, item.get("height") or 999) < 250:
+        if min(int(item.get("width") or 999), int(item.get("height") or 999)) < 250:
             continue
         if sum(w in text for w in specific) >= needed:
             scored.append((sum(w in text for w in words), item))
