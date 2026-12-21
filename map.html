@@ -100,7 +100,7 @@ canvas{display:block}
       <label>Show token<input id="ghShow" type="checkbox"></label>
       <label>Remember on this device<input id="ghRemember" type="checkbox"></label>
       <button id="send" class="primary" type="button">Export to KO-Rescript</button>
-      <div class="note">Uploads <code>Map/</code> and <code>Buildings/buildings.json</code> (the set last shown in the Building Generator, else your saved library, else an automatic set) to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
+      <div class="note">Uploads <code>Map/</code> (with the minimap), the trees from the Tree Generator to <code>Trees/</code>, and <code>Buildings/buildings.json</code> (the set last shown in the Building Generator, else your saved library, else an automatic set) to rtischeduler/KO-Rescript. The "Convert Map" workflow then builds <code>Map/Converted/Map.rbxm</code>. In Studio, right-click Workspace, Insert from File, then run <code>require(workspace.Map.BuildTerrain)</code> in the Command Bar.</div>
       <div class="note" id="ghState" aria-live="polite"></div>
     </section>
     <section>
@@ -1739,6 +1739,7 @@ return true
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import * as TreeGen from './treegen.js';
 
 const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Brick:'#b0605a',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
@@ -1806,6 +1807,31 @@ const look = (x,z,dist,top) => {
   camera.position.set(x,top?dist*1.45:dist*0.75,top?z+1:z+dist*0.85);
   controls.update();
 };
+
+// Generated trees, picked the same way the game picks them.
+const TREE_TYPES = ['gold','palm','leafy','cone'];
+let treeCache = {};
+const treeVariants = type => treeCache[type] ||= Array.from({length: TreeGen.settings(type).vars}, (_, k) => {
+  const mesh = TreeGen.build(type, TreeGen.vary(TreeGen.settings(type), k)), g = mesh.geometry;
+  g.computeBoundingBox();
+  const b = g.boundingBox, s = 1/(b.max.y - b.min.y);
+  g.translate(-(b.min.x+b.max.x)/2, -b.min.y, -(b.min.z+b.max.z)/2).scale(s,s,s);
+  return mesh;
+});
+const drawTrees = group => {
+  const sets = new Map(), m = new THREE.Matrix4();
+  world.trees.forEach((t,i) => {
+    const list = treeVariants(TREE_TYPES[t[0]-1]), pick = list[(i+1) % list.length];
+    if (!sets.has(pick)) sets.set(pick, []);
+    sets.get(pick).push(t);
+  });
+  for (const [tree, list] of sets) {
+    const mesh = new THREE.InstancedMesh(tree.geometry, tree.material, list.length);
+    list.forEach(([,,x,y,z,yaw,scale],i) => { const h = world.treeHeight*scale; mesh.setMatrixAt(i, m.makeRotationY(yaw).scale(new THREE.Vector3(h,h,h)).setPosition(x,y-1,z)); });
+    group.add(mesh);
+  }
+};
+addEventListener('storage', e => { if (e.key === TreeGen.KEY) { TreeGen.reload(); treeCache = {}; draw(); } });
 
 const disposeTree = obj => obj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
 
@@ -1955,16 +1981,7 @@ const draw = () => {
   }
   currentGroup.visible = showCurrents;
   group.add(currentGroup);
-  if (world.trees.length) {
-    const mesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.35,1,6).translate(0,0.5,0),new THREE.MeshLambertMaterial(),world.trees.length);
-    const m = new THREE.Matrix4();
-    world.trees.forEach(([kind,,x,h,z,,scale],i) => {
-      const size = world.treeHeight*scale, [,,red,green,blue] = world.treeKinds[kind-1];
-      mesh.setMatrixAt(i,m.makeScale(size,size,size).setPosition(x,h,z));
-      mesh.setColorAt(i,color.setRGB(red/255,green/255,blue/255,THREE.SRGBColorSpace));
-    });
-    group.add(mesh);
-  }
+  if (world.trees.length) drawTrees(group);
   spawnGroup = new THREE.Group();
   const markers = (list,color,size,height) => {
     if (!list.length) return;
@@ -2468,17 +2485,21 @@ $('send').onclick = async () => {
     const {set, placements} = buildingPlan();
     const map = {...JSON.parse(MapCore.mapData(world)), buildingSet: set.id, buildingPlacements: placements};
     const files = [['Buildings/buildings.json',JSON.stringify(set)],['Map/terrain.luau',source(false)],['Map/map.json',JSON.stringify(map)]];
-    tell('Uploading…');
     const tree = files.map(([path,content]) => ({path,mode:'100644',type:'blob',content}));
+    const binary = [...await TreeGen.treeFiles(tell), {path:'Map/minimap.png', base64:miniMake().toDataURL('image/png').split(',')[1]}];
+    for (const f of binary) {
+      tell('Uploading '+f.path+'…');
+      tree.push({path:f.path,mode:'100644',type:'blob',sha:(await github(repo+'/git/blobs','POST',{content:f.base64,encoding:'base64'})).sha});
+    }
     for (let attempt = 0; ; attempt++) {
       const head = (await github(repo+'/git/ref/heads/'+branch)).object.sha;
       const commit = await github(repo+'/git/commits/'+head);
       const made = await github(repo+'/git/trees','POST',{base_tree:commit.tree.sha,tree});
-      const next = await github(repo+'/git/commits','POST',{message:'Export Map from MdlTrace',tree:made.sha,parents:[head]});
+      const next = await github(repo+'/git/commits','POST',{message:'Export map, buildings and trees from MdlTrace',tree:made.sha,parents:[head]});
       try { await github(repo+'/git/refs/heads/'+branch,'PATCH',{sha:next.sha}); break; }
       catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
     }
-    tell('Sent to Map/ and Buildings/ ('+set.buildings.length+' designs, '+placements.length+' placed).');
+    tell('Sent Map/, Buildings/ and Trees/ ('+set.buildings.length+' building designs, '+placements.length+' placed, '+(binary.length-2)/2+' trees). Wait for the Convert and minimap workflows, then run Publish Edited Scripts.');
   } catch (e) {
     console.error(e);
     tell(e.message || String(e));
