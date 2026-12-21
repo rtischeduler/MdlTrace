@@ -89,6 +89,14 @@ function limb(points, r0, r1) {
 function clump(at, size, out) {
   for (let i = 0; i < 6; i++) out.push(new THREE.PlaneGeometry(size, size).rotateX(between(-1.2, 1.2)).rotateY(i*1.05 + rand()).translate(at.x + between(-1, 1)*size*0.15, at.y + between(-1, 1)*size*0.15, at.z + between(-1, 1)*size*0.15));
 }
+// A rectangle with short, squarish curved corners, tilted down (droop) and turned to face outwards.
+function pad(length, wide, droop, angle, y) {
+  const w = wide/2, c = Math.min(wide, length)*0.28, s = new THREE.Shape();
+  s.moveTo(c, -w).lineTo(length - c, -w).quadraticCurveTo(length, -w, length, -w + c).lineTo(length, w - c).quadraticCurveTo(length, w, length - c, w)
+   .lineTo(c, w).quadraticCurveTo(0, w, 0, w - c).lineTo(0, -w + c).quadraticCurveTo(0, -w, c, -w);
+  return new THREE.ExtrudeGeometry(s, {depth: wide*0.14, bevelEnabled: false, curveSegments: 3})
+    .rotateX(-Math.PI/2).rotateZ(-droop).translate(0.2, y, 0).rotateY(angle);
+}
 function frond(top, angle, length, wide, out) {
   const g = new THREE.PlaneGeometry(length, wide, 10, 2).rotateX(-Math.PI/2), p = g.attributes.position, rise = between(0.15, 0.55);
   for (let i = 0; i < p.count; i++) { const t = p.getX(i)/length + 0.5; p.setXYZ(i, t*length*0.92, (rise*t - 0.75*t*t)*length - Math.abs(p.getZ(i))*0.35, p.getZ(i)); }
@@ -115,8 +123,15 @@ function build() {
   } else if (type === 'cone') {
     for (let i = 0; i < o.count; i++) { const t = i/(o.count - 1); clump(at(0.25 + 0.7*t), Math.max(o.size*0.4, o.spread*(1 - t*0.8)), leaves); }
   } else {
-    const step = H*0.8/o.count;
-    for (let i = 0; i < o.count; i++) { const r = o.spread/2 * (1 - 0.75*i/o.count), h = step*2.1; leaves.push(new THREE.ConeGeometry(r, h, 11).rotateY(rand()*6.283).translate(0, H*0.18 + step*i + h/2, 0)); }
+    // Layers of flat leaf pads pointing away from the trunk, getting shorter towards the top.
+    const layers = Math.round(o.count*1.6);
+    for (let i = 0; i < layers; i++) {
+      const t = i/(layers - 1), r = o.spread/2 * (1 - 0.82*t), wide = o.size*0.55*(1 - 0.5*t);
+      const n = Math.max(5, Math.min(14, Math.round(6.283*r/(wide*0.8))));
+      for (let j = 0; j < n; j++) leaves.push(pad(r*between(0.85, 1.1), wide, between(0.2, 0.45), (j + i*0.5)/n*6.283 + between(-0.12, 0.12), H*(0.18 + 0.75*t) + between(-0.5, 0.5)));
+    }
+    // Upright pads close the tip.
+    for (let j = 0; j < 5; j++) leaves.push(pad(H*0.07, o.size*0.22, -1.2, j*1.257, H*0.93));
   }
   const solid = type === 'pine';
   const mat = (colour, map, cut) => new THREE.MeshStandardMaterial({color: map ? '#ffffff' : colour, map, roughness: 0.9, metalness: 0, alphaTest: cut ? 0.5 : 0, side: cut ? THREE.DoubleSide : THREE.FrontSide});
