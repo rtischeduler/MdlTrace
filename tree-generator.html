@@ -16,7 +16,11 @@ select,button,textarea{background:#1d2623;color:inherit;border:1px solid #232c29
 <label>Trunk colour<input id="bark" type="color"></label>
 <button id="all">Export all trees (.zip of .glb files)</button>
 <button id="reset">Reset this tree type</button>
-<div>Unzip, then import each .glb with <b>File &gt; Import 3D</b> (units: Stud). Select the imported trees, paste this into the Command Bar and run it:</div>
+<b>Export to KO-Rescript</b>
+<input id="ghToken" type="password" placeholder="GitHub token" style="background:#1d2623;color:inherit;border:1px solid #232c29;border-radius:8px;padding:7px">
+<button id="send">Export to KO-Rescript</button>
+<div id="ghState">Uploads every tree to Roblox through the Convert Trees workflow. Publish Edited Scripts then puts them in the game.</div>
+<div>Manual import: unzip, then import each .glb with <b>File &gt; Import 3D</b> (units: Stud). Select the imported trees, paste this into the Command Bar and run it:</div>
 <textarea id="lua" readonly></textarea><button id="copy">Copy script</button>
 </aside>
 <main id="view"></main>
@@ -201,6 +205,47 @@ for (const id of [...SLIDERS.map(x => x[0]), 'leaf', 'bark']) $(id).onchange = c
 $('vars').onchange = () => { changed(); frame(); };
 $('all').onclick = exportAll;
 $('reset').onclick = () => { delete store[$('type').value]; try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} load(); };
+const REPO = 'rtischeduler/KO-Rescript', TOKEN_STORE = 'mdltrace.github';
+try { $('ghToken').value = localStorage.getItem(TOKEN_STORE) || ''; } catch {}
+const github = async (path, method = 'GET', body) => {
+  const res = await fetch('https://api.github.com/repos/' + REPO + path, {method, cache: 'no-store', headers: {Authorization: 'Bearer ' + $('ghToken').value.trim(), Accept: 'application/vnd.github+json'}, body: body && JSON.stringify(body)});
+  if (!res.ok) throw Object.assign(new Error('GitHub error ' + res.status + ': ' + ((await res.json().catch(() => ({}))).message || res.statusText)), {status: res.status});
+  return res.json();
+};
+const base64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+$('send').onclick = async () => {
+  const tell = text => { $('ghState').textContent = text; };
+  $('send').disabled = true;
+  try {
+    if (!$('ghToken').value.trim()) throw new Error('Enter your GitHub token first.');
+    const files = [], trees = [];
+    const add = async (path, content) => files.push({path, mode: '100644', type: 'blob', sha: (await github('/git/blobs', 'POST', {content, encoding: 'base64'})).sha});
+    for (const type of Object.keys(PRESETS)) {
+      const o = settings(type);
+      for (let k = 0; k < o.vars; k++) {
+        const name = `${type}_${k + 1}`, m = build(type, vary(o, k)); m.name = name;
+        tell('Uploading ' + name + '…');
+        await add(`Trees/${name}.glb`, base64(new Uint8Array(await new GLTFExporter().parseAsync(m, {binary: true}))));
+        await add(`Trees/${name}.png`, m.material.map.image.toDataURL('image/png').split(',')[1]);
+        dispose(m);
+        trees.push({name, type});
+      }
+    }
+    await add('Trees/trees.json', base64(new TextEncoder().encode(JSON.stringify({exported: new Date().toISOString(), trees}))));
+    const branch = (await github('')).default_branch;
+    for (let attempt = 0; ; attempt++) {
+      const head = (await github('/git/ref/heads/' + branch)).object.sha;
+      const made = await github('/git/trees', 'POST', {base_tree: (await github('/git/commits/' + head)).tree.sha, tree: files});
+      const next = await github('/git/commits', 'POST', {message: 'Export trees from MdlTrace', tree: made.sha, parents: [head]});
+      try { await github('/git/refs/heads/' + branch, 'PATCH', {sha: next.sha}); break; }
+      catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
+    }
+    try { localStorage.setItem(TOKEN_STORE, $('ghToken').value.trim()); } catch {}
+    tell(`Sent ${trees.length} trees. Wait for the Convert Trees workflow to finish, then run Publish Edited Scripts.`);
+  } catch (e) {
+    console.error(e); tell(e.message || String(e));
+  } finally { $('send').disabled = false; }
+};
 $('copy').onclick = () => navigator.clipboard.writeText($('lua').value);
 new ResizeObserver(() => { const {clientWidth: w, clientHeight: h} = $('view'); renderer.setSize(w, h); camera.aspect = w/h; camera.updateProjectionMatrix(); }).observe($('view'));
 load();
