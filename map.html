@@ -342,8 +342,8 @@ const MapCore = (() => {
     }
   };
   // Mesh asset ids, in the order trees refer to them.
-  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130], ["Dead Tree", 9481603790, 96, 84, 70, 9481603862], ["Fallen Log", 0, 90, 67, 48], ["Rock", 0, 112, 114, 116]];
-  const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3, volcanic: 4, snowy: 4 };
+  const TREES = [["Golden Palm", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130], ["Dead Tree", 9481603790, 96, 84, 70, 9481603862], ["Fallen Log", 0, 90, 67, 48], ["Rock", 0, 112, 114, 116]];
+  const BIOME_TREE = { desert: 2, tropical: 2, forest: 3, rocky: 3, volcanic: 3, snowy: 3 };
   const addTrees = (world, cfg) => {
     const { column } = sampler(world), ra = rng(world.seed * 17 + 3), rb = rng(world.seed * 29 + 11), rc = rng(world.seed * 43 + 5);
     world.treeHeight = cfg.treeHeight;
@@ -351,7 +351,8 @@ const MapCore = (() => {
     world.islands.forEach((isl, i) => {
       const base = BIOME_TREE[isl.type];
       if (!base) return;
-      const want = Math.round(Math.min(450, Math.max(6, isl.r * isl.r / 2200)) * cfg.treeDensity * (base === 4 ? 0.4 : 1)), picked = [];
+      const sparse = isl.type === "volcanic" || isl.type === "snowy";
+      const want = Math.round(Math.min(450, Math.max(6, isl.r * isl.r / 2200)) * cfg.treeDensity * (sparse ? 0.4 : 1)), picked = [];
       const spot = () => { const a = ra() * Math.PI * 2, d = Math.sqrt(rb()) * isl.r * 1.05; return [isl.x + Math.cos(a) * d, isl.z + Math.sin(a) * d]; };
       const groves = [];
       for (let k = 0; k < Math.max(1, Math.round(want / 25)); k++) groves.push([...spot(), 40 + rc() * 90]);
@@ -361,8 +362,7 @@ const MapCore = (() => {
           const g = groves[Math.floor(rc() * groves.length)], a = ra() * Math.PI * 2, d = Math.sqrt(rb()) * g[2];
           x = g[0] + Math.cos(a) * d; z = g[1] + Math.sin(a) * d;
         } else [x, z] = spot();
-        const dead = base !== 4 && rc() < (isl.type === "rocky" ? 0.15 : 0.04);
-        const kind = dead ? 4 : base === 2 && rc() < 0.2 ? 3 : base === 3 && rc() < 0.08 ? 2 : base;
+        const kind = isl.type === "tropical" && rc() < 0.2 ? 3 : base === 3 && !sparse && rc() < 0.08 ? 2 : base;
         const [h, island, paved, brush, wet] = column(x, z);
         if (island !== i || paved || brush || h < wet + 1.5 || h < (kind === 2 ? 3 : 8)) continue;
         const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
@@ -371,6 +371,32 @@ const MapCore = (() => {
       }
       world.trees.push(...picked);
     });
+    const gold = rng(world.seed * 97 + 41), palms = world.trees.filter(t => t[0] === 2);
+    if (palms.length && gold() < 0.2) palms[Math.floor(gold() * palms.length)][0] = 1;
+    addParkTrees(world, cfg);
+  };
+  const addParkTrees = (world, cfg) => {
+    const r = rng(world.seed * 53 + 19);
+    for (const c of world.cities) for (const [u, v, hw, hd, a] of c.greens || []) {
+      const want = Math.min(8, Math.floor(hw * hd / 110)), picked = [], cos = Math.cos(a), sin = Math.sin(a);
+      for (let n = 0; picked.length < want && n < want * 12; n++) {
+        const p = (r() * 2 - 1) * (hw - 3), q = (r() * 2 - 1) * (hd - 3);
+        if (Math.abs(p) < 6 || Math.abs(q) < 6 || picked.some(o => Math.hypot(o[0] - p, o[1] - q) < 11)) continue;
+        picked.push([p, q]);
+        const x = u + p * cos + q * sin, z = v - p * sin + q * cos;
+        world.trees.push([3, c.island, round(c.x + x * c.cos + z * c.sin), round(CITY_Y + 1.8), round(c.z - x * c.sin + z * c.cos), round(r() * Math.PI * 2), round((9 + r() * 3) / cfg.treeHeight)]);
+      }
+    }
+  };
+  const lampPost = (put, x, z, a) => {
+    const dx = Math.cos(a), dz = -Math.sin(a);
+    const piece = (kind, out, w, d, lo, hi, shape, pitch) => put(kind, x + dx * out, z + dz * out, w, d, lo, hi, a, shape, pitch);
+    piece(10, 0, 1.5, 1.5, 0, 2, 2);
+    piece(10, 0, 0.7, 0.7, 2, 15, 2);
+    piece(10, 0.42, 1.45, 0.45, 15.27, 15.72, 3, 0.8727);
+    piece(10, 1.7, 1.95, 0.4, 16.03, 16.43, 3, 0.2618);
+    piece(10, 3.4, 2, 0.95, 16.2, 16.65);
+    piece(11, 3.5, 1.3, 0.6, 16.05, 16.2);
   };
   // Kinds 5 and 6 are fallen logs and rocks. The last number is the height as a share of the tree height.
   const addDebris = (world, cfg) => {
@@ -793,8 +819,9 @@ const MapCore = (() => {
     const A = 14 + r() * 10, L = 110 + r() * 60, p1 = r() * 6.3, p2 = r() * 6.3;
     const bend = (u, v) => [u + A * Math.sin(v / L + p1), v + A * Math.sin(u / L + p2)];
     const on = (u, v) => inside(...bend(u, v));
-    const put = (k, u, v, w, d, lo, hi, a = 0) => parts.push([k, round(u), round(v), round(w), round(d), lo, hi, Math.round(a * 10000) / 10000]);
-    const lamp = (u, v) => { put(10, u, v, 0.8, 0.8, 0, 14); put(11, u, v, 2.4, 2.4, 14, 15.2); };
+    const put = (k, u, v, w, d, lo, hi, a = 0, shape, pitch) => parts.push([k, round(u), round(v), round(w), round(d), lo, hi, Math.round(a * 10000) / 10000, ...(shape ? [shape, ...(pitch ? [pitch] : [])] : [])]);
+    const greens = [];
+    const green = (u, v, w, d, a, inset) => { if (w > inset * 2 + 2 && d > inset * 2 + 2) greens.push([round(u), round(v), round(w / 2 - inset), round(d / 2 - inset), Math.round(a * 10000) / 10000]); };
     // One stretch of street between two junctions; at(t, side) gives the unbent point.
     const stretch = (at, t0, t1, hi) => {
       const count = Math.max(1, Math.ceil((t1 - t0) / 20)), step = (t1 - t0) / count;
@@ -811,13 +838,18 @@ const MapCore = (() => {
       for (const side of [-1, 1]) for (let i = 0; i < n; i++) seg(3, x0 + (x1 - x0) * i / n, x0 + (x1 - x0) * (i + 1) / n, side * (half + WALK / 2), WALK, 0, 0.8, 0.5);
       // Crosswalk stripes at both ends, then a street light on alternating sides.
       for (const t of [x0 + 2.5, x1 - 2.5]) for (const off of [-4, 0, 4]) seg(2, t - 2, t + 2, off, 1.8, 0.4, 0.56);
-      [0.3, 0.7].forEach((f, i) => { const p = at(x0 + (x1 - x0) * f, (i ? 1 : -1) * (half + 1.5)); if (on(...p)) lamp(...bend(...p)); });
+      [0.3, 0.7].forEach((f, i) => {
+        const t = x0 + (x1 - x0) * f, p = at(t, (i ? 1 : -1) * (half + 1.5));
+        if (!on(...p)) return;
+        const [x, z] = bend(...p), [mx, mz] = bend(...at(t, 0));
+        lampPost(put, x, z, Math.atan2(z - mz, mx - x));
+      });
     };
     // A few interior stretches become green walkways, which leaves T-junctions and longer blocks.
     const street = (at, t0, t1, hi) => {
       if (r() > 0.15) return stretch(at, t0, t1, hi);
       const [u, v] = bend(...at((t0 + t1) / 2, 0)), [au, av] = bend(...at(t0 + half, 0)), [bu, bv] = bend(...at(t1 - half, 0));
-      if (inside(au, av) && inside(bu, bv)) put(5, u, v, Math.hypot(bu - au, bv - av), ROAD - 2, 0, 0.7, Math.atan2(av - bv, bu - au));
+      if (inside(au, av) && inside(bu, bv)) green(u, v, Math.hypot(bu - au, bv - av), ROAD - 2, Math.atan2(av - bv, bu - au), 2);
     };
     for (let i = 0; i < us.length; i++) for (let j = 0; j < vs.length - 1; j++) street((t, off) => [us[i] + off, t], vs[j], vs[j + 1], 0.4);
     for (let j = 0; j < vs.length; j++) for (let i = 0; i < us.length - 1; i++) street((t, off) => [t, vs[j] + off], us[i], us[i + 1], 0.42);
@@ -829,17 +861,15 @@ const MapCore = (() => {
         const du = A / L * Math.cos(v / L + p1), dv = A / L * Math.cos(u / L + p2), fit = 1 - Math.abs(du + dv) * 0.6;
         const [x, z] = bend(u, v), a = (Math.atan(du) - Math.atan(dv)) / 2;
         const ok = [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([p, q]) => on(u + p * w / 2, v + q * d / 2));
-        if (ok) put(k, x, z, w * fit, d * fit, lo, hi, a);
+        if (ok && k === 5) green(x, z, w * fit, d * fit, a, 3);
+        else if (ok) put(k, x, z, w * fit, d * fit, lo, hi, a);
         return ok;
       };
       if (!block(park ? 5 : 4, (u0 + u1) / 2, (v0 + v1) / 2, iw, id, 0, park ? 0.7 : 0.6) && park) continue;
       if (park) {
+        const du = A / L * Math.cos((v0 + v1) / 2 / L + p1), dv = A / L * Math.cos((u0 + u1) / 2 / L + p2), a = (Math.atan(du) - Math.atan(dv)) / 2;
         const [x, z] = bend((u0 + u1) / 2, (v0 + v1) / 2);
-        put(3, x, z, iw * 0.8, 4, 0.7, 0.85); put(3, x, z, 4, id * 0.8, 0.7, 0.86);
-        for (let t = 0; t < 8; t++) {
-          const [a, b] = bend(u0 + iw * (0.12 + 0.76 * r()), v0 + id * (0.12 + 0.76 * r())), h = 6 + r() * 5, c = 6 + r() * 5;
-          if (inside(a, b)) { put(12, a, b, 1.6, 1.6, 0, h); put(13, a, b, c, c, h - 1, h + c * 0.8, r() * 1.5); }
-        }
+        put(3, x, z, iw * 0.8, 6, 0, 1.9, a); put(3, x, z, 6, id * 0.8, 0, 1.92, a);
         continue;
       }
       const out = [];
@@ -852,7 +882,7 @@ const MapCore = (() => {
       hx = Math.max(hx, Math.abs(u) + reachOut[0]);
       hz = Math.max(hz, Math.abs(v) + reachOut[1]);
     }
-    world.cities.push({ island: index + 1, x: zone.x, z: zone.z, zr: round(Math.hypot(cu, cv)), cu: round(cu), cv: round(cv), angle, cos, sin, hx: round(hx), hz: round(hz), limit: round(limit), roadU: [], spots, parts });
+    world.cities.push({ island: index + 1, x: zone.x, z: zone.z, zr: round(Math.hypot(cu, cv)), cu: round(cu), cv: round(cv), angle, cos, sin, hx: round(hx), hz: round(hz), limit: round(limit), roadU: [], spots, parts, greens });
     isl.city = world.cities.length;
     return true;
   };
@@ -962,7 +992,7 @@ const MapCore = (() => {
       const all = list.flatMap(s => s.line), xs = all.map(p => p[0]), zs = all.map(p => p[1]);
       const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
       const cx = round((x0 + x1) / 2), cz = round((z0 + z1) / 2), parts = [], path = [];
-      const add = (kind, x, z, w, d, lo, hi, a) => parts.push([kind, round(x - cx), round(z - cz), round(w), round(d), lo, round(hi), Math.round(a * 10000) / 10000]);
+      const add = (kind, x, z, w, d, lo, hi, a, shape, pitch) => parts.push([kind, round(x - cx), round(z - cz), round(w), round(d), lo, round(hi), Math.round(a * 10000) / 10000, ...(shape ? [shape, ...(pitch ? [pitch] : [])] : [])]);
       for (const s of list) {
         const lift = (s.index % 6) * 0.02;
         for (let i = 0; i < s.line.length - 1; i++) {
@@ -972,7 +1002,7 @@ const MapCore = (() => {
           add(1, mx, mz, len + 1.2, s.w, -6, 0.4 + lift + (i % 2) * 0.01, a);
           if (i % 5 === 1) {
             const off = (i % 10 === 1 ? 1 : -1) * (s.w / 2 + 1.5), lx = mx - (bz - az) / len * off, lz = mz + (bx - ax) / len * off;
-            if (!near(lx, lz, s, 1)) { add(10, lx, lz, 0.8, 0.8, 0, 14, 0); add(11, lx, lz, 2.4, 2.4, 14, 15.2, 0); }
+            if (!near(lx, lz, s, 1)) lampPost(add, lx, lz, Math.atan2(lz - mz, mx - lx));
           }
           if (i % 2 === 0 && !near(mx, mz, s, 4)) add(2, mx, mz, len * 0.7, 0.5, 0.4, 0.6 + lift, a);
           for (const side of [-1, 1]) {
@@ -1176,13 +1206,18 @@ const MapCore = (() => {
         if (out < far) {
           const w = 1 - sm((out - 8) / (far - 8));
           h = h * (1 - w) + GROUND * w;
-          if (out <= 6) paved = true;
+          if (out <= 6 && !paved) paved = true;
+        }
+        if (c.greens && Math.abs(u) <= c.hx && Math.abs(v) <= c.hz) for (const [gu, gv, hw, hd, a] of c.greens) {
+          const du = u - gu, dv = v - gv, cos = Math.cos(a), sin = Math.sin(a);
+          if (Math.abs(du * cos - dv * sin) <= hw && Math.abs(du * sin + dv * cos) <= hd) { h = CITY_Y + 1.5; paved = 2; break; }
         }
       }
       return [h, island, paved, brush, paved ? -1e9 : wet];
     };
     const material = (x, z, h, slope, island, paved, brush, wet = -1e9) => {
       const M = world.mats;
+      if (paved === 2) return 'Grass';
       if (paved) return M.city;
       if (island === -2) return h < 4 ? 'Glacier' : 'Snow';
       if (h < -D - 40) return M.trench;
@@ -1539,7 +1574,17 @@ local function column(x, z)
 		if out < far then
 			local w = 1 - sm((out - 8) / (far - 8))
 			h = h * (1 - w) + (CITY_Y - 2) * w
-			if out <= 6 then paved = true end
+			if out <= 6 and not paved then paved = true end
+		end
+		if c.greens and abs(u) <= c.hx and abs(v) <= c.hz then
+			for _, g in c.greens do
+				local du, dv, cos, sin = u - g[1], v - g[2], math.cos(g[5]), math.sin(g[5])
+				if abs(du * cos - dv * sin) <= g[3] and abs(du * sin + dv * cos) <= g[4] then
+					h = CITY_Y + 1.5
+					paved = 2
+					break
+				end
+			end
 		end
 	end
 	return h, island, paved, brush, if paved then -1e9 else wet
@@ -1551,6 +1596,7 @@ for key, name in W.mats do
 end
 
 local function material(x, z, h, slope, island, paved, brush, wet)
+	if paved == 2 then return Enum.Material.Grass end
 	if paved then return Mat.city end
 	if island == -2 then
 		if h < 4 then return Enum.Material.Glacier end
@@ -1821,12 +1867,28 @@ local function buildObjects()
 		local origin = CFrame.new(c.x, CITY_Y, c.z) * CFrame.Angles(0, c.angle, 0)
 		for count, p in c.parts do
 			local style = W.styles[p[1]]
-			local wedge = p[9] == 1
-			local part = Instance.new(if wedge then "WedgePart" else "Part")
+			local shape = p[9]
+			local part = Instance.new(if shape == 1 then "WedgePart" else "Part")
 			part.Name = style[1]
 			part.Anchored = true
-			part.Size = if wedge then Vector3.new(p[7] - p[6], p[4], p[5]) else Vector3.new(p[4], p[7] - p[6], p[5])
-			part.CFrame = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3]) * CFrame.Angles(0, p[8] or 0, 0) * CFrame.Angles(0, 0, if wedge then -math.pi / 2 else 0)
+			local at = origin * CFrame.new(p[2], (p[6] + p[7]) / 2, p[3]) * CFrame.Angles(0, p[8] or 0, 0)
+			local tall = p[7] - p[6]
+			if shape == 1 then
+				part.Size = Vector3.new(tall, p[4], p[5])
+				part.CFrame = at * CFrame.Angles(0, 0, -math.pi / 2)
+			elseif shape == 2 then
+				part.Shape = Enum.PartType.Cylinder
+				part.Size = Vector3.new(tall, p[4], p[5])
+				part.CFrame = at * CFrame.Angles(0, 0, math.pi / 2)
+			else
+				if shape == 3 then part.Shape = Enum.PartType.Cylinder end
+				part.Size = Vector3.new(p[4], tall, p[5])
+				part.CFrame = at * CFrame.Angles(0, 0, p[10] or 0)
+			end
+			if style[1] == "StreetLight" or style[1] == "StreetLamp" then
+				part.CastShadow = false
+				part.CanTouch = false
+			end
 			part.Material = Enum.Material[style[2]]
 			part.Color = Color3.fromRGB(style[3], style[4], style[5])
 			part.TopSurface = Enum.SurfaceType.Smooth
@@ -1906,7 +1968,7 @@ return true
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import * as TreeGen from './treegen.js';
+import * as TreeGen from './treegen.js?v=2';
 
 const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Brick:'#b0605a',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
@@ -2121,17 +2183,36 @@ const draw = () => {
     prism.computeVertexNormals();
     const all = world.cities.flatMap(c => c.parts.map(part => [c,part]));
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0,1,0), p = new THREE.Vector3(), s = new THREE.Vector3();
-    for (const [geometry,list] of [[new THREE.BoxGeometry(1,1,1),all.filter(([,x]) => !x[8])],[prism,all.filter(([,x]) => x[8])]]) {
+    const euler = new THREE.Euler();
+    const shapes = [
+      [new THREE.BoxGeometry(1,1,1),x => !x[8]],
+      [prism,x => x[8] === 1],
+      [new THREE.CylinderGeometry(0.5,0.5,1,10),x => x[8] === 2],
+      [new THREE.CylinderGeometry(0.5,0.5,1,8).rotateZ(-Math.PI/2),x => x[8] === 3]
+    ];
+    for (const [geometry,match] of shapes) {
+      const list = all.filter(([,x]) => match(x));
       if (!list.length) continue;
       const mesh = new THREE.InstancedMesh(geometry,new THREE.MeshLambertMaterial({side:THREE.DoubleSide}),list.length);
-      list.forEach(([c,[k,u,v,w,d,lo,hi,rot=0]],n) => {
+      list.forEach(([c,[k,u,v,w,d,lo,hi,rot=0,,pitch=0]],n) => {
         p.set(c.x+u*c.cos+v*c.sin,MapCore.CITY_Y+(lo+hi)/2,c.z-u*c.sin+v*c.cos);
-        q.setFromAxisAngle(up,c.angle+rot);
+        q.setFromEuler(euler.set(0,c.angle+rot,pitch,'YZX'));
         mesh.setMatrixAt(n,m.compose(p,q,s.set(w,hi-lo,d)));
         mesh.setColorAt(n,color.set(PART_COLORS[k-1]));
       });
       group.add(mesh);
     }
+  }
+  const lawns = world.cities.flatMap(c => (c.greens || []).map(g => [c,g]));
+  if (lawns.length) {
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial({color:MATERIALS.Grass}),lawns.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0,1,0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    lawns.forEach(([c,[u,v,hw,hd,a]],n) => {
+      p.set(c.x+u*c.cos+v*c.sin,MapCore.CITY_Y+0.75,c.z-u*c.sin+v*c.cos);
+      q.setFromAxisAngle(up,c.angle+a);
+      mesh.setMatrixAt(n,m.compose(p,q,s.set(hw*2,1.5,hd*2)));
+    });
+    group.add(mesh);
   }
   const showWater = water ? water.visible : true, showCaves = caveGroup ? caveGroup.visible : false, showSpawns = spawnGroup ? spawnGroup.visible : true, showCurrents = currentGroup ? currentGroup.visible : true;
   water = new THREE.Mesh(new THREE.PlaneGeometry(S,S).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({color:0x1f6f9c,transparent:true,opacity:0.62,depthWrite:false}));
@@ -2267,9 +2348,17 @@ const show = () => {
       pen.translate(u*k,v*k);
       pen.rotate(-rot);
       pen.fillStyle = '#'+PART_COLORS[kind-1].toString(16).padStart(6,'0');
-      if (wedge) {
+      if (wedge === 1) {
         pen.beginPath(); pen.moveTo(-w*k/2,d*k/2); pen.lineTo(w*k/2,d*k/2); pen.lineTo(-w*k/2,-d*k/2); pen.fill();
       } else pen.fillRect(-w*k/2,-d*k/2,Math.max(0.6,w*k),Math.max(0.6,d*k));
+      pen.restore();
+    }
+    pen.fillStyle = MATERIALS.Grass;
+    for (const [u,v,hw,hd,a] of c.greens || []) {
+      pen.save();
+      pen.translate(u*k,v*k);
+      pen.rotate(-a);
+      pen.fillRect(-hw*k,-hd*k,hw*2*k,hd*2*k);
       pen.restore();
     }
     pen.restore();
@@ -2641,6 +2730,20 @@ const github = async (path,method = 'GET',body) => {
   }
   return res.json();
 };
+const hex = buffer => [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2,'0')).join('');
+const bytesOf = file => file.base64 !== undefined ? Uint8Array.from(atob(file.base64),c => c.charCodeAt(0)) : new TextEncoder().encode(file.content);
+const blobSha = async bytes => {
+  const head = new TextEncoder().encode('blob '+bytes.length+'\0'), all = new Uint8Array(head.length+bytes.length);
+  all.set(head); all.set(bytes,head.length);
+  return hex(await crypto.subtle.digest('SHA-1',all));
+};
+const repoFiles = async (repo,ref,folders) => {
+  const found = new Map(), root = await github(repo+'/git/trees/'+ref);
+  for (const entry of root.tree) if (entry.type === 'tree' && folders.includes(entry.path)) {
+    for (const file of (await github(repo+'/git/trees/'+entry.sha)).tree) found.set(entry.path+'/'+file.path,file.sha);
+  }
+  return found;
+};
 const persist = () => {
   try {
     const token = $('ghToken').value.trim();
@@ -2666,22 +2769,46 @@ $('send').onclick = async () => {
     const branch = info.default_branch;
     const {set, placements} = buildingPlan();
     const map = {...JSON.parse(MapCore.mapData(world)), buildingSet: set.id, buildingPlacements: placements};
-    const files = [['Buildings/buildings.json',JSON.stringify(set)],['Map/terrain.luau',source(false)],['Map/map.json',JSON.stringify(map)]];
-    const tree = files.map(([path,content]) => ({path,mode:'100644',type:'blob',content}));
-    const binary = [...await TreeGen.treeFiles(tell), {path:'Map/minimap.png', base64:miniMake().toDataURL('image/png').split(',')[1]}];
-    for (const f of binary) {
-      tell('Uploading '+f.path+'…');
-      tree.push({path:f.path,mode:'100644',type:'blob',sha:(await github(repo+'/git/blobs','POST',{content:f.base64,encoding:'base64'})).sha});
-    }
+    tell('Checking what changed…');
+    const folders = ['Map','Trees','Buildings'];
+    let head = (await github(repo+'/git/ref/heads/'+branch)).object.sha;
+    let have = await repoFiles(repo,head,folders);
+    let oldTrees = [];
+    if (have.has('Trees/trees.json')) oldTrees = JSON.parse(atob((await github(repo+'/git/blobs/'+have.get('Trees/trees.json'))).content.replace(/\s/g,''))).trees || [];
+    const files = [
+      {path:'Buildings/buildings.json',content:JSON.stringify(set)},
+      {path:'Map/terrain.luau',content:source(false)},
+      {path:'Map/map.json',content:JSON.stringify(map)},
+      ...await TreeGen.treeFiles(tell,oldTrees,path => have.has(path)),
+      {path:'Map/minimap.png',base64:miniMake().toDataURL('image/png').split(',')[1]}
+    ];
+    for (const f of files) f.sha = await blobSha(bytesOf(f));
+    const uploaded = new Set();
     for (let attempt = 0; ; attempt++) {
-      const head = (await github(repo+'/git/ref/heads/'+branch)).object.sha;
+      if (attempt) {
+        head = (await github(repo+'/git/ref/heads/'+branch)).object.sha;
+        have = await repoFiles(repo,head,folders);
+      }
+      const changed = files.filter(f => have.get(f.path) !== f.sha);
+      if (!changed.length) { tell('Nothing changed since the last export, so nothing was sent.'); return; }
+      const tree = [];
+      for (const f of changed) {
+        if (!uploaded.has(f.sha)) {
+          tell('Uploading '+f.path+'…');
+          await github(repo+'/git/blobs','POST',f.base64 !== undefined ? {content:f.base64,encoding:'base64'} : {content:f.content,encoding:'utf-8'});
+          uploaded.add(f.sha);
+        }
+        tree.push({path:f.path,mode:'100644',type:'blob',sha:f.sha});
+      }
       const commit = await github(repo+'/git/commits/'+head);
       const made = await github(repo+'/git/trees','POST',{base_tree:commit.tree.sha,tree});
-      const next = await github(repo+'/git/commits','POST',{message:'Export map, buildings and trees from MdlTrace',tree:made.sha,parents:[head]});
-      try { await github(repo+'/git/refs/heads/'+branch,'PATCH',{sha:next.sha}); break; }
-      catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
+      const next = await github(repo+'/git/commits','POST',{message:'Export from MdlTrace: '+changed.map(f => f.path).join(', ').slice(0,200),tree:made.sha,parents:[head]});
+      try {
+        await github(repo+'/git/refs/heads/'+branch,'PATCH',{sha:next.sha});
+        tell('Sent '+changed.length+' changed file'+(changed.length === 1 ? '' : 's')+': '+changed.map(f => f.path).join(', ')+'. Wait for the workflows, then run Publish Edited Scripts.');
+        break;
+      } catch (e) { if (e.status !== 422 || attempt >= 3) throw e; }
     }
-    tell('Sent Map/, Buildings/ and Trees/ ('+set.buildings.length+' building designs, '+placements.length+' placed, '+(binary.length-2)/2+' trees). Wait for the Convert and minimap workflows, then run Publish Edited Scripts.');
   } catch (e) {
     console.error(e);
     tell(e.message || String(e));
@@ -2701,7 +2828,7 @@ const miniCanvas = (size = 1024) => {
   for (let k = -1; k <= n; k++) for (let i = -1; i <= n; i++) {
     const [h,isl,paved,,wet] = column(-S/2+(i+0.5)*step,-S/2+(k+0.5)*step), at = (k+1)*W+i+1;
     L[at] = h < wet ? 1 : 0;
-    H[at] = h; P[at] = paved ? 1 : 0; I[at] = isl === -2 ? 1 : 0;
+    H[at] = h; P[at] = paved && paved !== 2 ? 1 : 0; I[at] = isl === -2 ? 1 : 0;
   }
   const blur = a => {
     const b = new Float32Array(a.length);
@@ -2753,10 +2880,20 @@ const miniCanvas = (size = 1024) => {
       oc.save();
       oc.translate(u*k,v*k);
       oc.rotate(-rot);
-      if (wedge) { oc.beginPath(); oc.moveTo(-w*k/2,d*k/2); oc.lineTo(w*k/2,d*k/2); oc.lineTo(-w*k/2,-d*k/2); oc.fill(); }
+      if (wedge === 1) { oc.beginPath(); oc.moveTo(-w*k/2,d*k/2); oc.lineTo(w*k/2,d*k/2); oc.lineTo(-w*k/2,-d*k/2); oc.fill(); }
       else oc.fillRect(-w*k/2,-d*k/2,Math.max(0.8,w*k),Math.max(0.8,d*k));
       oc.restore();
     }
+    oc.restore();
+  }
+  oc.fillStyle = MATERIALS.Grass;
+  for (const c of world.cities) for (const [u,v,hw,hd,a] of c.greens || []) {
+    oc.save();
+    oc.translate(px(c.x),px(c.z));
+    oc.rotate(-c.angle);
+    oc.translate(u*k,v*k);
+    oc.rotate(-a);
+    oc.fillRect(-hw*k,-hd*k,hw*2*k,hd*2*k);
     oc.restore();
   }
   oc.fillStyle = 'rgba(58,62,72,0.92)';
@@ -2789,6 +2926,7 @@ $('miniSend').onclick = async () => {
     if (!info.permissions?.push) throw new Error('This token cannot write to '+REPO+'.');
     const old = await github(path+'?ref='+info.default_branch).catch(e => { if (e.status === 404) return null; throw e; });
     tell('Uploading minimap…');
+    if (old?.sha === await blobSha(bytesOf({base64:png}))) { tell('The minimap has not changed, so nothing was sent.'); return; }
     await github(path,'PUT',{message:'Export minimap from MdlTrace',content:png,branch:info.default_branch,...(old?.sha?{sha:old.sha}:{})});
     tell('Sent Map/minimap.png.');
   } catch (e) {

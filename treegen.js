@@ -187,24 +187,26 @@ export const dispose = m => { m.geometry.dispose(); m.material.map.dispose(); m.
 
 const base64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 
-// Every variation as repo files. trees.json carries a content hash, so the Convert Trees workflow only fires when a tree changed.
-export async function treeFiles(tell = () => {}) {
+// Every variation as repo files. A tree whose settings match the last export is not rebuilt or sent again.
+const VERSION = 1;
+const digest = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, '0')).join('');
+export async function treeFiles(tell = () => {}, previous = [], exists = () => false) {
   const files = [], trees = [];
-  let all = '';
   for (const type of [...Object.keys(PRESETS), ...DEBRIS]) {
     const o = settings(type);
     for (let k = 0; k < o.vars; k++) {
-      const name = `${type}_${k + 1}`, m = build(type, vary(o, k)); m.name = name;
+      const name = `${type}_${k + 1}`, look = vary(o, k), key = await digest(JSON.stringify([VERSION, type, look, k]));
+      trees.push({name, type, key});
+      if (previous.some(t => t.name === name && t.key === key) && exists(`Trees/${name}.glb`) && exists(`Trees/${name}.png`)) continue;
+      const m = build(type, look); m.name = name;
       tell('Building ' + name + '…');
       const glb = base64(new Uint8Array(await new GLTFExporter().parseAsync(m, {binary: true})));
       const png = (DEBRIS.includes(type) ? flipped(m.material.map.image) : m.material.map.image).toDataURL('image/png').split(',')[1];
       dispose(m);
       files.push({path: `Trees/${name}.glb`, base64: glb}, {path: `Trees/${name}.png`, base64: png});
-      trees.push({name, type});
-      all += glb + png;
     }
   }
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(all)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const hash = await digest(trees.map(t => t.key).join(''));
   files.push({path: 'Trees/trees.json', base64: btoa(JSON.stringify({hash, trees}))});
   return files;
 }

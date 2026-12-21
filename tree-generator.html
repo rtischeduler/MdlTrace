@@ -29,7 +29,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {zipSync} from 'fflate';
-import {PRESETS, KEY, store, settings, vary, build, dispose, treeFiles} from './treegen.js';
+import {PRESETS, KEY, store, settings, vary, build, dispose, treeFiles} from './treegen.js?v=2';
 
 const $ = id => document.getElementById(id);
 const SLIDERS = [['height','Height',10,120],['width','Trunk width',0.5,8],['lean','Trunk bend',0,1],['spread','Canopy size',4,40],['count','Branches / tiers',3,14],['size','Leaf size',2,20],['seed','Shape seed',1,99],['vars','Variations',1,20]];
