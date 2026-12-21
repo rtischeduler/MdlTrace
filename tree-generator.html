@@ -6,17 +6,17 @@ aside{overflow-y:auto;padding:12px;background:#101413;display:flex;flex-directio
 select,button,textarea{background:#1d2623;color:inherit;border:1px solid #232c29;border-radius:8px;padding:7px}button{cursor:pointer}textarea{font:11px monospace;height:110px}a{color:#c4ff4d}main{min-width:0;min-height:0}canvas{display:block}
 @media(max-width:700px){body{grid-template-columns:1fr;grid-template-rows:55vh auto;height:auto}main{order:-1}}
 </style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","fflate":"https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"}}</script>
 </head><body>
 <aside>
 <a href="index.html">&larr; Home</a><b>Tree Generator</b>
-<label>Type<select id="type"><option value="leafy">Leafy tree</option><option value="palm">Palm</option><option value="gold">Golden palm</option><option value="cone">Small cone tree</option><option value="pine">Tall pine</option></select></label>
+<label>Type<select id="type"><option value="leafy">Leafy tree</option><option value="palm">Palm</option><option value="gold">Golden palm</option><option value="cone">Small cone tree</option></select></label>
 <div id="sliders" style="display:contents"></div>
 <label>Leaf colour<input id="leaf" type="color"></label>
 <label>Trunk colour<input id="bark" type="color"></label>
-<button id="all">Export tree (.glb, separate parts)</button>
-<button id="each">Export each part as its own file</button>
-<div>In Studio, import with <b>File &gt; Import 3D</b> (units: Stud). Then select the model, paste this into the Command Bar and run it:</div>
+<button id="all">Export all trees (.zip of .glb files)</button>
+<button id="reset">Reset this tree type</button>
+<div>Unzip, then import each .glb with <b>File &gt; Import 3D</b> (units: Stud). Select the imported trees, paste this into the Command Bar and run it:</div>
 <textarea id="lua" readonly></textarea><button id="copy">Copy script</button>
 </aside>
 <main id="view"></main>
@@ -24,18 +24,18 @@ select,button,textarea{background:#1d2623;color:inherit;border:1px solid #232c29
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+import {zipSync} from 'fflate';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = id => document.getElementById(id);
-const SLIDERS = [['height','Height',10,120],['width','Trunk width',0.5,8],['lean','Trunk bend',0,1],['spread','Canopy size',4,40],['count','Branches / tiers',3,14],['size','Leaf size',2,20],['seed','Variation',1,99]];
+const SLIDERS = [['height','Height',10,120],['width','Trunk width',0.5,8],['lean','Trunk bend',0,1],['spread','Canopy size',4,40],['count','Branches / tiers',3,14],['size','Leaf size',2,20],['seed','Shape seed',1,99],['vars','Variations',1,20]];
 const PRESETS = {
   leafy:{height:32,width:2,lean:0.2,spread:16,count:7,size:10,leaf:'#4d7a2a',bark:'#3b2f25'},
   palm:{height:30,width:1.8,lean:0.45,spread:16,count:6,size:5,leaf:'#7c9638',bark:'#a08a52'},
   gold:{height:34,width:2,lean:0.3,spread:18,count:6,size:5,leaf:'#f2bc2e',bark:'#c9952c'},
-  cone:{height:18,width:1.4,lean:0,spread:8,count:7,size:6,leaf:'#2f5b2b',bark:'#4a3626'},
-  pine:{height:70,width:3,lean:0,spread:22,count:9,size:8,leaf:'#2e5e34',bark:'#5b3f2a'}
+  cone:{height:18,width:1.4,lean:0,spread:8,count:7,size:6,leaf:'#2f5b2b',bark:'#4a3626'}
 };
-for (const [id, name, min, max] of SLIDERS) $('sliders').insertAdjacentHTML('beforeend', `<label>${name}<input id="${id}" type="range" min="${min}" max="${max}" step="${id === 'lean' || id === 'width' ? 0.05 : 1}" value="1"></label>`);
+for (const [id, name, min, max] of SLIDERS) $('sliders').insertAdjacentHTML('beforeend', `<label>${name}<input id="${id}" type="range" min="${min}" max="${max}" step="${id === 'lean' || id === 'width' ? 0.05 : 1}" value="1" oninput="this.parentNode.title=this.value"></label>`);
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
 $('view').append(renderer.domElement);
@@ -46,7 +46,7 @@ const sun = new THREE.DirectionalLight('#fff4dd', 2); sun.position.set(40, 80, 3
 const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 40).rotateX(-Math.PI/2), new THREE.MeshLambertMaterial({color:'#a9945f'}));
 scene.add(sun, new THREE.HemisphereLight('#dfefff', '#5a5040', 1.6), ground);
 
-let rand, tree;
+let rand, row = new THREE.Group(); scene.add(row);
 const rng = a => () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t ^= t + Math.imul(t ^ t >>> 7, 61 | t); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const between = (a, b) => a + rand() * (b - a);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -56,8 +56,7 @@ function texture(colour, draw) {
   const g = c.getContext('2d'), base = new THREE.Color(colour);
   const tone = f => '#' + base.clone().multiplyScalar(f).getHexString();
   draw(g, tone);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
+  return c;
 }
 function leafShape(g, x, y, angle, len, wide, fill) {
   g.save(); g.translate(x, y); g.rotate(angle); g.fillStyle = fill; g.beginPath();
@@ -82,20 +81,12 @@ function limb(points, r0, r1) {
   const g = new THREE.TubeGeometry(curve, seg, 1, sides), p = g.attributes.position, uv = g.attributes.uv, v = V(0,0,0);
   for (let i = 0; i <= seg; i++) {
     const c = curve.getPointAt(i/seg), r = r0 + (r1 - r0) * i/seg;
-    for (let j = 0; j <= sides; j++) { const k = i*(sides+1) + j; v.fromBufferAttribute(p, k).sub(c).multiplyScalar(r).add(c); p.setXYZ(k, v.x, v.y, v.z); uv.setXY(k, j/sides, i/seg * curve.getLength() / 12); }
+    for (let j = 0; j <= sides; j++) { const k = i*(sides+1) + j; v.fromBufferAttribute(p, k).sub(c).multiplyScalar(r).add(c); p.setXYZ(k, v.x, v.y, v.z); uv.setXY(k, 0.005 + j/sides*0.49, i/seg); /* left half of the texture: bark */ }
   }
   g.computeVertexNormals(); return g;
 }
 function clump(at, size, out) {
   for (let i = 0; i < 6; i++) out.push(new THREE.PlaneGeometry(size, size).rotateX(between(-1.2, 1.2)).rotateY(i*1.05 + rand()).translate(at.x + between(-1, 1)*size*0.15, at.y + between(-1, 1)*size*0.15, at.z + between(-1, 1)*size*0.15));
-}
-// A rectangle with short, squarish curved corners, tilted down (droop) and turned to face outwards.
-function pad(length, wide, droop, angle, y) {
-  const w = wide/2, c = Math.min(wide, length)*0.28, s = new THREE.Shape();
-  s.moveTo(c, -w).lineTo(length - c, -w).quadraticCurveTo(length, -w, length, -w + c).lineTo(length, w - c).quadraticCurveTo(length, w, length - c, w)
-   .lineTo(c, w).quadraticCurveTo(0, w, 0, w - c).lineTo(0, -w + c).quadraticCurveTo(0, -w, c, -w);
-  return new THREE.ExtrudeGeometry(s, {depth: wide*0.14, bevelEnabled: false, curveSegments: 3})
-    .rotateX(-Math.PI/2).rotateZ(-droop).translate(0.2, y, 0).rotateY(angle);
 }
 function frond(top, angle, length, wide, out) {
   const g = new THREE.PlaneGeometry(length, wide, 10, 2).rotateX(-Math.PI/2), p = g.attributes.position, rise = between(0.15, 0.55);
@@ -103,13 +94,29 @@ function frond(top, angle, length, wide, out) {
   g.computeVertexNormals(); out.push(g.rotateY(angle).translate(top.x, top.y, top.z));
 }
 
-function build() {
-  const o = Object.fromEntries(SLIDERS.map(([id]) => [id, +$(id).value])), type = $('type').value;
-  const leaf = $('leaf').value, bark = $('bark').value, palm = type === 'palm' || type === 'gold';
+// Settings are kept per tree type in this browser.
+const KEY = 'mdltrace.trees';
+let store = {};
+try { store = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+const settings = type => ({...PRESETS[type], vars: 1, ...store[type]});
+
+// Variation 0 is the original; the others nudge size, shape and colour a little.
+function vary(o, k) {
+  if (!k) return o;
+  rand = rng(o.seed*131 + k*7919);
+  const scale = (v, by) => v * between(1 - by, 1 + by);
+  const tint = hex => '#' + new THREE.Color(hex).offsetHSL(between(-0.015, 0.015), between(-0.05, 0.05), between(-0.03, 0.03)).getHexString();
+  return {...o, height: scale(o.height, 0.18), width: scale(o.width, 0.12), spread: scale(o.spread, 0.15), size: scale(o.size, 0.12),
+    lean: Math.min(1, scale(o.lean, 0.35)), seed: o.seed + k*101, leaf: tint(o.leaf), bark: tint(o.bark)};
+}
+
+// One tree = one mesh with one texture: bark on the left half, leaves on the right.
+function build(type, o) {
+  const palm = type === 'palm' || type === 'gold';
   rand = rng(o.seed * 977);
   const wood = [], leaves = [], H = o.height, bend = o.lean * H * 0.25, dir = rand()*6.283;
   const at = t => V(Math.cos(dir)*bend*t*t, H*t, Math.sin(dir)*bend*t*t);
-  const trunkTop = type === 'pine' ? 0.95 : type === 'cone' ? 0.3 : palm ? 1 : 0.8;
+  const trunkTop = type === 'cone' ? 0.3 : palm ? 1 : 0.8;
   wood.push(limb([0, 0.25, 0.5, 0.75, 1].map(t => at(t*trunkTop)), o.width/2, o.width/2 * (palm ? 0.6 : 0.35)));
   if (palm) for (let i = 0; i < o.count; i++) frond(at(1), i/o.count*6.283 + between(-0.3, 0.3), o.spread*between(0.75, 1.1), o.size, leaves);
   else if (type === 'leafy') {
@@ -120,65 +127,83 @@ function build() {
       clump(end, o.size, leaves);
     }
     clump(at(0.92), o.size*1.2, leaves);
-  } else if (type === 'cone') {
-    for (let i = 0; i < o.count; i++) { const t = i/(o.count - 1); clump(at(0.25 + 0.7*t), Math.max(o.size*0.4, o.spread*(1 - t*0.8)), leaves); }
   } else {
-    // Layers of flat leaf pads pointing away from the trunk, getting shorter towards the top.
-    const layers = Math.round(o.count*1.6);
-    for (let i = 0; i < layers; i++) {
-      const t = i/(layers - 1), r = o.spread/2 * (1 - 0.82*t), wide = o.size*0.55*(1 - 0.5*t);
-      const n = Math.max(5, Math.min(14, Math.round(6.283*r/(wide*0.8))));
-      for (let j = 0; j < n; j++) leaves.push(pad(r*between(0.85, 1.1), wide, between(0.2, 0.45), (j + i*0.5)/n*6.283 + between(-0.12, 0.12), H*(0.18 + 0.75*t) + between(-0.5, 0.5)));
-    }
-    // Upright pads close the tip.
-    for (let j = 0; j < 5; j++) leaves.push(pad(H*0.07, o.size*0.22, -1.2, j*1.257, H*0.93));
+    for (let i = 0; i < o.count; i++) { const t = i/(o.count - 1); clump(at(0.25 + 0.7*t), Math.max(o.size*0.4, o.spread*(1 - t*0.8)), leaves); }
   }
-  const solid = type === 'pine';
-  const mat = (colour, map, cut) => new THREE.MeshStandardMaterial({color: map ? '#ffffff' : colour, map, roughness: 0.9, metalness: 0, alphaTest: cut ? 0.5 : 0, side: cut ? THREE.DoubleSide : THREE.FrontSide});
-  if (tree) { scene.remove(tree); tree.traverse(m => { if (m.isMesh) { m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); } }); }
-  tree = new THREE.Group(); tree.name = `Tree_${type}_${o.seed}`;
-  const trunk = new THREE.Mesh(mergeGeometries(wood), mat(bark, solid ? null : barkTex(bark, palm), false)); trunk.name = 'Trunk';
-  const crown = new THREE.Mesh(mergeGeometries(leaves), mat(leaf, solid ? null : palm ? frondTex(leaf) : clumpTex(leaf), !solid)); crown.name = 'Leaves';
-  tree.add(trunk, crown); scene.add(tree);
-  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i+2), 16)).join(', ');
-  $('lua').value = `for _, root in game:GetService("Selection"):Get() do
-  for _, p in root:GetDescendants() do
+  for (const g of leaves) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 0.505 + uv.getX(i)*0.49); }
+  const atlas = document.createElement('canvas'); atlas.width = 1024; atlas.height = 512;
+  const g = atlas.getContext('2d');
+  g.drawImage(barkTex(o.bark, palm), 0, 0);
+  g.drawImage((palm ? frondTex : clumpTex)(o.leaf), 512, 0);
+  const map = new THREE.CanvasTexture(atlas); map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(mergeGeometries([...wood, ...leaves]), new THREE.MeshStandardMaterial({map, roughness: 0.9, metalness: 0, alphaTest: 0.5, side: THREE.DoubleSide}));
+  mesh.geometry.computeBoundingBox();
+  return mesh;
+}
+const dispose = m => { m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); };
+
+// Preview: the chosen type with all its variations side by side.
+function show() {
+  const type = $('type').value, o = settings(type);
+  for (const m of [...row.children]) { row.remove(m); dispose(m); }
+  const cols = Math.ceil(Math.sqrt(o.vars)), gap = o.spread*2 + 4;
+  for (let k = 0; k < o.vars; k++) {
+    const m = build(type, vary(o, k));
+    m.position.set((k % cols - (cols - 1)/2)*gap, 0, (Math.floor(k/cols) - (Math.ceil(o.vars/cols) - 1)/2)*gap);
+    row.add(m);
+  }
+  ground.scale.setScalar(Math.max(1, cols*gap/90));
+}
+function frame() {
+  const o = settings($('type').value), h = Math.max(o.height, Math.ceil(Math.sqrt(o.vars))*o.spread*1.4);
+  controls.target.set(0, o.height*0.45, 0); camera.position.set(h*1.1, h*0.9, h*1.5); controls.update();
+}
+function load() {
+  const o = settings($('type').value);
+  for (const [id] of SLIDERS) $(id).value = o[id];
+  $('leaf').value = o.leaf; $('bark').value = o.bark;
+  show(); frame();
+}
+function changed() {
+  store[$('type').value] = {...Object.fromEntries(SLIDERS.map(([id]) => [id, +$(id).value])), leaf: $('leaf').value, bark: $('bark').value};
+  try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {}
+  show();
+}
+async function exportAll() {
+  $('all').disabled = true;
+  try {
+    const files = {};
+    for (const type of Object.keys(PRESETS)) {
+      const o = settings(type);
+      for (let k = 0; k < o.vars; k++) {
+        const m = build(type, vary(o, k)); m.name = `${type}_${k + 1}`;
+        files[m.name + '.glb'] = new Uint8Array(await new GLTFExporter().parseAsync(m, {binary: true}));
+        dispose(m);
+      }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([zipSync(files)])); a.download = 'trees.zip'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } finally { $('all').disabled = false; }
+}
+$('lua').value = `for _, root in game:GetService("Selection"):Get() do
+  local list = root:GetDescendants()
+  table.insert(list, root)
+  for _, p in list do
     if not p:IsA("MeshPart") then continue end
-    local isTrunk = p.Name:find("Trunk") ~= nil
     p.Anchored = true
-    p.Material = if isTrunk then Enum.Material.Wood else Enum.Material.Grass
-    ${solid ? `p.TextureID = ""
-    local old = p:FindFirstChildOfClass("SurfaceAppearance")
-    if old then old:Destroy() end
-    p.Color = if isTrunk then Color3.fromRGB(${rgb(bark)}) else Color3.fromRGB(${rgb(leaf)})` : `p.DoubleSided = not isTrunk
+    p.DoubleSided = true
     local look = p:FindFirstChildOfClass("SurfaceAppearance")
-    if look and not isTrunk then look.AlphaMode = Enum.AlphaMode.Transparency end`}
+    if look then look.AlphaMode = Enum.AlphaMode.Transparency end
   end
 end`;
-}
-
-function frame() {
-  const h = +$('height').value;
-  controls.target.set(0, h*0.5, 0); camera.position.set(h*1.1, h*0.8, h*1.4); controls.update();
-}
-function preset() {
-  const p = PRESETS[$('type').value];
-  for (const [id] of SLIDERS) $(id).value = p[id] ?? 1;
-  $('leaf').value = p.leaf; $('bark').value = p.bark;
-  build(); frame();
-}
-async function save(object, name) {
-  const data = await new GLTFExporter().parseAsync(object, {binary: true});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data])); a.download = name + '.glb'; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-$('type').onchange = preset;
-for (const id of [...SLIDERS.map(s => s[0]), 'leaf', 'bark']) $(id).oninput = build;
-$('all').onclick = () => save(tree, tree.name);
-$('each').onclick = async () => { for (const part of tree.children) await save(part, `${tree.name}_${part.name}`); };
+$('type').onchange = load;
+for (const id of [...SLIDERS.map(x => x[0]), 'leaf', 'bark']) $(id).onchange = changed;
+$('vars').onchange = () => { changed(); frame(); };
+$('all').onclick = exportAll;
+$('reset').onclick = () => { delete store[$('type').value]; try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} load(); };
 $('copy').onclick = () => navigator.clipboard.writeText($('lua').value);
 new ResizeObserver(() => { const {clientWidth: w, clientHeight: h} = $('view'); renderer.setSize(w, h); camera.aspect = w/h; camera.updateProjectionMatrix(); }).observe($('view'));
-preset();
+load();
 renderer.setAnimationLoop(() => renderer.render(scene, camera));
 </script>
 </body></html>
