@@ -576,7 +576,7 @@ const MapCore = (() => {
       if (rim.length < 16) continue;
       rim.sort((p, q) => p - q);
       const level = Math.floor(rim[4] / 4) * 4;
-      if (level < 8 || rim[15] - rim[0] > 110) continue;
+      if (level < 16 || rim[15] - rim[0] > 110) continue;
       world.lakes.push([round(x), round(z), round(size), level, round(12 + r() * 30)]);
       if (spills(column, world.lakes[world.lakes.length - 1])) world.lakes.pop();
     }
@@ -1127,7 +1127,7 @@ const MapCore = (() => {
         const t = Math.sqrt(dx * dx + dz * dz) / (lr * (1 + N.fbm(x / (lr * 0.7) + 3, z / (lr * 0.7)) * 1.1 + N.fbm(x / (lr * 0.25) + 9, z / (lr * 0.25)) * 0.35));
         if (t >= 2) continue;
         if (t < 1.3) {
-          h = t < 1 ? level - 1.5 - deep * sm((1 - t) * 1.4) : level - 1.5 + (t - 1) / 0.3 * 4.5;
+          h = t < 1 ? Math.max(2, level - 1.5 - deep * sm((1 - t) * 1.4)) : level - 1.5 + (t - 1) / 0.3 * 4.5;
           wet = level;
         } else {
           const w = sm((t - 1.3) / 0.7);
@@ -1470,7 +1470,7 @@ local function column(x, z)
 			local t = sqrt(dx * dx + dz * dz) / (lr * (1 + fbm(x / (lr * 0.7) + 3, z / (lr * 0.7)) * 1.1 + fbm(x / (lr * 0.25) + 9, z / (lr * 0.25)) * 0.35))
 			if t >= 2 then continue end
 			if t < 1.3 then
-				h = if t < 1 then level - 1.5 - deep * sm((1 - t) * 1.4) else level - 1.5 + (t - 1) / 0.3 * 4.5
+				h = if t < 1 then max(2, level - 1.5 - deep * sm((1 - t) * 1.4)) else level - 1.5 + (t - 1) / 0.3 * 4.5
 				wet = level
 			else
 				local w = sm((t - 1.3) / 0.7)
