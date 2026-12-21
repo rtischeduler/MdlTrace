@@ -62,10 +62,12 @@ export const KEY = 'mdltrace.trees';
 export let store = {};
 export const reload = () => { try { store = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {} };
 reload();
-export const settings = type => ({...PRESETS[type], vars: 1, ...store[type]});
+export const DEBRIS = ['log', 'rock'];
+export const settings = type => DEBRIS.includes(type) ? {vars: 2} : ({...PRESETS[type], vars: 1, ...store[type]});
 
 // Variation 0 is the original; the others nudge size, shape and colour a little.
 export function vary(o, k) {
+  if (o.seed === undefined && o.height === undefined) return {...o, k};
   if (!k) return o;
   rand = rng(o.seed*131 + k*7919);
   const scale = (v, by) => v * between(1 - by, 1 + by);
@@ -74,8 +76,85 @@ export function vary(o, k) {
     lean: Math.min(1, scale(o.lean, 0.35)), seed: o.seed + k*101, leaf: tint(o.leaf), bark: tint(o.bark)};
 }
 
+// Fallen logs and boulders: two fixed shapes each. Logs keep bark on the left half of the texture and end grain on the right.
+const lump = (x, y, z) => Math.sin(x*3.1 + y*1.7) * Math.sin(y*2.9 - z*2.3) * Math.sin(z*3.7 + x*1.3);
+const finish = (parts, atlas) => {
+  const map = new THREE.CanvasTexture(atlas); map.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(mergeGeometries(parts.map(g => g.index ? g.toNonIndexed() : g)), new THREE.MeshStandardMaterial({map, roughness: 1, metalness: 0, side: THREE.DoubleSide}));
+  mesh.geometry.computeBoundingBox();
+  return mesh;
+};
+const speckle = (g, x, w, colour, n, sx, sy, lo, hi) => {
+  const c = new THREE.Color(colour);
+  for (let i = 0; i < n; i++) { g.fillStyle = '#' + c.clone().multiplyScalar(between(lo, hi)).getHexString(); g.fillRect(x + rand()*(w - sx), rand()*(512 - sy), between(1, sx), between(1, sy)); }
+};
+function buildLog(k) {
+  rand = rng(4111 + k*53);
+  const atlas = document.createElement('canvas'); atlas.width = 1024; atlas.height = 512;
+  const g = atlas.getContext('2d'), bark = k ? '#4a3b2c' : '#5a4330';
+  g.fillStyle = bark; g.fillRect(0, 0, 512, 512); speckle(g, 0, 512, bark, 3200, 7, 70, 0.45, 1.45);
+  for (let i = 0; i < (k ? 150 : 45); i++) { g.fillStyle = `rgba(${70 + rand()*30},${100 + rand()*40},40,0.75)`; g.beginPath(); g.ellipse(rand()*500, rand()*512, between(5, 22), between(4, 14), rand()*3, 0, 6.283); g.fill(); }
+  g.fillStyle = '#a9824f'; g.fillRect(512, 0, 512, 512); speckle(g, 512, 512, '#a9824f', 900, 6, 6, 0.75, 1.2);
+  for (let r = 245; r > 6; r -= between(13, 26)) { g.strokeStyle = '#6e4f2e'; g.lineWidth = between(2, 6); g.beginPath(); g.arc(768, 256, r, 0, 6.283); g.stroke(); }
+  g.strokeStyle = '#3f2c1a'; g.lineWidth = 5;
+  for (let i = 0; i < 6; i++) { const a = rand()*6.283; g.beginPath(); g.moveTo(768, 256); g.lineTo(768 + Math.cos(a)*between(90, 240), 256 + Math.sin(a)*between(90, 240)); g.stroke(); }
+  const R = k ? 1 : 0.7, L = k ? 9 : 11, sides = 14, seg = 14;
+  const jag = Array.from({length: sides}, () => between(-0.55, 0.35));
+  const ring = (i, j) => {
+    const t = i/seg, a = j/sides*6.283, flare = k ? 1 + 0.55*Math.pow(1 - t, 6)*(1 + Math.sin(a*5)*0.6) : 1;
+    const r = R*(1 - 0.22*t)*flare*(1 + 0.09*Math.sin(a*7 + t*9) + 0.08*lump(t*4, Math.cos(a)*2, Math.sin(a)*2));
+    const x = (t - 0.5)*L + (i === seg ? jag[j % sides] : 0);
+    return V(x, Math.cos(a)*r + Math.sin(t*3.1)*0.25*(k ? -0.4 : 1), Math.sin(a)*r + Math.sin(t*5 + k)*0.18);
+  };
+  const pos = [], uv = [];
+  const tri = (...v) => v.forEach(([p, u, w]) => { pos.push(p.x, p.y, p.z); uv.push(u, w); });
+  for (let i = 0; i < seg; i++) for (let j = 0; j < sides; j++) {
+    const q = (a, b) => [ring(a, b), 0.005 + b/sides*0.49, a/seg];
+    tri(q(i, j), q(i, j+1), q(i+1, j)); tri(q(i+1, j), q(i, j+1), q(i+1, j+1));
+  }
+  for (const i of [0, seg]) {
+    const mid = V(0, 0, 0); for (let j = 0; j < sides; j++) mid.add(ring(i, j)); mid.divideScalar(sides);
+    const cap = j => { const a = j/sides*6.283; return [ring(i, j), 0.75 + Math.sin(a)*0.23, 0.5 + Math.cos(a)*0.46]; };
+    for (let j = 0; j < sides; j++) i ? tri([mid, 0.75, 0.5], cap(j), cap(j+1)) : tri([mid, 0.75, 0.5], cap(j+1), cap(j));
+  }
+  const body = new THREE.BufferGeometry();
+  body.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  body.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  body.computeVertexNormals();
+  const stubs = (k ? [[-0.5, 0.5], [2, -1]] : [[-2.5, 0.2], [0.6, -0.9], [3, 0.8]]).map(([x, a]) => {
+    const out = V(0, Math.cos(a), Math.sin(a)), base = V(x, 0, 0).addScaledVector(out, R*0.5);
+    return limb([base, base.clone().addScaledVector(out, R*0.8).add(V(0.25, 0, 0)), base.clone().addScaledVector(out, R*1.4).add(V(0.7, 0, 0))], R*0.3, R*0.08);
+  });
+  return finish([body, ...stubs], atlas);
+}
+function buildRock(k) {
+  rand = rng(9001 + k*97);
+  const atlas = document.createElement('canvas'); atlas.width = 1024; atlas.height = 512;
+  const g = atlas.getContext('2d'), stone = k ? '#77736a' : '#6f7274';
+  g.fillStyle = stone; g.fillRect(0, 0, 1024, 512); speckle(g, 0, 1024, stone, 9000, 7, 7, 0.6, 1.4); speckle(g, 0, 1024, stone, 180, 90, 4, 0.55, 0.85);
+  for (let i = 0; i < (k ? 420 : 160); i++) { g.fillStyle = `rgba(${65 + rand()*35},${95 + rand()*40},38,0.6)`; g.beginPath(); g.ellipse(rand()*1024, Math.pow(rand(), 2.4)*(k ? 260 : 180), between(6, 30), between(4, 16), rand()*3, 0, 6.283); g.fill(); }
+  const geo = new THREE.IcosahedronGeometry(1, 4), p = geo.attributes.position, v = V(0, 0, 0);
+  const cuts = Array.from({length: k ? 7 : 11}, () => [V(between(-1, 1), between(-0.4, 1), between(-1, 1)).normalize(), between(0.66, 0.9)]);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).normalize();
+    v.multiplyScalar(1 + lump(v.x*1.4 + k*3, v.y*1.4, v.z*1.4)*0.34 + lump(v.x*3.7, v.y*3.7 + k, v.z*3.7)*0.12);
+    for (const [n, d] of cuts) { const over = v.dot(n) - d; if (over > 0) v.addScaledVector(n, -over*0.93); }
+    v.set(v.x*(k ? 1.5 : 1.1), Math.max(v.y, -0.45)*(k ? 0.62 : 0.9), v.z*(k ? 1.05 : 0.95));
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeBoundingBox();
+  const b = geo.boundingBox, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, Math.abs(Math.atan2(p.getZ(i), p.getX(i)))/Math.PI, (p.getY(i) - b.min.y)/(b.max.y - b.min.y));
+  geo.computeVertexNormals();
+  return finish([geo], atlas);
+}
+// Roblox samples the uploaded image top-down, so debris images are flipped to match the preview.
+const flipped = c => { const out = document.createElement('canvas'); out.width = c.width; out.height = c.height; const g = out.getContext('2d'); g.translate(0, c.height); g.scale(1, -1); g.drawImage(c, 0, 0); return out; };
+
 // One tree = one mesh with one texture: bark on the left half, leaves on the right.
-function build(type, o) {
+export function build(type, o) {
+  if (type === 'log') return buildLog(o.k || 0);
+  if (type === 'rock') return buildRock(o.k || 0);
   const palm = type === 'palm' || type === 'gold';
   rand = rng(o.seed * 977);
   const wood = [], leaves = [], H = o.height, bend = o.lean * H * 0.25, dir = rand()*6.283;
@@ -112,13 +191,13 @@ const base64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 327
 export async function treeFiles(tell = () => {}) {
   const files = [], trees = [];
   let all = '';
-  for (const type of Object.keys(PRESETS)) {
+  for (const type of [...Object.keys(PRESETS), ...DEBRIS]) {
     const o = settings(type);
     for (let k = 0; k < o.vars; k++) {
       const name = `${type}_${k + 1}`, m = build(type, vary(o, k)); m.name = name;
       tell('Building ' + name + '…');
       const glb = base64(new Uint8Array(await new GLTFExporter().parseAsync(m, {binary: true})));
-      const png = m.material.map.image.toDataURL('image/png').split(',')[1];
+      const png = (DEBRIS.includes(type) ? flipped(m.material.map.image) : m.material.map.image).toDataURL('image/png').split(',')[1];
       dispose(m);
       files.push({path: `Trees/${name}.glb`, base64: glb}, {path: `Trees/${name}.png`, base64: png});
       trees.push({name, type});

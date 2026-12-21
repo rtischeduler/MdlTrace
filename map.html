@@ -67,6 +67,7 @@ canvas{display:block}
       <label>Cave systems<input id="caves" type="number" value="10" min="0" max="60"></label>
       <label>Swim-through reefs<input id="reefs" type="number" value="8" min="0" max="40"></label>
       <label>Island tunnels<input id="tunnels" type="checkbox" checked></label>
+      <label>Fallen logs and rocks (0 = none)<input id="debris" type="number" value="1" min="0" max="3" step="0.25"></label>
       <label>Lakes<input id="lakes" type="number" value="14" min="0" max="60"></label>
       <label>Terrain variety (0 = flat)<input id="relief" type="number" value="1" min="0" max="2" step="0.25"></label>
     </section>
@@ -341,7 +342,7 @@ const MapCore = (() => {
     }
   };
   // Mesh asset ids, in the order trees refer to them.
-  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130], ["Dead Tree", 9481603790, 96, 84, 70, 9481603862]];
+  const TREES = [["Desert Tree", 7109191183, 122, 138, 74], ["Palm Tree", 6933683708, 70, 150, 70, 6933683742], ["Normal Tree", 6179785960, 66, 122, 52, 6179786130], ["Dead Tree", 9481603790, 96, 84, 70, 9481603862], ["Fallen Log", 0, 90, 67, 48], ["Rock", 0, 112, 114, 116]];
   const BIOME_TREE = { desert: 1, tropical: 2, forest: 3, rocky: 3, volcanic: 4, snowy: 4 };
   const addTrees = (world, cfg) => {
     const { column } = sampler(world), ra = rng(world.seed * 17 + 3), rb = rng(world.seed * 29 + 11), rc = rng(world.seed * 43 + 5);
@@ -369,6 +370,42 @@ const MapCore = (() => {
         picked.push([kind, i + 1, round(x), round(h), round(z), round(rc() * Math.PI * 2), round(0.7 + rc() * 0.6)]);
       }
       world.trees.push(...picked);
+    });
+  };
+  // Kinds 5 and 6 are fallen logs and rocks. The last number is the height as a share of the tree height.
+  const addDebris = (world, cfg) => {
+    const amount = cfg.debris ?? 1;
+    if (!(amount > 0)) return;
+    const { column } = sampler(world), r = rng(world.seed * 71 + 13), tall = cfg.treeHeight;
+    world.islands.forEach((isl, i) => {
+      const woods = { forest: 1, tropical: 0.55, rocky: 0.3, snowy: 0.2 }[isl.type] || 0;
+      const rocks = Math.round(Math.min(160, isl.r * isl.r / 4500) * amount), logs = Math.round(Math.min(60, isl.r * isl.r / 9000) * woods * amount);
+      const spots = [], lakes = world.lakes.filter(l => Math.hypot(l[0] - isl.x, l[1] - isl.z) < isl.r);
+      const place = (kind, want) => {
+        for (let n = 0, made = 0; made < want && n < want * 12; n++) {
+          let x, z;
+          if (kind === 6 && lakes.length && r() < 0.3) {
+            const l = lakes[Math.floor(r() * lakes.length)], a = r() * Math.PI * 2, d = l[2] * (0.8 + r() * 0.9);
+            x = l[0] + Math.cos(a) * d; z = l[1] + Math.sin(a) * d;
+          } else if (kind === 6 && spots.length && r() < 0.55) {
+            const near = spots[Math.floor(r() * spots.length)];
+            x = near[0] + (r() - 0.5) * 36; z = near[1] + (r() - 0.5) * 36;
+          } else {
+            const a = r() * Math.PI * 2, d = Math.sqrt(r()) * isl.r * 1.05;
+            x = isl.x + Math.cos(a) * d; z = isl.z + Math.sin(a) * d;
+          }
+          const [h, island, paved, brush, wet] = column(x, z);
+          if (island !== i || paved || brush || h < 1.5 || h < wet - 3 || (kind === 5 && h < Math.max(8, wet + 1.5))) continue;
+          const slope = Math.max(Math.abs(column(x + 6, z)[0] - column(x - 6, z)[0]), Math.abs(column(x, z + 6)[0] - column(x, z - 6)[0])) / 12;
+          if (slope > (kind === 5 ? 0.25 : 1.1) || isl.spawns.some(p => Math.hypot(p[0] - x, p[2] - z) < 24)) continue;
+          const size = kind === 5 ? 3.5 + r() * 3.5 : 3 + Math.pow(r(), 2.5) * 19;
+          if (kind === 6) spots.push([x, z]);
+          world.trees.push([kind, i + 1, round(x), round(h - (kind === 6 ? size * 0.18 : 0)), round(z), round(r() * Math.PI * 2), Math.round(size / tall * 1000) / 1000]);
+          made++;
+        }
+      };
+      place(6, rocks);
+      place(5, logs);
     });
   };
   const generate = cfg => {
@@ -497,6 +534,7 @@ const MapCore = (() => {
       cap(mx - 24, -46, mz, mx + 24, -46, mz, 30);
     }
     addRoads(world, cfg.roads || []);
+    addLakes(world, cfg.lakes ?? 14);
     addSpawns(world, cfg.spawns);
     if (kaiju) addBridges(world);
     const ground = sampler(world).column;
@@ -504,7 +542,7 @@ const MapCore = (() => {
     for (const a of world.arches) a[1] = round(Math.max(0, ground(a[0], a[2])[0] - 6));
     addCurrents(world, cfg);
     addTrees(world, cfg);
-    addLakes(world, cfg.lakes ?? 14);
+    addDebris(world, cfg);
     return world;
   };
   // Lakes sit in their own basin: the water level is taken from the ground around them and the rim is kept above it.
@@ -1874,7 +1912,7 @@ const $ = id => document.getElementById(id);
 const MATERIALS = {Grass:'#5f8f3e',LeafyGrass:'#46742f',Sand:'#d9c78f',Sandstone:'#b98d5c',Rock:'#75736e',Slate:'#5e656b',Basalt:'#35353a',CrackedLava:'#d4572a',Ground:'#77603f',Mud:'#4d3d2c',Snow:'#e9eef2',Glacier:'#a9d4e2',Ice:'#bfe0ee',Limestone:'#cfc6a8',Salt:'#dcd6cc',Brick:'#b0605a',Cobblestone:'#8a8780',Pavement:'#8d8d86',Concrete:'#a6a49c',Asphalt:'#45464a'};
 const ROLES = [['beach','Beach','Sand'],['grass','Grass','Grass'],['forest','Forest floor','LeafyGrass'],['dirt','Dirt','Ground'],['cliff','Stone / cliffs','Rock'],['desert','Desert rock','Sandstone'],['snow','Snow','Snow'],['volcanic','Volcanic rock','Basalt'],['lava','Lava patches','CrackedLava'],['city','Under the city','Slate'],['seabed','Seabed','Sand'],['seabedRock','Seabed stone','Slate'],['trench','Trench floor','Basalt']];
 const PART_COLORS = MapCore.STYLES.map(([,,r,g,b]) => (r << 16) | (g << 8) | b);
-const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','maxCities','biome','trenches','trenchDepth','caves','reefs','tunnels','lakes','relief','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
+const FIELDS = ['autoCities','layout','seed','spawns','size','depth','islands','minR','maxR','cityPct','maxCities','biome','trenches','trenchDepth','caves','reefs','tunnels','lakes','relief','debris','currents','shortcuts','treeDensity','treeHeight','curWidth','curSpeed','clear'];
 const store = {get(){try{return JSON.parse(localStorage.getItem('mdltrace.map'))||{}}catch{return {}}},set(v){try{localStorage.setItem('mdltrace.map',JSON.stringify(v))}catch{}}};
 const saved = store.get();
 if (saved.treeHeight === '16') delete saved.treeHeight;
@@ -1897,7 +1935,7 @@ for (const id of FIELDS) {
 
 const read = () => {
   const num = (id,lo,hi) => { const v = Number($(id).value); const c = Math.min(hi,Math.max(lo,Number.isFinite(v)?v:lo)); $(id).value = c; return c; };
-  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),maxCities:Math.floor(num('maxCities',1,4)),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),lakes:Math.floor(num('lakes',0,60)),relief:num('relief',0,2),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
+  const cfg = {...editState($('layout').value,$('seed').value),autoCities:$('autoCities').checked,layout:$('layout').value,seed:Math.floor(num('seed',0,2000000000)),size:Number($('size').value),depth:Math.round(num('depth',64,240)/4)*4,islands:Math.floor(num('islands',1,60)),minR:num('minR',80,2000),maxR:num('maxR',100,3000),cityPct:num('cityPct',0,100),maxCities:Math.floor(num('maxCities',1,4)),spawns:Math.floor(num('spawns',1,30)),biome:$('biome').value,trenches:Math.floor(num('trenches',0,12)),trenchDepth:num('trenchDepth',60,600),caves:Math.floor(num('caves',0,60)),reefs:Math.floor(num('reefs',0,40)),tunnels:$('tunnels').checked,currents:$('currents').checked,shortcuts:Math.floor(num('shortcuts',0,20)),lakes:Math.floor(num('lakes',0,60)),debris:num('debris',0,3),relief:num('relief',0,2),treeDensity:num('treeDensity',0,3),treeHeight:num('treeHeight',4,60),curWidth:num('curWidth',60,300),curSpeed:num('curSpeed',1,4),mats:{}};
   const keep = {};
   for (const id of FIELDS) keep[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   for (const [key] of ROLES) { cfg.mats[key] = $('mat_'+key).value; keep['mat_'+key] = cfg.mats[key]; }
@@ -1938,7 +1976,7 @@ const look = (x,z,dist,top) => {
 };
 
 // Generated trees, picked the same way the game picks them.
-const TREE_TYPES = ['gold','palm','leafy','cone'];
+const TREE_TYPES = ['gold','palm','leafy','cone','log','rock'];
 let treeCache = {};
 const treeVariants = type => treeCache[type] ||= Array.from({length: TreeGen.settings(type).vars}, (_, k) => {
   const mesh = TreeGen.build(type, TreeGen.vary(TreeGen.settings(type), k)), g = mesh.geometry;
