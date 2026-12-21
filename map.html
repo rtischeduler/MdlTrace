@@ -142,7 +142,7 @@ canvas{display:block}
 <script id="core">
 const MapCore = (() => {
   const CITY_Y = 12, GROUND = CITY_Y - 2, ROAD = 14, WALK = 3, MIN_LOT = 60, LOT_GAP = 6;
-  const STYLES = [["Road","Asphalt",52,54,58],["LaneLine","SmoothPlastic",232,194,62],["Sidewalk","Concrete",176,175,168],["Paving","Pavement",122,118,112],["Park","Grass",86,138,66],["Foundation","Concrete",150,146,138],["Foundation","Concrete",168,150,128],["Foundation","Concrete",122,130,140],["CityBase","Concrete",96,94,90]];
+  const STYLES = [["Road","Asphalt",52,54,58],["LaneLine","SmoothPlastic",240,240,236],["Sidewalk","Concrete",176,175,168],["Paving","Pavement",122,118,112],["Park","Grass",86,138,66],["Foundation","Concrete",150,146,138],["Foundation","Concrete",168,150,128],["Foundation","Concrete",122,130,140],["CityBase","Concrete",96,94,90],["StreetLight","Metal",62,66,72],["StreetLamp","Neon",255,226,160],["TreeTrunk","Wood",110,80,52],["TreeLeaves","Grass",62,122,52]];
   const round = v => Math.round(v * 100) / 100;
   const rng = seed => {
     let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
@@ -707,40 +707,67 @@ const MapCore = (() => {
       add(9, (i + w / 2) * cell - E, (k + d / 2) * cell - E, w * cell, d * cell, -6, 0);
     }
     const lines = () => {
-      const list = [-E], sizes = [52, 64, 80];
+      const list = [-E], sizes = [48, 64, 92, 120];
       while (list[list.length - 1] < E) list.push(list[list.length - 1] + sizes[Math.floor(r() * sizes.length)] + ROAD);
       return list;
     };
-    const us = lines(), vs = lines(), spots = [];
-    const runs = (from, to, test, put) => {
-      const count = Math.max(1, Math.ceil((to - from) / 8)), step = (to - from) / count;
-      let start = null;
-      for (let j = 0; j <= count; j++) {
-        const t = from + j * step;
-        if (test(t)) { if (start === null) start = t; continue; }
-        if (start !== null && t - step - start > 6) put((start + t - step) / 2, t - step - start);
-        start = null;
+    const us = lines(), vs = lines(), spots = [], half = ROAD / 2;
+    // Bend the whole street grid so roads curve and blocks stop being square.
+    const A = 14 + r() * 10, L = 110 + r() * 60, p1 = r() * 6.3, p2 = r() * 6.3;
+    const bend = (u, v) => [u + A * Math.sin(v / L + p1), v + A * Math.sin(u / L + p2)];
+    const on = (u, v) => inside(...bend(u, v));
+    const put = (k, u, v, w, d, lo, hi, a = 0) => parts.push([k, round(u), round(v), round(w), round(d), lo, hi, Math.round(a * 10000) / 10000]);
+    const lamp = (u, v) => { put(10, u, v, 0.8, 0.8, 0, 14); put(11, u, v, 2.4, 2.4, 14, 15.2); };
+    // One stretch of street between two junctions; at(t, side) gives the unbent point.
+    const stretch = (at, t0, t1, hi) => {
+      const count = Math.max(1, Math.ceil((t1 - t0) / 20)), step = (t1 - t0) / count;
+      const seg = (k, from, to, off, w, lo, top, extra = 0) => {
+        const [au, av] = bend(...at(from, off)), [bu, bv] = bend(...at(to, off));
+        if (inside(au, av) && inside(bu, bv)) put(k, (au + bu) / 2, (av + bv) / 2, Math.hypot(bu - au, bv - av) + extra, w, lo, top, Math.atan2(av - bv, bu - au));
+      };
+      for (let i = 0; i < count; i++) {
+        const from = t0 + i * step;
+        seg(1, from, from + step, 0, ROAD, 0, hi, 1.5);
+        if (from >= t0 + half + 6 && from + step <= t1 - half - 6) seg(2, from + step * 0.2, from + step * 0.75, 0, 0.6, 0.4, 0.55);
       }
-      if (start !== null && to - start > 6) put((start + to) / 2, to - start);
+      const x0 = t0 + half, x1 = t1 - half, n = Math.max(1, Math.ceil((x1 - x0) / 20));
+      for (const side of [-1, 1]) for (let i = 0; i < n; i++) seg(3, x0 + (x1 - x0) * i / n, x0 + (x1 - x0) * (i + 1) / n, side * (half + WALK / 2), WALK, 0, 0.8, 0.5);
+      // Crosswalk stripes at both ends, then a street light on alternating sides.
+      for (const t of [x0 + 2.5, x1 - 2.5]) for (const off of [-4, 0, 4]) seg(2, t - 2, t + 2, off, 1.8, 0.4, 0.56);
+      [0.3, 0.7].forEach((f, i) => { const p = at(x0 + (x1 - x0) * f, (i ? 1 : -1) * (half + 1.5)); if (on(...p)) lamp(...bend(...p)); });
     };
-    const half = ROAD / 2;
-    for (const u of us) runs(-E, E, v => inside(u - half, v) && inside(u + half, v), (v, len) => add(1, u, v, ROAD, len, 0, 0.4));
-    for (const v of vs) for (let i = 0; i < us.length - 1; i++) runs(us[i] + half, us[i + 1] - half, u => inside(u, v - half) && inside(u, v + half), (u, len) => add(1, u, v, len, ROAD, 0, 0.4));
-    for (const u of us) for (const v of vs) if (inside(u, v)) spots.push([round(u), round(v)]);
+    // A few interior stretches become green walkways, which leaves T-junctions and longer blocks.
+    const street = (at, t0, t1, hi) => {
+      if (r() > 0.15) return stretch(at, t0, t1, hi);
+      const [u, v] = bend(...at((t0 + t1) / 2, 0)), [au, av] = bend(...at(t0 + half, 0)), [bu, bv] = bend(...at(t1 - half, 0));
+      if (inside(au, av) && inside(bu, bv)) put(5, u, v, Math.hypot(bu - au, bv - av), ROAD - 2, 0, 0.7, Math.atan2(av - bv, bu - au));
+    };
+    for (let i = 0; i < us.length; i++) for (let j = 0; j < vs.length - 1; j++) street((t, off) => [us[i] + off, t], vs[j], vs[j + 1], 0.4);
+    for (let j = 0; j < vs.length; j++) for (let i = 0; i < us.length - 1; i++) street((t, off) => [t, vs[j] + off], us[i], us[i + 1], 0.42);
+    for (const u of us) for (const v of vs) if (on(u, v)) spots.push(bend(u, v).map(round));
     for (let i = 0; i < us.length - 1; i++) for (let j = 0; j < vs.length - 1; j++) {
-      const u0 = us[i] + half, u1 = us[i + 1] - half, v0 = vs[j] + half, v1 = vs[j + 1] - half;
-      const bw = u1 - u0, bd = v1 - v0, u = (u0 + u1) / 2, v = (v0 + v1) / 2;
-      for (let y = v0 + 12; y < v1; y += 24) if (inside(us[i], y)) add(2, us[i], y, 0.6, 10, 0.4, 0.55);
-      for (let x = u0 + 12; x < u1; x += 24) if (inside(x, vs[j])) add(2, x, vs[j], 10, 0.6, 0.4, 0.55);
-      for (const edge of [v0 + WALK / 2, v1 - WALK / 2]) runs(u0, u1, x => inside(x, edge), (x, len) => add(3, x, edge, len, WALK, 0, 0.8));
-      for (const edge of [u0 + WALK / 2, u1 - WALK / 2]) runs(v0 + WALK, v1 - WALK, y => inside(edge, y), (y, len) => add(3, edge, y, WALK, len, 0, 0.8));
-      const iw = bw - WALK * 2, id = bd - WALK * 2;
-      const whole = (a, b, w, d) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([p, q]) => inside(a + p * w / 2, b + q * d / 2));
-      if (r() < 0.1) { if (whole(u, v, iw, id)) add(5, u, v, iw, id, 0, 0.7); continue; }
-      if (whole(u, v, iw, id)) add(4, u, v, iw, id, 0, 0.6);
+      const u0 = us[i] + half + WALK, u1 = us[i + 1] - half - WALK, v0 = vs[j] + half + WALK, v1 = vs[j + 1] - half - WALK;
+      const iw = u1 - u0, id = v1 - v0, park = r() < 0.14;
+      const block = (k, u, v, w, d, lo, hi) => {
+        const du = A / L * Math.cos(v / L + p1), dv = A / L * Math.cos(u / L + p2), fit = 1 - Math.abs(du + dv) * 0.6;
+        const [x, z] = bend(u, v), a = (Math.atan(du) - Math.atan(dv)) / 2;
+        const ok = [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([p, q]) => on(u + p * w / 2, v + q * d / 2));
+        if (ok) put(k, x, z, w * fit, d * fit, lo, hi, a);
+        return ok;
+      };
+      if (!block(park ? 5 : 4, (u0 + u1) / 2, (v0 + v1) / 2, iw, id, 0, park ? 0.7 : 0.6) && park) continue;
+      if (park) {
+        const [x, z] = bend((u0 + u1) / 2, (v0 + v1) / 2);
+        put(3, x, z, iw * 0.8, 4, 0.7, 0.85); put(3, x, z, 4, id * 0.8, 0.7, 0.86);
+        for (let t = 0; t < 8; t++) {
+          const [a, b] = bend(u0 + iw * (0.12 + 0.76 * r()), v0 + id * (0.12 + 0.76 * r())), h = 6 + r() * 5, c = 6 + r() * 5;
+          if (inside(a, b)) { put(12, a, b, 1.6, 1.6, 0, h); put(13, a, b, c, c, h - 1, h + c * 0.8, r() * 1.5); }
+        }
+        continue;
+      }
       const out = [];
-      lots(r, u - iw / 2 + 2, v - id / 2 + 2, iw - 4, id - 4, 0, out);
-      for (const [lu, lv, lw, ld] of out) if (whole(lu, lv, lw + 4, ld + 4)) add(6 + Math.floor(r() * 3), lu, lv, lw, ld, 0.6, 1.8);
+      lots(r, u0 + 2, v0 + 2, iw - 4, id - 4, 0, out);
+      for (const [lu, lv, lw, ld] of out) block(6 + Math.floor(r() * 3), lu, lv, lw, ld, 0.6, 1.8);
     }
     let hx = 0, hz = 0;
     for (const [, u, v, w, d, , , a] of parts) {
@@ -866,6 +893,10 @@ const MapCore = (() => {
           if (len < 0.01) continue;
           const mx = (ax + bx) / 2, mz = (az + bz) / 2;
           add(1, mx, mz, len + 1.2, s.w, -6, 0.4 + lift + (i % 2) * 0.01, a);
+          if (i % 5 === 1) {
+            const off = (i % 10 === 1 ? 1 : -1) * (s.w / 2 + 1.5), lx = mx - (bz - az) / len * off, lz = mz + (bx - ax) / len * off;
+            if (!near(lx, lz, s, 1)) { add(10, lx, lz, 0.8, 0.8, 0, 14, 0); add(11, lx, lz, 2.4, 2.4, 14, 15.2, 0); }
+          }
           if (i % 2 === 0 && !near(mx, mz, s, 4)) add(2, mx, mz, len * 0.7, 0.5, 0.4, 0.6 + lift, a);
           for (const side of [-1, 1]) {
             const off = side * (s.w / 2 + 1.5), h1 = heading(s.line, i), h2 = heading(s.line, i + 1);
@@ -885,7 +916,7 @@ const MapCore = (() => {
           const [x, z] = s.line[i], [dx, dz] = heading(s.line, i), a = Math.atan2(-dz, dx);
           for (const side of [-1, 1]) for (let row = 0; row < q.rows; row++) {
             const off = side * (s.w / 2 + 5 + q.lot / 2 + row * (q.lot + 4));
-            const lot = [x - dz * off, z + dx * off, q.lot * (0.86 + r() * 0.14), q.lot * (0.86 + r() * 0.14), a];
+            const lot = [x - dz * off, z + dx * off, q.lot * (0.62 + r() * 0.38), q.lot * (0.62 + r() * 0.38), a];
             const shape = corners(lot, 1);
             if (lots.length > 2500 || [...shape, [lot[0], lot[1]]].some(([u, v]) => near(u, v, null, 3))) continue;
             const inCity = c => c.limit ? shore(noise(world.seed), world, c.island - 1, lot[0], lot[1]) < c.limit + 0.03 && Math.abs((lot[0] - c.x) * c.cos - (lot[1] - c.z) * c.sin) < c.cu + q.lot && Math.abs((lot[0] - c.x) * c.sin + (lot[1] - c.z) * c.cos) < c.cv + q.lot : true;
@@ -1633,6 +1664,11 @@ local function buildObjects()
 			part.Color = Color3.fromRGB(style[3], style[4], style[5])
 			part.TopSurface = Enum.SurfaceType.Smooth
 			part.BottomSurface = Enum.SurfaceType.Smooth
+			if style[1] == "StreetLamp" then
+				local light = Instance.new("PointLight")
+				light.Color, light.Range, light.Brightness = part.Color, 36, 1.5
+				light.Parent = part
+			end
 			part.Parent = city
 			if count % 500 == 0 then task.wait() end
 		end
@@ -1699,7 +1735,7 @@ end
 print("Map finished")
 return true
 </script>
-<script src="buildgen.js?v=8"></script>
+<script src="buildgen.js?v=9"></script>
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -2502,7 +2538,7 @@ const miniCanvas = (size = 1024) => {
   // Cities: base slab, paving, sidewalks, roads, lane lines, parks and lots, then a darker block for each building.
   const k = size/S, px = v => (v/S+0.5)*size, hex = n => '#'+n.toString(16).padStart(6,'0');
   oc.imageSmoothingEnabled = true;
-  for (const kind of [9,4,3,1,2,5,6,7,8]) for (const c of world.cities) {
+  for (const kind of [9,4,3,1,2,5,6,7,8,13]) for (const c of world.cities) {
     oc.save();
     oc.translate(px(c.x),px(c.z));
     oc.rotate(-c.angle);
