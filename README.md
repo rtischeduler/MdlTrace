@@ -124,3 +124,7 @@ Select a part, press Offset and drag. Attached parts move with it, and the new p
 ## Lean
 
 The Lean slider in the Tune tab tips the body forward or back at the hips to balance it. The legs and feet stay as they were, in the editor, in animations and in exports.
+
+## Image Search (reference images)
+
+Actions tab -> **Image Search** -> **Run workflow**. Type what you want and how many images (default 10, max 30). Images are saved to `RefImages/<your search>/`, with authors and licenses in `SOURCES.md`. Running the same search again adds new images to that folder. Results come from Openverse and Wikimedia Commons, so short, plain searches work best.
