@@ -62,6 +62,30 @@ def openverse(query):
         }
 
 
+# Platform names match logos and unrelated pages, so they never count on their own.
+GENERIC = {"roblox", "minecraft", "fortnite", "game", "the", "of", "a", "in", "and"}
+
+
+def relevant(query, results):
+    """Drop logos and off-topic results, then put the closest matches first."""
+    words = [w.rstrip("s") or w for w in re.findall(r"\w+", query.lower())]
+    specific = [w for w in words if w not in GENERIC] or words
+    unwanted = [w for w in ("logo", "icon") if w not in words]
+    needed = (len(specific) + 1) // 2
+    scored = []
+    for item in results:
+        title = item.get("title", "").lower()
+        text = f"{title} {item.get('url', '')} {item.get('image', '')}".lower()
+        if any(re.search(rf"\b{w}s?\b", title) for w in unwanted):
+            continue
+        if min(item.get("width") or 999, item.get("height") or 999) < 250:
+            continue
+        if sum(w in text for w in specific) >= needed:
+            scored.append((sum(w in text for w in words), item))
+    scored.sort(key=lambda pair: -pair[0])  # stable: keeps search rank on ties
+    return [item for _, item in scored]
+
+
 def duckduckgo(query):
     """Web-wide image search, no key needed (unofficial, via the ddgs library)."""
     from ddgs import DDGS
@@ -74,7 +98,11 @@ def duckduckgo(query):
             if attempt == 2:
                 raise
             time.sleep(10 * (attempt + 1))
-    for item in results:
+    matches = relevant(query, results)
+    print(f"Kept {len(matches)} of {len(results)} web results")
+    if results and not matches:
+        sys.exit("::error::No result matched your words. Try different wording.")
+    for item in matches:
         yield {
             "url": item["image"],
             "key": item["image"],
