@@ -62,6 +62,25 @@ def openverse(query):
         }
 
 
+def google(query):
+    """Google Images results through serper.dev (needs SERPER_API_KEY)."""
+    req = urllib.request.Request(
+        "https://google.serper.dev/images",
+        data=json.dumps({"q": query, "num": 40}).encode(),
+        headers={"X-API-KEY": os.environ["SERPER_API_KEY"],
+                 "Content-Type": "application/json", "User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=30) as res:
+        data = json.load(res)
+    for item in data.get("images", []):
+        yield {
+            "url": item["imageUrl"],
+            "key": item["imageUrl"],
+            "page": item.get("link") or item["imageUrl"],
+            "author": item.get("source") or "",
+            "license": "license unknown",
+        }
+
+
 def extension(data):
     if data.startswith(b"\xff\xd8\xff"):
         return "jpg"
@@ -73,7 +92,18 @@ def extension(data):
 
 
 def candidates(query):
-    """Alternate between the two sources; one failing does not stop the other."""
+    """Google first; otherwise alternate between the two free sources."""
+    if os.environ.get("SERPER_API_KEY"):
+        try:
+            results = list(google(query))
+            if results:
+                yield from results
+                return
+            print("::warning::Google search returned nothing, using free sources.")
+        except Exception as err:
+            print(f"::warning::Google search failed, using free sources: {err}")
+    else:
+        print("::warning::No SERPER_API_KEY secret, so only free sources are searched.")
     lists = []
     for source in (openverse, commons):
         try:
@@ -111,7 +141,8 @@ def main():
     for item in candidates(query):
         if len(lines) >= limit:
             break
-        if f"<{item['page']}>" in old or any(f"<{item['page']}>" in l for l in lines):
+        key = item.get("key", item["page"])
+        if f"<{key}>" in old or any(f"<{key}>" in l for l in lines):
             continue
         try:
             time.sleep(1)  # stay within the image hosts' rate limits
@@ -127,7 +158,8 @@ def main():
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
         author = " ".join(item["author"].split()) or "unknown"
-        lines.append(f"- {name}: {author}, {item['license'] or 'see source'}, <{item['page']}>\n")
+        lines.append(f"- {name}: {author}, {item['license'] or 'see source'}, <{item['page']}>"
+                     + (f", image <{key}>" if key != item["page"] else "") + "\n")
 
     if not lines:
         if not os.listdir(folder):
