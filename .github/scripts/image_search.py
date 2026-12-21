@@ -71,7 +71,7 @@ def relevant(query, results):
     words = [w.rstrip("s") or w for w in re.findall(r"\w+", query.lower())]
     specific = [w for w in words if w not in GENERIC] or words
     unwanted = [w for w in ("logo", "icon") if w not in words]
-    needed = (len(specific) + 1) // 2
+    needed = len(specific) if len(specific) <= 2 else -(-2 * len(specific) // 3)
     scored = []
     for item in results:
         title = item.get("title", "").lower()
@@ -90,17 +90,23 @@ def duckduckgo(query):
     """Web-wide image search, no key needed (unofficial, via the ddgs library)."""
     from ddgs import DDGS
 
-    for attempt in range(3):
-        try:
-            results = DDGS().images(query, max_results=100)
-            break
-        except Exception:
-            if attempt == 2:
-                raise
-            time.sleep(10 * (attempt + 1))
-    matches = relevant(query, results)
-    print(f"Kept {len(matches)} of {len(results)} web results")
-    if results and not matches:
+    # One wording can come back full of logos, so pool a few variations.
+    found, errors = {}, []
+    for wording in (query, f"{query} gameplay", f"{query} screenshot", f"{query} wiki"):
+        for attempt in range(2):
+            try:
+                for item in DDGS().images(wording, max_results=100):
+                    found.setdefault(item["image"], item)
+                break
+            except Exception as err:
+                errors.append(err)
+                time.sleep(5)
+        time.sleep(2)
+    if not found and errors:
+        raise errors[-1]
+    matches = relevant(query, found.values())
+    print(f"::notice::{len(matches)} of {len(found)} web results matched your words")
+    if found and not matches:
         sys.exit("::error::No result matched your words. Try different wording.")
     for item in matches:
         yield {
