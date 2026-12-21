@@ -1,0 +1,22 @@
+# Realistic terrain roblox map lake
+
+- 001.jpg: Leia, license unknown, <https://www.youtube.com/watch?v=KGM-ETr4ZK0>
+- 002.jpg: SmartyRBX, license unknown, <https://www.youtube.com/watch?v=CippiATeZ54>
+- 003.jpg: DatBoiEle, license unknown, <https://www.youtube.com/watch?v=kvEf3pzKOqQ>
+- 004.jpg: DatBoiEle, license unknown, <https://www.youtube.com/watch?v=VK4BvKiDqsA>
+- 005.jpg: D4XC4, license unknown, <https://www.youtube.com/watch?v=cQqCKIGgAyw>
+- 006.jpg: RKGAM3ZS, license unknown, <https://www.youtube.com/watch?v=vp83W8Ej0Us>
+- 007.jpg: Tutorial Pad, license unknown, <https://www.youtube.com/watch?v=uSzLFG2DhrQ>
+- 008.jpg: HollyHollers, license unknown, <https://www.youtube.com/watch?v=pioFGBHnjcU>
+- 009.jpg: MASTER SOMINUS: ROBLOX SCRIPTING, license unknown, <https://www.youtube.com/watch?v=yiqDNh_Il_c>
+- 010.jpg: Troll Need Gold, license unknown, <https://www.youtube.com/watch?v=QJD5wKsXEEY>
+- 011.jpg: Creber, license unknown, <https://www.youtube.com/watch?v=mBkjSKndFu0>
+- 012.jpg: Creepy Cat, license unknown, <https://www.youtube.com/watch?v=Y5PGs1bmNaA>
+- 013.jpg: DatBoiEle, license unknown, <https://www.youtube.com/watch?v=SLPnJYV5pYw>
+- 014.jpg: SuperKiwi, license unknown, <https://www.youtube.com/watch?v=EUN4RX0h39E>
+- 015.jpg: goldfroggy8, license unknown, <https://www.youtube.com/watch?v=oy1fRRYr1hs>
+- 016.jpg: IGoByLotsOfNames, license unknown, <https://www.youtube.com/watch?v=QF2Nj1zME40>
+- 017.jpg: TwinPlayz, license unknown, <https://www.youtube.com/watch?v=tjPE5Cg_ndQ>
+- 018.jpg: garostw, license unknown, <https://www.youtube.com/watch?v=sPG9osENR2Y>
+- 019.jpg: BONES, license unknown, <https://www.youtube.com/watch?v=-DoOf32pkPo>
+- 020.jpg: Tyber, license unknown, <https://www.youtube.com/watch?v=-iRw77uQxdc>
