@@ -132,8 +132,20 @@ def youtube(query):
     """Video thumbnails from YouTube's own search, no key needed (via yt-dlp)."""
     import yt_dlp
 
+    # A long sentence finds very few videos, so also try it without filler words.
+    words = query.lower().split()
+    core = [w for w in words if w in PLATFORMS or w not in GENERIC]
+    plain = [w for w in core if w not in PLATFORMS]
+    wordings = dict.fromkeys(" ".join(w) for w in (words, core, plain) if w)
+
+    found = {}
     with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
-        videos = ydl.extract_info(f"ytsearch{MAX_LIMIT}:{query}", download=False)["entries"]
+        for wording in wordings:
+            results = ydl.extract_info(f"ytsearch{MAX_LIMIT}:{wording}", download=False)
+            for video in results["entries"]:
+                found.setdefault(video["id"], video)
+    print(f"::notice::YouTube found {len(found)} videos")
+    videos = found.values()
     for video in videos:
         page = f"https://www.youtube.com/watch?v={video['id']}"
         base = f"https://i.ytimg.com/vi/{video['id']}/"
@@ -159,11 +171,8 @@ def extension(data):
 def web(query):
     """Web search first; if it fails, alternate between Openverse and Commons."""
     try:
-        results = list(duckduckgo(query))
-        if results:
-            yield from results
-            return
-        print("::warning::Web search returned nothing, using backup sources.")
+        yield from duckduckgo(query)
+        return  # backups are only for when the search itself fails
     except Exception as err:
         print(f"::warning::Web search failed, using backup sources: {err}")
     lists = []
